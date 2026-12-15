@@ -39,6 +39,16 @@ export function initSentry(): boolean {
   return true;
 }
 
+/**
+ * For the health endpoint. "on" means the SDK has a working transport, not
+ * that any event reached Sentry. "misconfigured": a DSN is set but the SDK
+ * rejected it, so nothing can be sent.
+ */
+export function sentryState(): "on" | "off" | "misconfigured" {
+  if (Sentry.isEnabled()) return "on";
+  return process.env.SENTRY_DSN?.trim() ? "misconfigured" : "off";
+}
+
 /** Last pass over every event: drop request payloads and redact strings. */
 export function scrubEvent(event: ErrorEvent): ErrorEvent {
   if (event.request) {

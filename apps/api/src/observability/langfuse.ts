@@ -21,6 +21,11 @@ const MAX_TRACE_STRING = 20_000;
 
 let processor: LangfuseSpanProcessor | undefined;
 let client: LangfuseClient | undefined;
+/**
+ * Keys were set but tracing could not start (one key missing, or the
+ * processor refused the configuration): a configuration error, not "off".
+ */
+let misconfigured = false;
 
 /**
  * @param testExporter for tests only: Jest cannot run the OTLP exporter's
@@ -29,6 +34,12 @@ let client: LangfuseClient | undefined;
 export function initLangfuse(testExporter?: SpanExporter): boolean {
   const publicKey = process.env.LANGFUSE_PUBLIC_KEY?.trim();
   const secretKey = process.env.LANGFUSE_SECRET_KEY?.trim();
+  misconfigured = Boolean(publicKey) !== Boolean(secretKey);
+  if (misconfigured) {
+    // Names only, never a value. Without this a typo in one variable looks
+    // exactly like tracing that was never meant to be on.
+    console.warn(`[langfuse] ${publicKey ? "LANGFUSE_SECRET_KEY" : "LANGFUSE_PUBLIC_KEY"} is missing; both keys are needed, so AI tracing is off.`);
+  }
   if (!publicKey || !secretKey) return false;
   const baseUrl = process.env.LANGFUSE_BASE_URL?.trim() || LANGFUSE_EU_BASE_URL;
   const environment = process.env.LANGFUSE_TRACING_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.NODE_ENV || "development";
@@ -51,6 +62,9 @@ export function initLangfuse(testExporter?: SpanExporter): boolean {
     client = new LangfuseClient({ publicKey, secretKey, baseUrl });
     return true;
   } catch {
+    // No error text: it could echo the configuration back.
+    console.warn("[langfuse] tracing did not start: the keys or LANGFUSE_BASE_URL were refused, so AI tracing is off.");
+    misconfigured = true;
     processor = undefined;
     client = undefined;
     return false;
@@ -58,7 +72,16 @@ export function initLangfuse(testExporter?: SpanExporter): boolean {
 }
 
 export function langfuseEnabled(): boolean {
-  return processor !== undefined;
+  return langfuseState() === "on";
+}
+
+/**
+ * For the health endpoint. "on" means the exporter started, not that any
+ * trace reached Langfuse: wrong keys only show up as failed exports.
+ */
+export function langfuseState(): "on" | "off" | "misconfigured" {
+  if (processor) return "on";
+  return misconfigured ? "misconfigured" : "off";
 }
 
 /**
@@ -89,5 +112,6 @@ export function resetLangfuseForTests() {
   setLangfuseTracerProvider(null);
   processor = undefined;
   client = undefined;
+  misconfigured = false;
 }
 

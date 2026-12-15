@@ -155,7 +155,7 @@ NEXT_PUBLIC_SENTRY_DSN=<DSN of the Sentry project "manifestacije-web">
 NEXT_PUBLIC_SENTRY_ENVIRONMENT=production   # "preview" on Preview
 SENTRY_ORG=<org slug>
 SENTRY_PROJECT=manifestacije-web
-SENTRY_AUTH_TOKEN=<organization auth token, scope project:releases + org:read>  # Production only; mark Sensitive
+SENTRY_AUTH_TOKEN=<organization auth token, scope org:ci>  # Production only; mark Sensitive
 ```
 
 Source maps are uploaded only when `SENTRY_AUTH_TOKEN` is present in the
@@ -176,6 +176,48 @@ Not reported yet: the `apps/api/src/scripts/*` one-off scripts (they do not
 load `instrument.ts`), e-mail delivery failures (tracked in `EmailDelivery`
 and the admin e-mail page instead), and the advisory duplicate detection that
 runs after an event is saved.
+
+### Setup (once)
+
+1. In the existing Sentry organisation (or a new free one: choose the **EU**
+   data region at sign-up; it cannot be changed later, and an EU DSN has the
+   host `…ingest.de.sentry.io`), create two projects: `manifestacije-api`
+   (platform Node.js / NestJS) and `manifestacije-web` (Next.js). They must
+   not be shared with any other application, so issues and alerts stay
+   separate. Stay on **Developer** (free). The error quota belongs to the
+   organisation, not the project: in an organisation another application also
+   reports to, the 5,000 errors a month are shared.
+2. Copy each project's DSN (Project settings → Client Keys). A DSN is not a
+   secret, but it is per project: never reuse another application's.
+3. Organisation settings → Auth Tokens → create an organisation token (scopes
+   `org:ci`) for source maps. Vercel Production only, marked Sensitive.
+4. Set the variables above, then redeploy both services.
+
+### Checking it is configured, then that it delivers
+
+`GET /api/health` reports whether each integration started, never a DSN, key
+or host:
+
+```json
+"observability": { "errorTracking": "on", "aiTracing": "on", "aiContentCapture": false }
+```
+
+- `on` means the SDK started with a usable configuration. It is **not** proof
+  that anything reached Sentry or Langfuse: a revoked DSN key or wrong
+  Langfuse keys still show `on`, and only fail when sending.
+- `misconfigured`: `SENTRY_DSN` is set but the SDK rejected it, or only one
+  of the two Langfuse keys is set, or Langfuse refused its keys or
+  `LANGFUSE_BASE_URL` (the API logs which, by variable name only).
+- `aiContentCapture` must stay `false` in production.
+
+Delivery is proven only by an event arriving:
+
+- API: the first unexpected 5xx appears as an issue in `manifestacije-api`
+  with a `request_id` tag matching the "Referentni broj" the editor saw.
+- Web: the first browser or server error appears in `manifestacije-web`.
+  Browser events go straight to the DSN host (no tunnel route), so an ad
+  blocker can hide them: test from a browser without one.
+- Langfuse: the trace from step 4 of its setup below.
 
 ## AI Observability (Langfuse)
 
@@ -297,8 +339,10 @@ Known limits of the comparison:
 2. Project settings → API keys → create. Copy the public and secret key.
 3. Railway → service `manifestacije` → Variables: add the variables above,
    then redeploy.
-4. Check: create a source from text in the admin; the trace appears under
-   Tracing within a minute, named `admin.manual_source`.
+4. Check: `GET /api/health` shows `"aiTracing": "on"` and
+   `"aiContentCapture": false` (configured, not yet delivered). Then create a
+   source from text in the admin; the trace appearing under Tracing within a
+   minute, named `admin.manual_source`, is the proof of delivery.
 
 ## Transactional Email (Resend)
 
@@ -551,10 +595,10 @@ curl https://<railway-api-domain>/api/health
 curl https://<railway-api-domain>/api/public/events
 ```
 
-Expected health response:
+Expected health response (abridged):
 
 ```json
-{"ok":true}
+{"ok":true,"db":"ok","observability":{"errorTracking":"on","aiTracing":"on","aiContentCapture":false}}
 ```
 
 Web:

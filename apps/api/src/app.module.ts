@@ -32,6 +32,8 @@ import { MonitoredSourcesService } from "./monitored-sources/monitored-sources.s
 
 import { NotificationsService } from "./admin/notifications.service";
 import { NotificationsController } from "./admin/notifications.controller";
+import { langfuseCapturesContent, langfuseState } from "./observability/langfuse";
+import { sentryState } from "./observability/sentry";
 
 const jwtSecret = process.env.JWT_SECRET || "dev-secret-change-me";
 if (process.env.NODE_ENV === "production" && jwtSecret === "dev-secret-change-me") {
@@ -84,6 +86,15 @@ export class HealthController {
       uptime: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
       env: process.env.NODE_ENV ?? "development",
+      // Whether monitoring is configured and started, readable without
+      // access to the variables. States only: never a DSN, key or host.
+      // "on" is not proof of delivery; only an event arriving in Sentry or
+      // Langfuse is.
+      observability: {
+        errorTracking: sentryState(),
+        aiTracing: langfuseState(),
+        aiContentCapture: langfuseCapturesContent(),
+      },
     };
   }
 }
