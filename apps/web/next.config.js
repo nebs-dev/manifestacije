@@ -78,4 +78,8 @@ module.exports = withSentryConfig(nextConfig, {
   sourcemaps: { upload: uploadSourceMaps, delete: true },
   release: { create: uploadSourceMaps, name: process.env.SENTRY_RELEASE || process.env.VERCEL_GIT_COMMIT_SHA || undefined },
   widenClientFileUpload: true,
+  // On Vercel, withSentryConfig otherwise writes app/sentry-tunnel/route.js
+  // (a managed tunnel this app does not use), and that JS file fails the
+  // typecheck because allowJs is off. Events go straight to the DSN.
+  tunnelRoute: false,
 });
