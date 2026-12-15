@@ -142,6 +142,27 @@ describe("AI extraction with structured outputs", () => {
     expect(result.candidates[0].warnings.join(" ")).toMatch(/nije bio čitljiv/);
   });
 
+  // Nothing short of a paid call proves the API accepts the schema. If it
+  // ever refuses it (400, unbilled), extraction must not stop for everyone:
+  // the same request goes once more without the schema, as before this change.
+  it("retries once without the schema when the API rejects the schema itself", async () => {
+    const rejected = Object.assign(new Error('400 {"type":"error","error":{"type":"invalid_request_error","message":"output_config.format.schema: Schema is too complex for compilation"}}'), { status: 400 });
+    create.mockRejectedValueOnce(rejected).mockResolvedValueOnce({ content: [{ type: "text", text: JSON.stringify({ candidates: [event()] }) }], stop_reason: "end_turn" });
+    const result = await parse();
+    expect(result.candidates[0].title).toBe("Brace");
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[0][0].output_config).toBeDefined();
+    expect(create.mock.calls[1][0].output_config).toBeUndefined();
+    expect(create.mock.calls[1][0].model).toBe("claude-haiku-4-5");
+  });
+
+  it("does not retry other bad requests", async () => {
+    const rejected = Object.assign(new Error('400 {"type":"error","error":{"type":"invalid_request_error","message":"image exceeds 5 MB maximum"}}'), { status: 400 });
+    create.mockRejectedValue(rejected);
+    await expect(parse()).rejects.toMatchObject({ status: 400 });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it("adds no warning to a clean structured reply", async () => {
     reply(JSON.stringify({ candidates: [event()] }));
     const result = await parse();

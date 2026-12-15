@@ -730,24 +730,37 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // Bounded so a stalled provider surfaces as a handled failure (callers keep
     // the source for review) instead of a request hanging for the SDK default
     // of 10 minutes per attempt. Large listings stay well within this limit.
+    let structuredOutputFallback = false;
     const client = new Anthropic({ apiKey, timeout: 180_000, maxRetries: 1 });
-    const response = await client.messages.create({
+    const statusOf = (error: unknown) => error && typeof error === "object" && "status" in error
+      && typeof error.status === "number" ? error.status : undefined;
+    const request = (structured: boolean) => client.messages.create({
       model: "claude-haiku-4-5",
       max_tokens: 16384,
       // The provider constrains the reply to this schema, so it is valid JSON
       // by construction; the repair and salvage below remain for the replies
       // that can still break it (max_tokens, refusal).
-      output_config: { format: { type: "json_schema", schema: EXTRACTION_OUTPUT_SCHEMA } },
+      ...(structured ? { output_config: { format: { type: "json_schema" as const, schema: EXTRACTION_OUTPUT_SCHEMA } } } : {}),
       system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
       messages: [{
         role: "user",
         content: userContent,
       }],
+    });
+    const response = await request(true).catch((error: unknown) => {
+      // A 400 about the schema itself (unbilled) must not stop extraction for
+      // everyone: ask once more without it, the way every call went before
+      // structured outputs. Other errors keep their handling below.
+      if (statusOf(error) === 400 && error instanceof Error && /output_config|json_schema|schema/i.test(error.message)) {
+        this.logger.warn("AI provider rejected the output schema; retrying without structured outputs");
+        structuredOutputFallback = true;
+        return request(false);
+      }
+      throw error;
     }).catch((error: unknown) => {
       // Never log SDK errors, request headers or provider bodies: these may
       // contain credentials or submitted content. Keep only a numeric status.
-      const status = error && typeof error === "object" && "status" in error
-        && typeof error.status === "number" ? error.status : undefined;
+      const status = statusOf(error);
       this.logger.error(`AI provider request failed (HTTP ${status ?? "unavailable"})`);
       if (status === 400 || status === 413) {
         throw new BadRequestException("AI nije mogao obraditi sadržaj. Provjerite format i veličinu slike ili teksta.");
