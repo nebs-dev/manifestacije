@@ -10,6 +10,8 @@ import { MAX_WINDOWS, selectListingWindows, type WindowSelection } from "./listi
 import { discoveryIdentityKey, discoveryTitleKey } from "../monitored-sources/discovery-identity";
 import type { ImageBlockParam, TextBlockParam } from "@anthropic-ai/sdk/resources/messages/messages";
 
+const UNREADABLE_AI_OUTPUT = "AI nije vratio čitljiv rezultat. Pokušajte ponovno ili unesite događaj ručno.";
+
 /** What one listing read cost and recovered, for the run log. */
 export type ListingParseStats = {
   windowsTotal: number;
@@ -756,7 +758,10 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     });
 
     const content = response.content[0];
-    if (content.type !== "text") throw new Error("Neočekivani odgovor od Claude API-ja");
+    if (content?.type !== "text") {
+      this.logger.error(`Claude API returned no text block (${content?.type ?? "empty"})`);
+      throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
+    }
 
     let rawParsed: unknown;
     // Claude sometimes appends prose after the closing fence (e.g. explaining
@@ -773,17 +778,21 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     } catch {
       // The model writes Croatian quotation marks and sometimes closes „ with
       // a bare ASCII quote it does not escape, which ends the JSON string
-      // early. Repair that before salvaging: salvage alone either gave up
-      // (HTTP 500, 2026-12-13 and 2026-12-15) or kept a candidate whose
-      // description stopped at the stray quote.
+      // early (seen in the 2026-12-13 production log; assumed for the
+      // 2026-12-15 HTTP 500s, whose logged prefix ends before the fault).
+      // Salvage alone either gave up or kept a candidate whose description
+      // stopped at the stray quote.
       const repaired = repairUnescapedQuotes(jsonText);
       try {
         rawParsed = JSON.parse(repaired);
       } catch {
-        const salvaged = this.salvageTruncatedCandidates(repaired);
+        // The repair can misjudge a string; salvage the original as well
+        // rather than lose candidates main used to keep.
+        const salvaged = this.salvageTruncatedCandidates(repaired) ?? this.salvageTruncatedCandidates(jsonText);
         if (!salvaged) {
-          this.logger.error(`Claude nije vratio validan JSON: ${content.text.slice(0, 200)}`);
-          throw new BadGatewayException("AI nije vratio čitljiv rezultat. Pokušajte ponovno ili unesite događaj ručno.");
+          // Lengths only: the reply is derived from the submitted content.
+          this.logger.error(`Claude nije vratio validan JSON (${content.text.length} znakova, fenced: ${Boolean(closed ?? open)})`);
+          throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
         }
         rawParsed = salvaged;
       }
@@ -1613,33 +1622,46 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
 /**
  * Escapes ASCII quotes that cannot be the end of a JSON string.
  *
- * Inside a string, a `"` is taken as the closing quote only when no Croatian
- * „ is still open in that string and the next non-blank character is one JSON
- * allows after a string (`,` `}` `]` `:` or the end). Anything else is text
- * the model forgot to escape. Only ever applied after a strict parse failed.
+ * Inside a string, a `"` is taken as the closing quote only when what follows
+ * is something JSON allows after a string: `}` `]` `:` or the end, or a `,`
+ * followed by the start of a JSON value. Anything else is text the model
+ * forgot to escape (typically the end of a Croatian „…" quotation). Only ever
+ * applied after a strict parse failed, and it leaves valid JSON unchanged.
+ *
+ * Known limit: `"Queen", "ABBA"` inside a string is indistinguishable from
+ * the end of one value and the start of the next, and is not repaired.
  */
 export function repairUnescapedQuotes(text: string): string {
+  const nextNonBlank = (from: number) => {
+    let j = from;
+    while (j < text.length && /\s/.test(text[j])) j++;
+    return j;
+  };
+  const endsString = (quoteAt: number) => {
+    const j = nextNonBlank(quoteAt + 1);
+    const next = text[j];
+    if (next === undefined || next === "}" || next === "]" || next === ":") return true;
+    if (next !== ",") return false;
+    const after = text[nextNonBlank(j + 1)];
+    return after === undefined || /["{[\-0-9tfn]/.test(after);
+  };
+
   let out = "";
   let inString = false;
-  let escaped = false;
-  let openLow = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (!inString) {
       out += ch;
-      if (ch === '"') { inString = true; openLow = 0; }
+      if (ch === '"') inString = true;
       continue;
     }
-    if (escaped) { escaped = false; out += ch; continue; }
-    if (ch === "\\") { escaped = true; out += ch; continue; }
-    if (ch === "\u201E") { openLow++; out += ch; continue; }
-    if ((ch === "\u201C" || ch === "\u201D") && openLow > 0) { openLow--; out += ch; continue; }
+    if (ch === "\\") {
+      out += ch + (text[i + 1] ?? "");
+      i++;
+      continue;
+    }
     if (ch !== '"') { out += ch; continue; }
-    if (openLow > 0) { openLow--; out += '\\"'; continue; }
-    let j = i + 1;
-    while (j < text.length && /\s/.test(text[j])) j++;
-    const next = text[j] as string | undefined;
-    if (next === undefined || next === "," || next === "}" || next === "]" || next === ":") {
+    if (endsString(i)) {
       inString = false;
       out += ch;
     } else {
