@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { RichTextEditor } from "@/components/rich-text-editor"
 import { PricingSelect } from "@/components/pricing-select"
 
@@ -170,7 +171,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
         ? await orgFetch(`/api/organizer/events/${eventId}`, { method: "PUT", body: JSON.stringify(body) })
         : await orgFetch("/api/organizer/events", { method: "POST", body: JSON.stringify(body) })
       if (!res.ok) {
-        const msg = await res.text()
+        const msg = await apiErrorText(res)
         toast.error("Greška", { description: msg })
         return
       }

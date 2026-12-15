@@ -1,3 +1,5 @@
+import { addBreadcrumb } from "@sentry/nextjs"
+
 export const TOKEN_KEY = "adminToken"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001"
@@ -39,6 +41,11 @@ export async function authedFetch(path: string, init?: RequestInit): Promise<Res
   // end the admin session (AUTH-01).
   if (res.status === 401 && token) {
     redirectToLogin()
+  }
+  // Ties a later browser error to the API request that preceded it. The API
+  // reports its own 5xx; this only leaves a trail, never a second incident.
+  if (!res.ok) {
+    addBreadcrumb({ category: "api", level: res.status >= 500 ? "error" : "warning", message: `${init?.method ?? "GET"} ${path.split("?")[0]} → ${res.status}`, data: { requestId: res.headers?.get?.("x-request-id") ?? undefined } })
   }
   return res
 }

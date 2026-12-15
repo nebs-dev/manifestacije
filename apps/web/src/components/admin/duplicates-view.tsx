@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useState } from "react"
 import { GitMerge, X, Check } from "lucide-react"
 import { toast } from "sonner"
@@ -79,7 +80,7 @@ export function DuplicatesView({
       )
       onAction?.()
     } else {
-      toast.error("Greška", { description: await res.text() })
+      toast.error("Greška", { description: await apiErrorText(res) })
     }
   }
 

@@ -121,6 +121,51 @@ pnpm build
 
 5. Output is standard Next.js.
 
+## Error Monitoring (Sentry)
+
+Errors only, on the free Developer plan: tracing, profiling and session replay
+are off. With no DSN set, nothing is initialised and nothing is sent.
+
+What is reported:
+
+- API: every HTTP 5xx and unexpected exception, once, from
+  `apps/api/src/observability/http.ts`; monitored-source cron and check
+  failures from `monitored-sources.service.ts`. Expected 4xx (validation,
+  auth, not found, throttling) is never reported.
+- Each report carries `request_id` (the same ID the editor sees as
+  "Referentni broj" and the API returns in `X-Request-Id`; on Railway it is the
+  edge request ID, so it also finds the line in Railway's HTTP logs), `route`,
+  `http_status`, `pipeline_phase` (`ai_extraction`, `ai_output_parse`,
+  `persist`), the release (commit SHA) and the user ID — never the request
+  body, headers, cookies, screenshots or local variables.
+- Web: browser errors, Next.js server errors and the error boundaries. Failed
+  API calls leave a breadcrumb with the backend request ID.
+
+API service (Railway):
+
+```text
+SENTRY_DSN=<DSN of the Sentry project "manifestacije-api">
+SENTRY_ENVIRONMENT=production
+```
+
+Web service (Vercel, Production and Preview):
+
+```text
+NEXT_PUBLIC_SENTRY_DSN=<DSN of the Sentry project "manifestacije-web">
+NEXT_PUBLIC_SENTRY_ENVIRONMENT=production   # "preview" on Preview
+SENTRY_ORG=<org slug>
+SENTRY_PROJECT=manifestacije-web
+SENTRY_AUTH_TOKEN=<organization auth token, scope project:releases + org:read>  # Production only; mark Sensitive
+```
+
+Source maps are uploaded only when `SENTRY_AUTH_TOKEN` is present in the
+build, and the client maps are deleted from the build output afterwards, so
+they are never served to browsers. Without the token the build is unchanged
+and stack traces stay minified.
+
+If Sentry is unreachable or the monthly quota is used up, events are dropped
+by the SDK in the background; requests are answered exactly as before.
+
 ## Transactional Email (Resend)
 
 Resend handles outbound transactional email only — organizer welcome, event

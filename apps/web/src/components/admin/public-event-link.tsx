@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import Link from "next/link"
 import { useState } from "react"
 import { ExternalLink, Eye, Loader2 } from "lucide-react"
@@ -24,7 +25,7 @@ function DraftPreviewButton({ event }: { event: LinkedEvent }) {
     setBusy(true)
     try {
       const res = await authedFetch(`/api/admin/events/${event.id}/preview-link`, { method: "POST" })
-      if (!res.ok) { toast.error("Pregled nije dostupan", { description: await res.text() }); return }
+      if (!res.ok) { toast.error("Pregled nije dostupan", { description: await apiErrorText(res) }); return }
       const { slug, token, expiresInMinutes } = (await res.json()) as { slug: string; token: string; expiresInMinutes: number }
       // /api/preview validates the token against the API, turns on Draft Mode
       // and redirects to /eventi/<slug>. The token cannot stay in the page URL:

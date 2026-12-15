@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useState, type FormEvent } from "react"
 import { Link2, Loader2 } from "lucide-react"
 import { toast } from "sonner"
@@ -38,7 +39,7 @@ export function AddMonitoredSourceForm({ onCreated }: { onCreated?: () => void }
           checkIntervalMinutes: (Number(checkIntervalDays) || 1) * 1440,
         }),
       })
-      if (!res.ok) { toast.error("Dodavanje neuspješno", { description: await res.text() }); return }
+      if (!res.ok) { toast.error("Dodavanje neuspješno", { description: await apiErrorText(res) }); return }
       toast.success("Izvor dodan u nadzor")
       setName("")
       setUrl("")

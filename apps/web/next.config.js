@@ -26,8 +26,12 @@ const regionAliasRedirects = Object.entries(REGION_SLUG_ALIASES).flatMap(([alias
   { source: `/kamo-za-vikend/regije/${alias}`, destination: `/kamo-za-vikend/regije/${canonical}`, statusCode: 301 },
 ]);
 
+const { withSentryConfig } = require("@sentry/nextjs/config");
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Next 14 only runs instrumentation.ts (Sentry's server/edge init) behind this flag.
+  experimental: { instrumentationHook: true },
   // The E2E suite builds with its own NEXT_PUBLIC_API_URL, so it needs a build
   // directory of its own; otherwise each run would invalidate the developer's
   // `.next` and the next `pnpm dev` would rebuild from scratch. Unset
@@ -61,4 +65,17 @@ const nextConfig = {
     ];
   },
 };
-module.exports = nextConfig;
+// Source maps are uploaded only when SENTRY_AUTH_TOKEN is set (Vercel
+// production), and the client maps are deleted from the build afterwards, so
+// they are never served publicly. Without the token the build is unchanged.
+const uploadSourceMaps = Boolean(process.env.SENTRY_AUTH_TOKEN);
+module.exports = withSentryConfig(nextConfig, {
+  org: process.env.SENTRY_ORG,
+  project: process.env.SENTRY_PROJECT,
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+  silent: !process.env.CI,
+  telemetry: false,
+  sourcemaps: { upload: uploadSourceMaps, delete: true },
+  release: { create: uploadSourceMaps, name: process.env.SENTRY_RELEASE || process.env.VERCEL_GIT_COMMIT_SHA || undefined },
+  widenClientFileUpload: true,
+});

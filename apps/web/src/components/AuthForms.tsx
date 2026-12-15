@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorText } from "@/lib/api-error";
 import { FormEvent, useEffect, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { API_URL } from "@/lib/api";
@@ -101,7 +102,7 @@ export function OrganizerEventForm({ source = false }: { source?: boolean }) {
           isFree: form.get("isFree") === "on"
         };
     const res = await authedFetch(source ? "/api/organizer/events/submit-url" : "/api/organizer/events", { method: "POST", body: JSON.stringify(body) });
-    setMsg(res.ok ? { ok: "Submitted for admin review." } : { error: await res.text() });
+    setMsg(res.ok ? { ok: "Submitted for admin review." } : { error: await apiErrorText(res) });
   }
   if (source) {
     return (
@@ -135,7 +136,7 @@ export function AuthedList({ path, title }: { path: string; title: string }) {
   const [msg, setMsg] = useState<Msg>({});
   useEffect(() => {
     authedFetch(path).then(async (res) => {
-      if (!res.ok) return setMsg({ error: await res.text() });
+      if (!res.ok) return setMsg({ error: await apiErrorText(res) });
       setData(await res.json());
     });
   }, [path]);
@@ -152,7 +153,7 @@ export function AdminActionPanel({ eventId }: { eventId?: string }) {
   const [msg, setMsg] = useState<Msg>({});
   async function action(path: string) {
     const res = await authedFetch(path, { method: "POST" });
-    setMsg(res.ok ? { ok: "Action done." } : { error: await res.text() });
+    setMsg(res.ok ? { ok: "Action done." } : { error: await apiErrorText(res) });
   }
   if (!eventId) return null;
   return (
@@ -181,7 +182,7 @@ export function UrlParsePanel({ onParsed }: { onParsed?: (sourceId: number) => v
       body: JSON.stringify({ sourceUrl }),
     });
     setLoading(false);
-    if (!res.ok) return setMsg({ error: await res.text() });
+    if (!res.ok) return setMsg({ error: await apiErrorText(res) });
     const data = await res.json();
     const count = (data.parsedJson?.candidates?.length ?? 0);
     setMsg({ ok: `Stored source #${data.id} — ${count} candidate${count !== 1 ? "s" : ""} parsed. Open source to review.` });
@@ -209,7 +210,7 @@ export function SourceCreatePanel() {
       method: "POST",
       body: JSON.stringify({ rawEmailSubject: form.get("subject"), rawEmailFrom: form.get("from"), rawText: form.get("rawText"), sourceUrl: form.get("sourceUrl") })
     });
-    setMsg(res.ok ? { ok: "Source parsed and stored." } : { error: await res.text() });
+    setMsg(res.ok ? { ok: "Source parsed and stored." } : { error: await apiErrorText(res) });
   }
   return (
     <form onSubmit={submit} className="grid gap-3 rounded border bg-white p-4">

@@ -1,3 +1,4 @@
+import { apiErrorText } from "@/lib/api-error"
 import { pricingLabel } from "./pricing"
 export type RevisionChange = { field: string; original: unknown; proposed: unknown }
 export type EventRevision = {
@@ -39,6 +40,5 @@ export function revisionValue(field: string, value: unknown, categories: EventRe
 }
 
 export async function revisionApiError(response: Response) {
-  const text = await response.text()
-  try { const data = JSON.parse(text); return typeof data.message === "string" ? data.message : "Zahtjev nije uspio." } catch { return text || "Zahtjev nije uspio." }
+  return apiErrorText(response)
 }

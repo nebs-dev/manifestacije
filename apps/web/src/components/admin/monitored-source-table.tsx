@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useState } from "react"
 import Link from "next/link"
 import { Globe, FileText, Play, Loader2, Pause, PlayCircle } from "lucide-react"
@@ -35,7 +36,7 @@ export function MonitoredSourceTable({ sources, onChange }: { sources: Monitored
     try {
       const res = await authedFetch(`/api/admin/monitored-sources/${id}/run`, { method: "POST" })
       if (res.ok) { toast.success("Provjera završena", { description: name }); onChange?.() }
-      else toast.error("Provjera neuspješna", { description: await res.text() })
+      else toast.error("Provjera neuspješna", { description: await apiErrorText(res) })
     } finally {
       setRunningId(null)
     }

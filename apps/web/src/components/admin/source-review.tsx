@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { Textarea } from "@/components/ui/textarea"
 import { ScreenshotsPicker, screenshotsPayload, type ScreenshotInput } from "@/components/screenshots-picker"
 import { useCallback, useEffect, useMemo, useState } from "react"
@@ -290,8 +291,7 @@ function SourceTools({ source, onReparse }: { source: EventSource; onReparse?: (
 }
 
 async function apiMessage(res: Response): Promise<string | undefined> {
-  const text = await res.text().catch(() => "")
-  try { return (JSON.parse(text) as { message?: string }).message ?? text } catch { return text || undefined }
+  return apiErrorText(res)
 }
 
 async function uploadAdminEvidence(file: File): Promise<string | undefined> {

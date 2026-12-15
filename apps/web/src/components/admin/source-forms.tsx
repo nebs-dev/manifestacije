@@ -1,6 +1,7 @@
 "use client"
 
 import { ScreenshotsPicker, screenshotsPayload, type ScreenshotInput } from "@/components/screenshots-picker"
+import { apiErrorText } from "@/lib/api-error"
 import { useRef, useState, type DragEvent, type FormEvent } from "react"
 import { useRouter } from "next/navigation"
 import { ImagePlus, Link2, Loader2, Plus, Sparkles, X, Upload } from "lucide-react"
@@ -73,7 +74,7 @@ export function ParseUrlForm({ onParsed }: { onParsed?: (id: number) => void }) 
         method: "POST",
         body: JSON.stringify({ sourceUrl, useLlm }),
       })
-      if (!res.ok) { toast.error("Parsiranje neuspješno", { description: await res.text() }); return }
+      if (!res.ok) { toast.error("Parsiranje neuspješno", { description: await apiErrorText(res) }); return }
       const data = await res.json()
       toast.success("Parsiranje završeno", { description: sourceUrl })
       setSourceUrl("")
@@ -197,7 +198,7 @@ export function ManualSourceForm({ onCreated }: { onCreated?: () => void }) {
           useLlm: useLlm || screenshots.length > 0,
         }),
       })
-      if (!res.ok) { toast.error("Kreiranje neuspješno", { description: await res.text() }); return }
+      if (!res.ok) { toast.error("Kreiranje neuspješno", { description: await apiErrorText(res) }); return }
       toast.success("Izvor kreiran")
       setLabel("")
       setFrom("")

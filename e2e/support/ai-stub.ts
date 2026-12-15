@@ -100,6 +100,11 @@ export class AiStub {
     await this.request.post(`${AI_STUB_URL}/__control`, { data: { mode: "malformed" } });
   }
 
+  /** The next parse gets exactly this text as the model's reply. */
+  async willReturnText(text: string): Promise<void> {
+    await this.request.post(`${AI_STUB_URL}/__control`, { data: { mode: "raw", text } });
+  }
+
   async callCount(): Promise<number> {
     const response = await this.request.get(`${AI_STUB_URL}/__requests`);
     return ((await response.json()) as { count: number }).count;

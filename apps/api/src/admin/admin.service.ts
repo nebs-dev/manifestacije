@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import { DuplicateStatus, EventStatus, EventSourceStatus, EventSourceType, OrganizerStatus, Prisma } from "@prisma/client";
 import * as bcrypt from "bcryptjs";
 import { PrismaService } from "../prisma/prisma.service";
+import { setPipelinePhase } from "../observability/request-context";
 import { slugify, uniqueSlug } from "../common/slug";
 import { formatZagrebIso, zagrebDateKey } from "../common/zagreb-time";
 import { findOrCreateCity } from "../common/city-resolver";
@@ -764,6 +765,7 @@ export class AdminService {
     const unstored = (dto.screenshots ?? []).filter(shot => !shot.imageUrl).map(({ base64, mediaType }) => ({ base64, mediaType }));
     const result = sourceImageUrls.length || unstored.length ? parsedWithEvidence(parsed, { sourceImageUrls, pendingScreenshots: unstored }) : parsed;
     const { confidence, status } = this.sourceMetaFromResult(result);
+    setPipelinePhase("persist");
     return this.prisma.eventSource.create({
       data: {
         type: EventSourceType.EMAIL,

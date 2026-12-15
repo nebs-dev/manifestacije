@@ -109,6 +109,9 @@ export const apiServerEnv: Record<string, string> = {
   CLOUDINARY_API_SECRET: "",
   GOOGLE_PLACES_API_KEY: "",
 
+  // Monitoring: never reported from a test run.
+  SENTRY_DSN: "",
+
   PUBLIC_WEB_URL: WEB_URL,
   WEB_URL,
   REVALIDATE_SECRET,
@@ -137,6 +140,10 @@ export const webServerEnv: Record<string, string> = {
   NEXT_PUBLIC_WEB_URL: WEB_URL,
   NEXT_PUBLIC_GA_ID: "",
   NEXT_PUBLIC_CARTO_BASEMAP_KEY: "",
+  // Monitoring off, and no source-map upload from a test build.
+  NEXT_PUBLIC_SENTRY_DSN: "",
+  SENTRY_DSN: "",
+  SENTRY_AUTH_TOKEN: "",
   REVALIDATE_SECRET,
   // A build directory of its own, so an E2E run never invalidates the
   // developer's `.next` (the two builds differ in NEXT_PUBLIC_API_URL).

@@ -36,6 +36,7 @@ const termIdentity = (scope: string, titleKey: string, city: string | null | und
   return `${scope}|${titleKey}|${discoveryTitleKey(city)}|${term}`;
 };
 import { CreateMonitoredSourceDto, UpdateMonitoredSourceDto } from "./monitored-sources.dto";
+import { isExpectedError, reportError } from "../observability/report";
 
 const MAX_CONSECUTIVE_FAILURES_BEFORE_DISABLE = 10;
 const MAX_BACKOFF_MULTIPLIER = 8;
@@ -153,6 +154,16 @@ export class MonitoredSourcesService {
   // this tick just decides "is anything due right now."
   @Cron(CronExpression.EVERY_5_MINUTES)
   async runDueChecks() {
+    try {
+      await this.runDueChecksOnce();
+    } catch (err) {
+      // The scheduler only logs a failed tick; report it so a broken cron is seen.
+      this.logger.error("Monitored-source cron tick failed", err instanceof Error ? err.stack : String(err));
+      reportError(err, { operation: "monitored_source.cron" });
+    }
+  }
+
+  private async runDueChecksOnce() {
     const due = await this.dueSources();
     if (due.length === 0) return;
     this.logger.log(`${due.length} monitored source(s) due for check`);
@@ -167,6 +178,7 @@ export class MonitoredSourcesService {
             await this.checkClaimedSource(claimed);
           } catch (err) {
             this.logger.error(`Unhandled error checking source ${source.id}`, err instanceof Error ? err.stack : String(err));
+            reportError(err, { operation: "monitored_source.cron", ids: { monitored_source_id: source.id } });
           }
         }),
       );
@@ -248,6 +260,9 @@ export class MonitoredSourcesService {
       await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "DONE", result: outcome } });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      if (!isExpectedError(err)) {
+        reportError(err, { operation: "monitored_source.check", ids: { monitored_source_id: source.id, ingestion_job_id: job.id } });
+      }
       await this.recordFailure(source.id, message);
       await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "FAILED", error: message } }).catch(() => undefined);
     } finally {

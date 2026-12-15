@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { EventSupplementPanel } from "@/components/admin/event-supplement-panel"
 import { RichTextEditor } from "@/components/rich-text-editor"
 import { PricingSelect } from "@/components/pricing-select"
@@ -123,7 +124,7 @@ export function EventEditForm({
     setOrganizersLoading(true)
     authedFetch("/api/admin/organizers")
       .then(async (res) => {
-        if (!res.ok) throw new Error(await res.text())
+        if (!res.ok) throw new Error(await apiErrorText(res))
         return res.json() as Promise<AdminOrganizer[]>
       })
       .then((data) => {
@@ -188,7 +189,7 @@ export function EventEditForm({
         onUpdate?.()
         return true
       } else {
-        toast.error("Greška pri spremanju", { description: await res.text() })
+        toast.error("Greška pri spremanju", { description: await apiErrorText(res) })
         return false
       }
     } catch (error) {
@@ -242,7 +243,7 @@ export function EventEditForm({
           endTime: splitForm.endTime || undefined,
         }),
       })
-      if (!res.ok) throw new Error(await res.text())
+      if (!res.ok) throw new Error(await apiErrorText(res))
       const result = await res.json() as { _seriesCount: number }
       toast.success(`Kreirano ${result._seriesCount} termina`, { description: "Prvi termin je ovaj isti događaj — ostali su novi." })
       window.location.reload()
@@ -264,7 +265,7 @@ export function EventEditForm({
         toast.success("Događaj dupliciran", { description: form.title })
         window.location.href = `/admin/events/${duplicated.id}`
       } else {
-        toast.error("Greška pri dupliciranju", { description: await res.text() })
+        toast.error("Greška pri dupliciranju", { description: await apiErrorText(res) })
       }
     } finally {
       setSaving(false)

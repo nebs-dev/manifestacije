@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useEffect, useState, useCallback } from "react"
 import Link from "next/link"
 import { ExternalLink, Pencil, Loader2 } from "lucide-react"
@@ -54,7 +55,7 @@ function EditSourceForm({ source, onSaved, onCancel }: { source: MonitoredSource
           checkIntervalMinutes: (Number(checkIntervalDays) || 1) * 1440,
         }),
       })
-      if (!res.ok) { toast.error("Spremanje neuspješno", { description: await res.text() }); return }
+      if (!res.ok) { toast.error("Spremanje neuspješno", { description: await apiErrorText(res) }); return }
       toast.success("Izvor spremljen")
       onSaved()
     } finally {

@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useRef, useState } from "react"
 import Link from "next/link"
 import { CheckCircle2, Loader2, TriangleAlert, Upload, X } from "lucide-react"
@@ -97,7 +98,7 @@ export function BulkPosterUpload() {
         useLlm: true,
       }),
     })
-    if (!response.ok) throw new Error((await response.text()) || "Obrada nije uspjela.")
+    if (!response.ok) throw new Error(await apiErrorText(response))
     const source = await response.json()
     update(item.id, { status: "done", sourceId: source.id, candidates: source.parsedJson?.candidates?.length ?? 0 })
   }
