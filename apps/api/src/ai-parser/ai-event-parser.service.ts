@@ -751,7 +751,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       // A 400 about the schema itself (unbilled) must not stop extraction for
       // everyone: ask once more without it, the way every call went before
       // structured outputs. Other errors keep their handling below.
-      if (statusOf(error) === 400 && error instanceof Error && /output_config|json_schema|schema/i.test(error.message)) {
+      if (isStructuredOutputRejection(error)) {
         this.logger.warn("AI provider rejected the output schema; retrying without structured outputs");
         structuredOutputFallback = true;
         return request(false);
@@ -1697,6 +1697,19 @@ const eventProperties = {
  * normalizer below, as before. Always a `candidates` list, even for one event.
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs
  */
+/**
+ * A 400 that the API gave because of structured outputs themselves, read from
+ * the response body the SDK keeps. Only the documented compile message and
+ * errors that name the output format count; any other 400 (an image too
+ * large, a malformed message) is handled as before, never retried.
+ */
+export function isStructuredOutputRejection(error: unknown): boolean {
+  if (!error || typeof error !== "object" || (error as { status?: unknown }).status !== 400) return false;
+  const body = (error as { error?: { error?: { message?: unknown } } }).error;
+  const message = typeof body?.error?.message === "string" ? body.error.message : "";
+  return /\boutput_config\b|\boutput_format\b|\bjson_schema\b|Schema is too complex for compilation/i.test(message);
+}
+
 /**
  * A bare ASCII quote meant to close „ ends a JSON string. Under structured
  * outputs that reply still parses, with the title or description cut at the

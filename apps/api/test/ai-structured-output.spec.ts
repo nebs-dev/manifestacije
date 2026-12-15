@@ -147,9 +147,19 @@ describe("AI extraction with structured outputs", () => {
   // Nothing short of a paid call proves the API accepts the schema. If it
   // ever refuses it (400, unbilled), extraction must not stop for everyone:
   // the same request goes once more without the schema, as before this change.
-  it("retries once without the schema when the API rejects the schema itself", async () => {
-    const rejected = Object.assign(new Error('400 {"type":"error","error":{"type":"invalid_request_error","message":"output_config.format.schema: Schema is too complex for compilation"}}'), { status: 400 });
-    create.mockRejectedValueOnce(rejected).mockResolvedValueOnce({ content: [{ type: "text", text: JSON.stringify({ candidates: [event()] }) }], stop_reason: "end_turn" });
+  // The SDK's own error, as the API returns it: the message sits in the
+  // response body, not in a string the code has to guess at.
+  const apiError = (status: number, message: string) => {
+    const { APIError } = jest.requireActual("@anthropic-ai/sdk");
+    return APIError.generate(status, { type: "error", error: { type: "invalid_request_error", message } }, undefined, new Headers());
+  };
+
+  it.each([
+    ["the documented compile limit", "Schema is too complex for compilation"],
+    ["an unsupported keyword in the schema", "output_config.format.schema: property 'minimum' is not supported"],
+    ["the format block itself", "output_config.format.type: Input should be 'json_schema'"],
+  ])("retries once without the schema when the API rejects structured outputs: %s", async (_case, message) => {
+    create.mockRejectedValueOnce(apiError(400, message)).mockResolvedValueOnce({ content: [{ type: "text", text: JSON.stringify({ candidates: [event()] }) }], stop_reason: "end_turn" });
     const result = await parse();
     expect(result.candidates[0].title).toBe("Brace");
     expect(create).toHaveBeenCalledTimes(2);
@@ -158,10 +168,14 @@ describe("AI extraction with structured outputs", () => {
     expect(create.mock.calls[1][0].model).toBe("claude-haiku-4-5");
   });
 
-  it("does not retry other bad requests", async () => {
-    const rejected = Object.assign(new Error('400 {"type":"error","error":{"type":"invalid_request_error","message":"image exceeds 5 MB maximum"}}'), { status: 400 });
-    create.mockRejectedValue(rejected);
-    await expect(parse()).rejects.toMatchObject({ status: 400 });
+  it.each([
+    ["an oversized image", 400, "messages.0.content.1.image: image exceeds 5 MB maximum"],
+    ["another field that mentions a schema", 400, "tools.0.input_schema: Field required"],
+    ["a 400 with no recognisable message", 400, "Invalid request"],
+    ["a server error that names output_config", 500, "output_config could not be processed"],
+  ])("does not retry %s", async (_case, status, message) => {
+    create.mockRejectedValue(apiError(status, message));
+    await expect(parse()).rejects.toBeDefined();
     expect(create).toHaveBeenCalledTimes(1);
   });
 
