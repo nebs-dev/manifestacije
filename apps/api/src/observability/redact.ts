@@ -20,24 +20,24 @@ const PATTERNS: [RegExp, string][] = [
   [/(?:\+385|00385|\b0)\s?\(?\d{1,2}\)?[\s/-]?\d{3}[\s/-]?\d{3,4}\b/g, "[phone]"],
 ];
 
-export function redactString(value: string): string {
+export function redactString(value: string, maxLength = MAX_STRING): string {
   let out = value;
   for (const [pattern, replacement] of PATTERNS) out = out.replace(pattern, replacement);
-  return out.length > MAX_STRING ? `${out.slice(0, MAX_STRING)}…[truncated ${out.length - MAX_STRING} chars]` : out;
+  return out.length > maxLength ? `${out.slice(0, maxLength)}…[truncated ${out.length - maxLength} chars]` : out;
 }
 
 /** Deep copy with every string redacted. Cycles and depth are bounded. */
-export function redactDeep<T>(value: T, depth = 0, seen = new WeakSet<object>()): T {
-  if (typeof value === "string") return redactString(value) as T;
+export function redactDeep<T>(value: T, depth = 0, seen = new WeakSet<object>(), maxLength = MAX_STRING): T {
+  if (typeof value === "string") return redactString(value, maxLength) as T;
   if (value === null || typeof value !== "object") return value;
   if (depth > 8 || seen.has(value as object)) return "[…]" as T;
   seen.add(value as object);
-  if (Array.isArray(value)) return value.slice(0, 200).map((v) => redactDeep(v, depth + 1, seen)) as T;
+  if (Array.isArray(value)) return value.slice(0, 200).map((v) => redactDeep(v, depth + 1, seen, maxLength)) as T;
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
     out[key] = /authorization|cookie|password|secret|token|api[_-]?key|base64|screenshot/i.test(key)
       ? "[Filtered]"
-      : redactDeep(v, depth + 1, seen);
+      : redactDeep(v, depth + 1, seen, maxLength);
   }
   return out as T;
 }

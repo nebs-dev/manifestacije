@@ -4,6 +4,7 @@ import { DuplicateStatus, EventStatus, EventSourceStatus, EventSourceType, Organ
 import * as bcrypt from "bcryptjs";
 import { PrismaService } from "../prisma/prisma.service";
 import { setPipelinePhase } from "../observability/request-context";
+import { compareExtraction, sendExtractionFeedback, type ExtractionFeedback } from "../observability/extraction-feedback";
 import { slugify, uniqueSlug } from "../common/slug";
 import { formatZagrebIso, zagrebDateKey } from "../common/zagreb-time";
 import { findOrCreateCity } from "../common/city-resolver";
@@ -758,7 +759,7 @@ export class AdminService {
     const screenshots = (dto.screenshots ?? []).map(({ base64, mediaType }) => ({ base64, mediaType }));
     const sourceImageUrls = (dto.screenshots ?? []).map(shot => shot.imageUrl).filter((url): url is string => Boolean(url));
     const parsed = (dto.useLlm || dto.screenshotBase64 || screenshots.length)
-      ? await this.parser.parseBatchWithLlm({ rawText: dto.rawText, sourceUrl: dto.sourceUrl, screenshotBase64: dto.screenshotBase64, screenshotMediaType: dto.screenshotMediaType, screenshots, contextHint: dto.contextHint })
+      ? await this.parser.parseBatchWithLlm({ rawText: dto.rawText, sourceUrl: dto.sourceUrl, screenshotBase64: dto.screenshotBase64, screenshotMediaType: dto.screenshotMediaType, screenshots, contextHint: dto.contextHint, telemetry: { operation: "admin.manual_source" } })
       : await this.parser.parseBatch({ rawText: dto.rawText, sourceUrl: dto.sourceUrl });
     // Screenshots stay attached for review and later re-parsing (EVT-07): by
     // URL when uploaded, otherwise inline.
@@ -819,7 +820,7 @@ export class AdminService {
     const effectiveHtml = subPageRawText ? undefined : rawHtml || undefined;
     let result = (effectiveHtml && this.parser.extractJsonLdEvents(effectiveHtml, dto.sourceUrl))
       || (dto.useLlm
-        ? await this.parser.parseBatchWithLlm({ rawText: subPageRawText, rawHtml: effectiveHtml, sourceUrl: dto.sourceUrl })
+        ? await this.parser.parseBatchWithLlm({ rawText: subPageRawText, rawHtml: effectiveHtml, sourceUrl: dto.sourceUrl, telemetry: { operation: "admin.parse_url" } })
         : await this.parser.parseBatch({ rawText: subPageRawText, rawHtml: effectiveHtml, sourceUrl: dto.sourceUrl }));
     result = dropPastCandidates(result);
     result = await flagAlreadyImported(this.prisma, this.duplicates, result);
@@ -854,7 +855,7 @@ export class AdminService {
     let result: ParsedSourceResult;
     try {
       result = (!input.screenshots.length && !input.supplementText && input.rawHtml && this.parser.extractJsonLdEvents(input.rawHtml, input.sourceUrl ?? ""))
-        || await this.parser.parseBatchWithLlm(input);
+        || await this.parser.parseBatchWithLlm({ ...input, telemetry: { operation: "admin.source_reparse", ids: { event_source_id: id } } });
     } catch (error) {
       // Keep everything (including supplements) and record why, so the editor can retry.
       await this.prisma.$transaction(async tx => {
@@ -949,6 +950,7 @@ export class AdminService {
         supplementText: dto.text,
         screenshots,
         contextHint: "Ovo je dopuna JEDNOG postojećeg događaja: vrati točno jedan kandidat s potpunim, ažuriranim podacima tog događaja.",
+        telemetry: { operation: "admin.event_supplement", ids: { event_id: eventId, event_source_id: row.id } },
       });
     } catch (error) {
       await this.prisma.eventSource.update({ where: { id: row.id }, data: { parsedJson: { ...(row.parsedJson as object), parseError: parseFailureReason(error) } as object } });
@@ -1050,10 +1052,11 @@ export class AdminService {
       return this.importCandidate(tx, id, candidateIndex, candidateOverride, publish, createdByUserId);
     }, { timeout: 60000 });
     // External side effects follow commit; retries cannot recreate this candidate.
+    if (result.feedback) sendExtractionFeedback({ ...result.feedback, ids: { eventSourceId: id, candidateIndex, eventId: result.event.id } });
     for (const tag of ["events", "taxonomy"] as const) { try { await this.revalidate.revalidate(tag); } catch { /* already committed */ } }
     try { await this.duplicates.detectForEvent(result.event.id); } catch { /* advisory */ }
     if (publish && result.event.organizerId) await this.notifyOrganizerOfStatusChange(result.event.id, EventStatus.PUBLISHED);
-    return result;
+    return { event: result.event, candidateIndex: result.candidateIndex };
   }
 
   private async importCandidate(db: Prisma.TransactionClient, id: number, candidateIndex: number, candidateOverride?: CandidateOverrideDto, publish = false, createdByUserId?: number) {
@@ -1131,9 +1134,25 @@ export class AdminService {
       { organizerId, status: publish ? EventStatus.PUBLISHED : EventStatus.PENDING_REVIEW, sourceType: "URL_SUBMISSION", createdByUserId }, db
     );
 
+    let feedback: { feedback: ExtractionFeedback; ai?: { traceId: string; observationId?: string }; sourceText?: string } | undefined;
     if (isBatchFormat) {
       const result = parsedJson as ParsedSourceResult;
       const primaryCategory = categoryIds?.length ? category?.slug ?? candidate.category : candidate.category;
+      // What the editor approved against what the model returned: no extra
+      // step for the editor, and it never blocks the import.
+      try {
+        const sourceText = this.feedbackSourceText(source, result);
+        feedback = {
+          feedback: compareExtraction({
+            ai: originalCandidate,
+            final: { ...candidate, category: primaryCategory, startsAt: event.startsAt, endsAt: event.endsAt, isAllDay: event.isAllDay },
+            decision: "approved_auto",
+            sourceText,
+          }),
+          ai: originalCandidate._ai,
+          sourceText,
+        };
+      } catch { feedback = undefined; }
       const updatedCandidates = result.candidates.map((c, i) =>
         i === candidateIndex
           ? {
@@ -1144,6 +1163,7 @@ export class AdminService {
               warnings: c.warnings,
               _status: "created" as const,
               _eventId: event.id,
+              ...(feedback ? { _feedback: feedback.feedback } : {}),
             }
           : c
       );
@@ -1161,7 +1181,17 @@ export class AdminService {
     // though the row it arrived in may later be deleted.
     await this.recordDiscoveryDecision(db, originalCandidate._discoveryKey, { importedEventId: event.id });
 
-    return { event, candidateIndex };
+    return { event, candidateIndex, feedback };
+  }
+
+  /** The text the model read, for the fabrication check. None for screenshot
+   *  sources: an image is never compared, and never sent anywhere. */
+  private feedbackSourceText(source: { rawText: string | null; rawHtml: string | null }, result: ParsedSourceResult): string | undefined {
+    const evidence = result as ParsedSourceResult & { sourceImageUrls?: unknown[]; pendingScreenshots?: unknown[] };
+    if (evidence.sourceImageUrls?.length || evidence.pendingScreenshots?.length) return undefined;
+    if (source.rawText?.trim()) return source.rawText;
+    if (source.rawHtml) return this.parser.textForFingerprint(source.rawHtml.slice(0, DERIVED_HTML_LIMIT));
+    return undefined;
   }
 
   /**
@@ -1189,7 +1219,8 @@ export class AdminService {
   /** Marks a parsed candidate as ignored, or, with `undo`, puts an ignored one
    *  back on the pending list. Created candidates stay untouched either way. */
   async ignoreCandidate(id: number, candidateIndex: number, undo = false) {
-    return this.prisma.$transaction(async db => {
+    let rejected: { candidate: ParsedSourceResult["candidates"][number]; feedback: ExtractionFeedback } | undefined;
+    const updated = await this.prisma.$transaction(async db => {
       await db.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
       const source = await db.eventSource.findUnique({ where: { id } });
       if (!source?.parsedJson) throw new BadRequestException("Source has no parsed JSON");
@@ -1204,9 +1235,11 @@ export class AdminService {
 
       if (result.candidates[candidateIndex]._status === "created") throw new ConflictException("Kandidat već ima kreiran događaj.");
       const nextStatus = undo ? ("pending" as const) : ("ignored" as const);
+      const decided = undo ? undefined : compareExtraction({ ai: result.candidates[candidateIndex], final: result.candidates[candidateIndex], decision: "rejected" });
       const updatedCandidates = result.candidates.map((c, i) =>
-        i === candidateIndex ? { ...c, _status: nextStatus } : c
+        i === candidateIndex ? { ...c, _status: nextStatus, _feedback: decided } : c
       );
+      if (decided) rejected = { candidate: result.candidates[candidateIndex], feedback: decided };
       const allDone = updatedCandidates.every((c) => c._status === "created" || c._status === "ignored");
 
       await this.recordDiscoveryDecision(db, result.candidates[candidateIndex]._discoveryKey, {
@@ -1218,6 +1251,8 @@ export class AdminService {
         data: { parsedJson: { ...result, candidates: updatedCandidates } as object, status: allDone ? "LINKED" : "PARSED" },
       });
     });
+    if (rejected) sendExtractionFeedback({ feedback: rejected.feedback, ai: rejected.candidate._ai, ids: { eventSourceId: id, candidateIndex } });
+    return updated;
   }
 
   /**
@@ -1237,8 +1272,9 @@ export class AdminService {
   async ignoreCandidates(id: number, candidateIndexes: number[]) {
     const unique = [...new Set(candidateIndexes)].sort((a, b) => a - b);
     if (unique.length === 0) throw new BadRequestException("Nije odabran nijedan kandidat.");
+    const afterCommit: (() => void)[] = [];
 
-    return this.prisma.$transaction(async db => {
+    const outcome = await this.prisma.$transaction(async db => {
       await db.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
       const source = await db.eventSource.findUnique({ where: { id } });
       if (!source?.parsedJson) throw new BadRequestException("Source has no parsed JSON");
@@ -1255,7 +1291,12 @@ export class AdminService {
 
       const ignoredAt = new Date();
       const chosen = new Set(unique);
-      const updatedCandidates = result.candidates.map((c, i) => (chosen.has(i) ? { ...c, _status: "ignored" as const } : c));
+      const rejection = (c: ParsedSourceResult["candidates"][number]) => compareExtraction({ ai: c, final: c, decision: "rejected", now: ignoredAt });
+      const updatedCandidates = result.candidates.map((c, i) => (chosen.has(i) ? { ...c, _status: "ignored" as const, _feedback: rejection(c) } : c));
+      for (const index of unique) {
+        const c = updatedCandidates[index];
+        afterCommit.push(() => sendExtractionFeedback({ feedback: c._feedback as ExtractionFeedback, ai: c._ai, ids: { eventSourceId: id, candidateIndex: index } }));
+      }
       const allDone = updatedCandidates.every((c) => c._status === "created" || c._status === "ignored");
 
       for (const index of unique) {
@@ -1268,6 +1309,8 @@ export class AdminService {
       });
       return { ignored: unique.length, candidateIndexes: unique };
     });
+    for (const send of afterCommit) send();
+    return outcome;
   }
 
   duplicatesList() {

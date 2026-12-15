@@ -1,0 +1,199 @@
+import { propagateAttributes, startObservation } from "@langfuse/tracing";
+import type { LangfuseGeneration } from "@langfuse/tracing";
+import { langfuseEnabled } from "./langfuse";
+import { redactDeep, redactString } from "./redact";
+import { currentRequestId, setLangfuseTraceId } from "./request-context";
+
+/** What a caller of the extractor says about itself, for traces only. */
+export type AiTelemetry = {
+  /** e.g. "admin.manual_source", "monitored_source.listing", "organizer.submission". */
+  operation?: string;
+  /** Internal identifiers: event source, monitored source, event, user. Never content. */
+  ids?: Record<string, string | number | undefined | null>;
+  /** Called once per model call with its token usage, traced or not (the live eval's cost guard). */
+  onUsage?: (info: { usage?: ProviderUsage; model: string; promptVersion: string }) => void;
+};
+
+/**
+ * USD per million tokens, from https://platform.claude.com/docs/en/about-claude/pricing
+ * (read 2026-12-15). An estimate for the trace; the invoice is the authority.
+ */
+export const MODEL_PRICING_USD_PER_MTOK: Record<string, { input: number; output: number; cacheWrite: number; cacheRead: number }> = {
+  "claude-haiku-4-5": { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 },
+};
+
+export type ProviderUsage = {
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+};
+
+export function estimateCostUsd(model: string, usage: ProviderUsage | undefined) {
+  const price = MODEL_PRICING_USD_PER_MTOK[model];
+  if (!price || !usage) return undefined;
+  const input = ((usage.input_tokens ?? 0) * price.input) / 1e6;
+  const output = ((usage.output_tokens ?? 0) * price.output) / 1e6;
+  const cacheWrite = ((usage.cache_creation_input_tokens ?? 0) * price.cacheWrite) / 1e6;
+  const cacheRead = ((usage.cache_read_input_tokens ?? 0) * price.cacheRead) / 1e6;
+  return { input, output, cache_write: cacheWrite, cache_read: cacheRead, total: input + output + cacheWrite + cacheRead };
+}
+
+export type ExtractionTraceStart = {
+  telemetry?: AiTelemetry;
+  inputKind: "screenshot" | "html" | "text";
+  model: string;
+  promptVersion: string;
+  modelParameters: Record<string, string | number>;
+  /** The user-turn text sent to the model (never the system prompt, never image bytes). */
+  promptText: string;
+  images: { mediaType: string; base64: string }[];
+  sourceUrl?: string;
+};
+
+export type ExtractionTraceEnd = {
+  rawOutput: string;
+  usage?: ProviderUsage;
+  parseMode: "strict" | "repaired" | "salvaged";
+  candidates: Record<string, unknown>[];
+};
+
+export type ExtractionTrace = {
+  traceId?: string;
+  observationId?: string;
+  succeeded(result: ExtractionTraceEnd): void;
+  failed(reason: string, details?: { rawOutput?: string; usage?: ProviderUsage; providerStatus?: number }): void;
+};
+
+
+/** Source URL without query or fragment: those can hold tokens. */
+function bareUrl(url: string | undefined) {
+  if (!url) return undefined;
+  try { const u = new URL(url); return `${u.origin}${u.pathname}`; } catch { return undefined; }
+}
+
+function cleanIds(ids: AiTelemetry["ids"]) {
+  return Object.fromEntries(Object.entries(ids ?? {}).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)]));
+}
+
+/**
+ * Opens one Langfuse generation for one model call. Returns a no-op when
+ * Langfuse is off, and never throws: tracing must not change what the
+ * extractor returns or how long it takes.
+ */
+export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTrace {
+  const reportUsage = (usage?: ProviderUsage) => {
+    try { start.telemetry?.onUsage?.({ usage, model: start.model, promptVersion: start.promptVersion }); } catch { /* caller's problem, not the extraction's */ }
+  };
+  const untraced: ExtractionTrace = { succeeded: (r) => reportUsage(r.usage), failed: (_reason, details) => reportUsage(details?.usage) };
+  if (!langfuseEnabled()) return untraced;
+  try {
+    const operation = start.telemetry?.operation ?? `ai.extract.${start.inputKind}`;
+    const requestId = currentRequestId();
+    const ids = cleanIds(start.telemetry?.ids);
+    const generation: LangfuseGeneration = propagateAttributes(
+      {
+        traceName: operation,
+        sessionId: requestId,
+        version: start.promptVersion,
+        tags: ["event-extraction", operation, start.inputKind],
+        metadata: { requestId: requestId ?? "", ...ids },
+      },
+      () => startObservation(
+        "event-extraction",
+        {
+          model: start.model,
+          modelParameters: start.modelParameters,
+          version: start.promptVersion,
+          input: {
+            // Images are described, never sent: no screenshot or base64 leaves for monitoring.
+            images: start.images.map((image) => ({ mediaType: image.mediaType, approxBytes: Math.round((image.base64.length * 3) / 4) })),
+            text: redactString(start.promptText, 12_000),
+            sourceUrl: bareUrl(start.sourceUrl),
+          },
+          metadata: { operation, inputKind: start.inputKind, provider: "anthropic", promptVersion: start.promptVersion, requestId, ...ids },
+        },
+        { asType: "generation" },
+      ),
+    );
+    setLangfuseTraceId(generation.traceId);
+    const usageDetails = (usage?: ProviderUsage) => usage ? {
+      input: usage.input_tokens ?? 0,
+      output: usage.output_tokens ?? 0,
+      cache_creation_input_tokens: usage.cache_creation_input_tokens ?? 0,
+      cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
+    } : undefined;
+    const cost = (usage?: ProviderUsage) => {
+      const estimate = estimateCostUsd(start.model, usage);
+      return estimate ? { ...estimate } : undefined;
+    };
+    return {
+      traceId: generation.traceId,
+      observationId: generation.id,
+      succeeded(result) {
+        reportUsage(result.usage);
+        try {
+          const warnings = result.candidates.flatMap((c) => (Array.isArray(c.warnings) ? c.warnings as string[] : []));
+          const missing = result.candidates.flatMap((c) => (Array.isArray(c.missingFields) ? c.missingFields as string[] : []));
+          generation.update({
+            output: {
+              raw: redactString(result.rawOutput, 20_000),
+              candidates: redactDeep(result.candidates.map(trackedFields)),
+            },
+            usageDetails: usageDetails(result.usage),
+            costDetails: cost(result.usage),
+            level: result.parseMode === "strict" ? "DEFAULT" : "WARNING",
+            statusMessage: result.parseMode === "strict" ? undefined : `model JSON needed ${result.parseMode} parsing`,
+            metadata: {
+              validation: {
+                parseMode: result.parseMode,
+                candidates: result.candidates.length,
+                warnings: warnings.length,
+                missingFields: missing,
+                candidatesNeedingReview: result.candidates.filter((c) => Array.isArray(c.warnings) && (c.warnings as unknown[]).length > 0).length,
+              },
+            },
+          });
+          generation.end();
+        } catch { /* tracing never fails the extraction */ }
+      },
+      failed(reason, details) {
+        reportUsage(details?.usage);
+        try {
+          generation.update({
+            output: details?.rawOutput ? { raw: redactString(details.rawOutput, 20_000) } : undefined,
+            usageDetails: usageDetails(details?.usage),
+            costDetails: cost(details?.usage),
+            level: "ERROR",
+            statusMessage: reason,
+            metadata: { providerStatus: details?.providerStatus },
+          });
+          generation.end();
+        } catch { /* tracing never fails the extraction */ }
+      },
+    };
+  } catch {
+    return untraced;
+  }
+}
+
+/** The fields editors check and the feedback loop compares. */
+export function trackedFields(c: Record<string, unknown>) {
+  const occurrences = Array.isArray(c.occurrences) ? c.occurrences as Record<string, unknown>[] : [];
+  return {
+    title: c.title,
+    startsAt: c.startsAt,
+    endsAt: c.endsAt,
+    isAllDay: c.isAllDay,
+    dateText: c.dateText,
+    timeText: c.timeText,
+    occurrences: occurrences.map((o) => ({ startsAt: o.startsAt, endsAt: o.endsAt, isAllDay: o.isAllDay })),
+    venueName: c.venueName,
+    address: c.address,
+    city: c.city,
+    category: c.category,
+    confidence: c.confidence,
+    missingFields: c.missingFields,
+    warnings: c.warnings,
+  };
+}

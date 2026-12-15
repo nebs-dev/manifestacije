@@ -1,0 +1,88 @@
+import { AdminService } from "../src/admin/admin.service";
+import type { ParsedSourceResult } from "../src/ai-parser/ai-event-parser.service";
+import type { ExtractionFeedback } from "../src/observability/extraction-feedback";
+
+const scoreCreate = jest.fn();
+jest.mock("../src/observability/langfuse", () => ({
+  ...jest.requireActual("../src/observability/langfuse"),
+  langfuseClient: () => ({ score: { create: scoreCreate }, dataset: { createItem: jest.fn().mockResolvedValue({}) }, api: { datasets: { create: jest.fn().mockResolvedValue({}) } } }),
+}));
+
+/**
+ * Seam: AdminService approving and rejecting a parsed candidate, with a fake
+ * database and a fake Langfuse client. The editor does nothing new; the
+ * comparison is a by-product of the decision they already make.
+ */
+const TRACE = { traceId: "f".repeat(32), observationId: "e".repeat(16), model: "claude-haiku-4-5" };
+
+function aiCandidate(overrides: Partial<ParsedSourceResult["candidates"][number]> = {}) {
+  return {
+    title: "Queen & ABBA Pod Svijećama", description: "Koncert uz svijeće.", startsAt: "2027-01-05T20:00:00+01:00", endsAt: "",
+    venueName: "Kino Urania", address: "", city: "Osijek", county: "", region: "", category: "glazba",
+    isFree: false, priceText: "", ticketUrl: "", sourceUrl: "https://source.example/event", organizerName: "",
+    imageUrl: "", confidence: 0.9, missingFields: [], warnings: [], _status: "pending" as const, _ai: TRACE, ...overrides,
+  } as ParsedSourceResult["candidates"][number];
+}
+
+function harness(candidates: ParsedSourceResult["candidates"]) {
+  const parsedJson: ParsedSourceResult = { sourceUrl: "https://source.example", sourceType: "batch", candidates };
+  const prisma = {
+    $transaction: (work: (tx: unknown) => unknown) => work(prisma),
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    eventSource: {
+      findUnique: jest.fn().mockResolvedValue({ id: 5, parsedJson, rawText: "Queen & ABBA Pod Svijećama, Kino Urania, Osijek, 5. prosinca u 20:00", rawHtml: null, sourceUrl: "https://source.example", organizerId: null }),
+      update: jest.fn().mockResolvedValue({ id: 5 }),
+    },
+    discoveredEvent: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    city: { findFirst: jest.fn().mockResolvedValue({ id: 11, county: { region: { slug: "slavonija-i-baranja" } } }) },
+    category: { findFirst: jest.fn().mockResolvedValue({ id: 22 }) },
+    organizer: { findMany: jest.fn().mockResolvedValue([]) },
+  };
+  const events = { createFromDto: jest.fn(async (dto: { startsAt: string }) => ({ id: 44, startsAt: new Date(dto.startsAt), endsAt: null, isAllDay: false, organizerId: null })) };
+  const service = new AdminService(prisma as never, events as never, { textForFingerprint: (h: string) => h } as never, {} as never,
+    { revalidate: jest.fn().mockResolvedValue(true) } as never, { detectForEvent: jest.fn() } as never, { uploadEventImageFromUrl: async () => null } as never);
+  const stored = () => (prisma.eventSource.update.mock.calls.at(-1)![0] as { data: { parsedJson: ParsedSourceResult } }).data.parsedJson.candidates;
+  return { service, stored };
+}
+
+describe("recording what the editor did with the model's candidate", () => {
+  beforeEach(() => scoreCreate.mockReset());
+
+  it("stores the comparison with the candidate and scores the trace when an edited date is approved", async () => {
+    const { service, stored } = harness([aiCandidate()]);
+
+    const response = await service.createEventFromSource(5, 0, { startsAt: "2026-12-05T19:00:00.000Z" });
+
+    expect(response).toEqual({ event: expect.objectContaining({ id: 44 }), candidateIndex: 0 });
+    const feedback = stored()[0]._feedback as ExtractionFeedback;
+    expect(feedback.decision).toBe("approved_with_edits");
+    expect(feedback.fields.year).toEqual({ verdict: "extraction_error", ai: "2027", final: "2026" });
+    expect(feedback.fields.title?.verdict).toBe("correct");
+    expect(scoreCreate).toHaveBeenCalledWith(expect.objectContaining({ traceId: TRACE.traceId, name: "editor_decision", value: "approved_with_edits" }));
+  });
+
+  it("still imports the event when sending feedback fails", async () => {
+    scoreCreate.mockImplementation(() => { throw new Error("Langfuse quota reached"); });
+    const { service, stored } = harness([aiCandidate()]);
+
+    await expect(service.createEventFromSource(5, 0)).resolves.toEqual(expect.objectContaining({ candidateIndex: 0 }));
+    expect(stored()[0]._status).toBe("created");
+  });
+
+  it("records rejections, one by one and in bulk", async () => {
+    const one = harness([aiCandidate(), aiCandidate({ title: "Drugi" })]);
+    await one.service.ignoreCandidate(5, 1);
+    expect((one.stored()[1]._feedback as ExtractionFeedback).decision).toBe("rejected");
+    expect(scoreCreate).toHaveBeenCalledWith(expect.objectContaining({ name: "editor_decision", value: "rejected" }));
+
+    const bulk = harness([aiCandidate(), aiCandidate({ title: "Drugi" }), aiCandidate({ title: "Treći" })]);
+    await bulk.service.ignoreCandidates(5, [0, 2]);
+    expect(bulk.stored().map((c) => (c._feedback as ExtractionFeedback | undefined)?.decision)).toEqual(["rejected", undefined, "rejected"]);
+  });
+
+  it("does nothing for a candidate that was never traced", async () => {
+    const { service } = harness([aiCandidate({ _ai: undefined })]);
+    await service.createEventFromSource(5, 0);
+    expect(scoreCreate).not.toHaveBeenCalled();
+  });
+});

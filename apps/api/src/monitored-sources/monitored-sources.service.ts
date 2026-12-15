@@ -405,14 +405,14 @@ export class MonitoredSourcesService {
     let parsed = this.parser.extractEmbeddedEvents(html, source.url)
       ?? this.parser.extractJsonLdEvents(html, source.url);
     if (!parsed) {
-      const read = await this.parser.parseListingWithLlm({ rawHtml: html, sourceUrl: source.url });
+      const read = await this.parser.parseListingWithLlm({ rawHtml: html, sourceUrl: source.url, telemetry: { operation: "monitored_source.listing", ids: { monitored_source_id: source.id } } });
       parsed = read.result;
       listing = read.stats;
     }
     if (parsed.candidates.length === 0 && normalized.length >= 3) {
       const crawl = await this.parser.crawlListingSubPages(html, source.url);
       if (crawl.subTexts.length > 0) {
-        parsed = await this.parser.parseBatchWithLlm({ rawText: crawl.subTexts.join("\n\n---\n\n"), sourceUrl: source.url });
+        parsed = await this.parser.parseBatchWithLlm({ rawText: crawl.subTexts.join("\n\n---\n\n"), sourceUrl: source.url, telemetry: { operation: "monitored_source.subpages", ids: { monitored_source_id: source.id } } });
       }
     }
 
@@ -738,7 +738,7 @@ export class MonitoredSourcesService {
     });
 
     const extracted = this.parser.extractJsonLdEvents(html, source.url)
-      ?? await this.parser.parseBatchWithLlm({ rawHtml: html, sourceUrl: source.url });
+      ?? await this.parser.parseBatchWithLlm({ rawHtml: html, sourceUrl: source.url, telemetry: { operation: "monitored_source.event_page", ids: { monitored_source_id: source.id } } });
     // Same rule as the listing path: stamp the extraction, then let the
     // network-dependent stages below improve the card without being able to
     // change what event it is.
@@ -809,7 +809,7 @@ export class MonitoredSourcesService {
     }
 
     const detail = (this.parser.extractJsonLdEvents(body, detailUrl)
-      ?? await this.parser.parseBatchWithLlm({ rawHtml: body, sourceUrl: detailUrl })).candidates[0];
+      ?? await this.parser.parseBatchWithLlm({ rawHtml: body, sourceUrl: detailUrl, telemetry: { operation: "monitored_source.enrich", ids: { monitored_source_id: sourceId } } })).candidates[0];
     if (!detail) return undefined;
 
     await this.prisma.discoveredSourceItem.upsert({

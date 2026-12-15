@@ -267,6 +267,7 @@ export class OrganizerService {
               sourceUrl,
               screenshots: screenshots.map(({ base64, mediaType }) => ({ base64, mediaType })),
               contextHint: dto.contextHint,
+              telemetry: { operation: "organizer.submission" },
             })
           : await this.parser.parseBatch({ rawText, rawHtml, sourceUrl }));
       result = dropPastCandidates(result);

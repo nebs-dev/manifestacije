@@ -1,0 +1,97 @@
+{
+  "about": "Synthetic, sanitised extraction cases shaped on real incidents. No production content, screenshots or personal data. The reference date for relative dates is 2026-12-15 (Europe/Zagreb). recordedReply is a model reply in the shape the parser receives; the CI eval replays it, the live eval ignores it.",
+  "referenceDate": "2026-12-15",
+  "cases": [
+    {
+      "id": "croatian-quote-in-description",
+      "note": "Shape of the 2026-12-13 incident: the model closes „ with an unescaped ASCII quote.",
+      "input": {
+        "rawText": "Brace nastupaju u sklopu manifestacije „Svome gradu za blagdane 2026.” 20. prosinca 2026. u 19:00 na Adventskom sajmu u Đakovu."
+      },
+      "expected": [
+        {
+          "title": "Brace",
+          "startsAt": "2026-12-20T19:00:00+01:00",
+          "venueName": "Adventski sajam",
+          "city": "Đakovo",
+          "category": "glazba"
+        }
+      ],
+      "recordedReply": "```json\n{\n  \"candidates\": [\n    {\n      \"title\": \"Brace\",\n      \"description\": \"Glazbeni nastup u sklopu manifestacije „Svome gradu za blagdane 2026.\" i Adventskog sajma u Đakovu.\",\n      \"startsAt\": \"2026-12-20T19:00:00\",\n      \"dateText\": \"20. prosinca 2026.\",\n      \"timeText\": \"19:00\",\n      \"venueName\": \"Adventski sajam\",\n      \"city\": \"Đakovo\",\n      \"category\": \"glazba\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}\n```"
+    },
+    {
+      "id": "single-concert-with-quoted-songs",
+      "note": "Assumed shape of the 2026-12-15 incident (one event, quoted song titles).",
+      "input": {
+        "rawText": "Queen & ABBA Pod Svijećama — Kino Urania, Osijek, 20. prosinca 2026. u 19:00. Na programu „Bohemian Rhapsody”, „Dancing Queen” i drugi hitovi."
+      },
+      "expected": [
+        {
+          "title": "Queen & ABBA Pod Svijećama",
+          "startsAt": "2026-12-20T19:00:00+01:00",
+          "venueName": "Kino Urania",
+          "city": "Osijek",
+          "category": "glazba"
+        }
+      ],
+      "recordedReply": "```json\n{\n  \"title\": \"Queen & ABBA Pod Svijećama\",\n  \"description\": \"Na programu „Bohemian Rhapsody\", „Dancing Queen\" i drugi hitovi.\",\n  \"startsAt\": \"2026-12-20T19:00:00\",\n  \"dateText\": \"20. prosinca 2026.\",\n  \"timeText\": \"19:00\",\n  \"venueName\": \"Kino Urania\",\n  \"city\": \"Osijek\",\n  \"category\": \"glazba\",\n  \"confidence\": 0.9,\n  \"missingFields\": [],\n  \"warnings\": []\n}\n```"
+    },
+    {
+      "id": "december-date-without-year",
+      "note": "A date without a year late in the year must stay in the current season.",
+      "input": {
+        "rawText": "Božićni koncert zbora, 23.12. u 18 sati, crkva sv. Petra, Vukovar."
+      },
+      "expected": [
+        {
+          "title": "Božićni koncert zbora",
+          "startsAt": "2026-12-23T18:00:00+01:00",
+          "venueName": "Crkva sv. Petra",
+          "city": "Vukovar",
+          "category": "glazba"
+        }
+      ],
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Božićni koncert zbora\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2026-12-23T18:00:00\",\n      \"dateText\": \"23.12.\",\n      \"timeText\": \"18 sati\",\n      \"endsAt\": \"\",\n      \"isAllDay\": false,\n      \"venueName\": \"Crkva sv. Petra\",\n      \"address\": \"\",\n      \"city\": \"Vukovar\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"glazba\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+    },
+    {
+      "id": "listing-with-two-events",
+      "note": "A short listing: two events, two venues.",
+      "input": {
+        "rawText": "PROGRAM: 27.12. 20:00 Stand-up večer, Klub Kocka, Osijek. 28.12. 11:00 Dječja predstava Snjegović, HNK Osijek."
+      },
+      "expected": [
+        {
+          "title": "Stand-up večer",
+          "startsAt": "2026-12-27T20:00:00+01:00",
+          "venueName": "Klub Kocka",
+          "city": "Osijek",
+          "category": "humor"
+        },
+        {
+          "title": "Dječja predstava Snjegović",
+          "startsAt": "2026-12-28T11:00:00+01:00",
+          "venueName": "HNK Osijek",
+          "city": "Osijek",
+          "category": "djeca"
+        }
+      ],
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Stand-up večer\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2026-12-27T20:00:00\",\n      \"dateText\": \"27.12.\",\n      \"timeText\": \"20:00\",\n      \"endsAt\": \"\",\n      \"isAllDay\": false,\n      \"venueName\": \"Klub Kocka\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"humor\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    },\n    {\n      \"title\": \"Dječja predstava Snjegović\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2026-12-28T11:00:00\",\n      \"dateText\": \"28.12.\",\n      \"timeText\": \"11:00\",\n      \"endsAt\": \"\",\n      \"isAllDay\": false,\n      \"venueName\": \"HNK Osijek\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"djeca\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+    },
+    {
+      "id": "date-without-time-is-not-invented",
+      "note": "The source gives a date and no time: the extractor must not settle on a time; the card goes to an editor.",
+      "input": {
+        "rawText": "Novogodišnji sajam na Trgu Ante Starčevića, Osijek, 1. siječnja 2027., cijeli dan."
+      },
+      "expected": [
+        {
+          "title": "Novogodišnji sajam",
+          "venueName": "Trg Ante Starčevića",
+          "city": "Osijek",
+          "category": "sajam"
+        }
+      ],
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Novogodišnji sajam\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2027-01-01T00:00:00\",\n      \"dateText\": \"1. siječnja 2027.\",\n      \"timeText\": \"\",\n      \"endsAt\": \"\",\n      \"isAllDay\": true,\n      \"venueName\": \"Trg Ante Starčevića\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"sajam\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+    }
+  ]
+}

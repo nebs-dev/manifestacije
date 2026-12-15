@@ -177,6 +177,82 @@ load `instrument.ts`), e-mail delivery failures (tracked in `EmailDelivery`
 and the admin e-mail page instead), and the advisory duplicate detection that
 runs after an event is saved.
 
+## AI Observability (Langfuse)
+
+Every model call of the event extractor (screenshot and text sources, URL
+parsing, re-parse, event supplements, monitored sources, enrichment and
+organizer submissions) becomes one Langfuse trace: operation, model, prompt
+version, sanitised input, model output, the candidates' tracked fields, parse
+mode (strict / repaired / salvaged), token usage, estimated cost (Haiku 4.5
+list prices, read 2026-12-15) and errors. A failed extraction's Sentry event
+carries the `langfuse_trace_id` tag. No extra model call is made for this.
+
+**Free plan:** Langfuse Cloud **Hobby**, EU region (`https://cloud.langfuse.com`).
+Off unless both keys are set. Set them on **Railway only**:
+
+| Variable | Value |
+| --- | --- |
+| `LANGFUSE_PUBLIC_KEY` | `pk-lf-…` from the project's API keys |
+| `LANGFUSE_SECRET_KEY` | `sk-lf-…`, Railway only: never on Vercel or in `NEXT_PUBLIC_*` |
+| `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` (EU; the default when empty) |
+| `LANGFUSE_TRACING_ENVIRONMENT` | optional, e.g. `production` (defaults to the Railway environment name) |
+
+What never leaves the API: screenshots and their base64 (an image is
+described by type and approximate size only; media upload is off), API keys,
+authorization headers, cookies, e-mail addresses and phone numbers (redacted
+before export, with a second pass in the exporter's mask), and query strings
+of source URLs. The submitted text itself is sent, redacted, as the trace's
+input: it is what the model read.
+
+Export is batched in the background with a 5-second timeout. If Langfuse is
+down, slow or over the Hobby quota, traces are dropped and extraction carries
+on unchanged. Traces still buffered when the process is replaced on redeploy
+(at most about 5 seconds' worth) are lost.
+
+### Editor feedback
+
+No extra step for editors. When a parsed candidate is approved (with or
+without edits) or rejected, the API compares the model's values with the
+approved event: title, date, year, start and end time, venue, city,
+category, number of occurrences, and, for text sources, whether a value
+appears in the source at all. Each field gets a verdict (`correct`,
+`missing`, `extraction_error`, `editorial`, `uncertain`, `fabricated`); a
+reworded title is `editorial`, a changed date is `extraction_error`. The
+result is stored on the candidate (`parsedJson.candidates[i]._feedback`) and,
+after the decision is committed, sent as scores on the candidate's trace
+(`editor_decision`, `confirmed_extraction_errors`, `field_<name>`).
+
+A candidate with a confirmed error (`extraction_error`, `missing`,
+`fabricated`) is filed in the dataset `manifestacije-extraction-corrections`
+with the editor's values as the expected output, ready for evaluations.
+Screenshot sources are filed without input text; open the linked trace.
+Nothing here changes a prompt: that stays a human decision.
+
+### Evaluations
+
+- **CI (free):** `apps/api/test/extraction-eval.spec.ts` replays recorded
+  model replies from `apps/api/test/fixtures/extraction-eval/cases.json`
+  (synthetic cases shaped on real incidents) through the real extractor and
+  scores them deterministically. Catches regressions in parsing and
+  normalisation, not prompt quality.
+- **Live (costs money, run by hand only):**
+  `pnpm --filter api eval:extraction -- --live --max-usd 0.10 --out a.json`
+  refuses to start without both flags, stops before any call that could pass
+  the limit, and sends no telemetry. Run it on two prompt versions and
+  `pnpm --filter api eval:extraction -- --compare a.json b.json`.
+  No model grades another model.
+
+### Setup (once)
+
+1. Sign up at https://cloud.langfuse.com (choose the **EU** region), create
+   an organisation and a project, e.g. `manifestacije`. Stay on **Hobby**;
+   no card is needed.
+2. Project settings → API keys → create. Copy the public and secret key.
+3. Railway → service `manifestacije` → Variables: add the variables above,
+   then redeploy.
+4. Check: create a source from text in the admin; the trace appears under
+   Tracing within a minute, named `admin.manual_source`.
+
 ## Transactional Email (Resend)
 
 Resend handles outbound transactional email only — organizer welcome, event

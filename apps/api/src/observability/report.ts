@@ -1,6 +1,6 @@
 import { HttpException } from "@nestjs/common";
 import * as Sentry from "@sentry/nestjs";
-import { currentPipelinePhase, currentRequestId } from "./request-context";
+import { currentLangfuseTraceId, currentPipelinePhase, currentRequestId } from "./request-context";
 import { redactDeep } from "./redact";
 
 export type ReportContext = {
@@ -65,6 +65,8 @@ export function reportError(error: unknown, context: ReportContext = {}, now = D
       if (previous?.suppressed) scope.setExtra("repeats_suppressed", previous.suppressed);
       const code = (error as { code?: unknown } | null)?.code;
       if (typeof code === "string" && /^P\d{4}$/.test(code)) scope.setTag("prisma_code", code);
+      const langfuseTraceId = currentLangfuseTraceId();
+      if (langfuseTraceId) scope.setTag("langfuse_trace_id", langfuseTraceId);
       if (context.userId !== undefined) scope.setUser({ id: String(context.userId) });
       for (const [key, value] of Object.entries(context.ids ?? {})) {
         if (value !== undefined && value !== null) scope.setTag(key, String(value));

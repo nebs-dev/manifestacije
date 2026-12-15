@@ -1,0 +1,81 @@
+import { LangfuseClient } from "@langfuse/client";
+import { LangfuseSpanProcessor } from "@langfuse/otel";
+import { setLangfuseTracerProvider } from "@langfuse/tracing";
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import type { SpanExporter } from "@opentelemetry/sdk-trace-base";
+import { redactDeep } from "./redact";
+
+/**
+ * Langfuse (Cloud, EU region by default) for AI extraction traces and editor
+ * feedback. Off unless both keys are set; the secret key exists only here, on
+ * the API, never in the web app.
+ *
+ * Uses its own tracer provider, not the global one, so it neither depends on
+ * nor disturbs Sentry. Export is batched in the background: a slow,
+ * unreachable or over-quota Langfuse costs a dropped trace, never a request.
+ */
+
+export const LANGFUSE_EU_BASE_URL = "https://cloud.langfuse.com";
+/** Long enough for a model reply; anything longer is cut by redaction. */
+const MAX_TRACE_STRING = 20_000;
+
+let processor: LangfuseSpanProcessor | undefined;
+let client: LangfuseClient | undefined;
+
+/**
+ * @param testExporter for tests only: Jest cannot run the OTLP exporter's
+ * dynamic `import("http")`, so a spec captures the spans in memory instead.
+ */
+export function initLangfuse(testExporter?: SpanExporter): boolean {
+  const publicKey = process.env.LANGFUSE_PUBLIC_KEY?.trim();
+  const secretKey = process.env.LANGFUSE_SECRET_KEY?.trim();
+  if (!publicKey || !secretKey) return false;
+  const baseUrl = process.env.LANGFUSE_BASE_URL?.trim() || LANGFUSE_EU_BASE_URL;
+  const environment = process.env.LANGFUSE_TRACING_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.NODE_ENV || "development";
+  try {
+    processor = new LangfuseSpanProcessor({
+      publicKey,
+      secretKey,
+      baseUrl,
+      environment,
+      release: process.env.RAILWAY_GIT_COMMIT_SHA || undefined,
+      // Screenshots never leave as media; inputs carry only their size.
+      mediaUploadEnabled: false,
+      flushInterval: 5,
+      timeout: 5,
+      // Second line of defence; callers already send sanitised values.
+      mask: ({ data }) => redactDeep(data, 0, new WeakSet(), MAX_TRACE_STRING),
+      ...(testExporter ? { exporter: testExporter } : {}),
+    });
+    setLangfuseTracerProvider(new NodeTracerProvider({ spanProcessors: [processor] }));
+    client = new LangfuseClient({ publicKey, secretKey, baseUrl });
+    return true;
+  } catch {
+    processor = undefined;
+    client = undefined;
+    return false;
+  }
+}
+
+export function langfuseEnabled(): boolean {
+  return processor !== undefined;
+}
+
+/** Scores and dataset items; undefined when Langfuse is off. */
+export function langfuseClient(): LangfuseClient | undefined {
+  return client;
+}
+
+/** For scripts and tests. Never awaited on a request path. */
+export async function flushLangfuse(): Promise<void> {
+  await Promise.allSettled([processor?.forceFlush(), client?.flush()]);
+}
+
+/** Test hook: forget the configured exporter. */
+export function resetLangfuseForTests() {
+  setLangfuseTracerProvider(null);
+  processor = undefined;
+  client = undefined;
+}
+
+export const MAX_TRACE_STRING_LENGTH = MAX_TRACE_STRING;
