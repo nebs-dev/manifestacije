@@ -55,6 +55,8 @@ export type ExtractionTraceEnd = {
   rawOutput: string;
   /** The provider's stop_reason: end_turn, max_tokens, refusal... */
   stopReason?: string | null;
+  /** The API refused the output schema and the call was repeated without it. */
+  structuredOutputFallback?: boolean;
   usage?: ProviderUsage;
   parseMode: "strict" | "repaired" | "salvaged";
   candidates: Record<string, unknown>[];
@@ -151,10 +153,12 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
               : { rawChars: result.rawOutput.length, candidates: result.candidates.map(structuredFields) },
             usageDetails: usageDetails(result.usage),
             costDetails: cost(result.usage),
-            level: result.parseMode === "strict" ? "DEFAULT" : "WARNING",
-            statusMessage: result.parseMode === "strict" ? undefined : `model JSON needed ${result.parseMode} parsing`,
+            level: result.parseMode === "strict" && !result.structuredOutputFallback ? "DEFAULT" : "WARNING",
+            statusMessage: result.structuredOutputFallback ? "output schema rejected; retried without structured outputs"
+              : result.parseMode === "strict" ? undefined : `model JSON needed ${result.parseMode} parsing`,
             metadata: {
               stopReason: result.stopReason ?? undefined,
+              structuredOutput: !result.structuredOutputFallback,
               validation: {
                 parseMode: result.parseMode,
                 candidates: result.candidates.length,

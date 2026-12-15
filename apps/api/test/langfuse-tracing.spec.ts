@@ -189,6 +189,22 @@ describe("AI extraction traces sent to Langfuse", () => {
     }
   });
 
+  it("marks a call that fell back from structured outputs", async () => {
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl);
+      const rejected = Object.assign(new Error("400 output_config.format.schema: unsupported"), { status: 400 });
+      create.mockRejectedValueOnce(rejected);
+      await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert" });
+      await flushLangfuse();
+      const [span] = spans.getFinishedSpans();
+      expect(span.attributes["langfuse.observation.level"]).toBe("WARNING");
+      expect(span.attributes["langfuse.observation.status_message"]).toBe("output schema rejected; retried without structured outputs");
+    } finally {
+      await langfuse.close();
+    }
+  });
+
   it("extracts normally when Langfuse is unreachable", async () => {
     // The real OTLP exporter, pointed at a closed port.
     configure("http://127.0.0.1:9", false);

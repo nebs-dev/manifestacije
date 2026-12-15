@@ -1015,7 +1015,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // can be scored against what the model actually returned.
     const ai = trace.traceId ? { traceId: trace.traceId, observationId: trace.observationId, model } : undefined;
     const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const, ...(ai ? { _ai: ai } : {}) }));
-    trace.succeeded({ rawOutput: content.text, stopReason: response.stop_reason, usage: response.usage, parseMode, candidates: candidates as unknown as Record<string, unknown>[] });
+    trace.succeeded({ rawOutput: content.text, stopReason: response.stop_reason, structuredOutputFallback, usage: response.usage, parseMode, candidates: candidates as unknown as Record<string, unknown>[] });
     // The schema always wraps the reply in a list; a list of one is a single
     // event, as in every other parse path.
     return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates };
