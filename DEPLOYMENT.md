@@ -231,6 +231,10 @@ category, number of occurrences, and, for text sources, whether a value
 appears in the source at all. Each field gets a verdict (`correct`,
 `missing`, `extraction_error`, `editorial`, `uncertain`, `fabricated`).
 
+The source text compared is what the model read: the pasted text or the
+fetched page, plus any editor supplements. A source with a screenshot or a
+supplement image has no text to compare.
+
 An editor's change is never counted as an AI error on its own. It is an
 error only when the source text proves it: the source states the editor's
 date, time or term and not the model's (`extraction_error`), states a value
@@ -275,7 +279,13 @@ Known limits of the comparison:
 - **Live (costs money, run by hand only):**
   `pnpm --filter api eval:extraction -- --live --max-usd 0.10 --out a.json`
   refuses to start without both flags, stops before any call that could pass
-  the limit, and sends no telemetry. Run it on two prompt versions and
+  the limit, and sends no telemetry. It asks for 2048 output tokens (the
+  synthetic cases need at most two events), not production's 16384, through
+  an eval-only option; production `max_tokens` is unchanged, and all five
+  cases fit under $0.10 at the worst case. Each case logs its stop reason and
+  whether structured outputs were used; a case that ran without the schema,
+  or hit the 2048 limit, counts as not passed. It needs a valid
+  `ANTHROPIC_API_KEY` in the local `.env`. Run it on two prompt versions and
   `pnpm --filter api eval:extraction -- --compare a.json b.json`.
   No model grades another model.
 
