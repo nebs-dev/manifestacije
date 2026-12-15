@@ -113,6 +113,7 @@ export function supplementText(evidence: SourceEvidence): string | undefined {
 export function parseFailureReason(error: unknown): string {
   const status = error && typeof error === "object" && "getStatus" in error && typeof (error as { getStatus: unknown }).getStatus === "function"
     ? (error as { getStatus: () => number }).getStatus() : undefined;
+  if (status === 422) return "AI je odbio obraditi ovaj sadržaj. Izvor je spremljen; obradite ga ručno.";
   if (status === 400) return "Automatska obrada nije uspjela: sadržaj nije bilo moguće obraditi. Pregledajte izvor ručno.";
   if (status === 503) return "Automatska obrada trenutačno nije dostupna. Izvor je spremljen; pokušajte ponovno parsirati ili ga obradite ručno.";
   return "Automatska obrada nije uspjela. Izvor je spremljen; pokušajte ponovno parsirati ili ga obradite ručno.";

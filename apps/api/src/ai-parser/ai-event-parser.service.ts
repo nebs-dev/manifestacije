@@ -970,8 +970,10 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       : salvagedBrokenReply
         ? "Dio AI odgovora nije bio čitljiv; provjerite jesu li preuzeti svi događaji iz izvora."
         : "";
-    const withReplyWarning = (c: Partial<ParsedEventCandidate>) =>
-      replyWarning ? { ...c, warnings: [...(Array.isArray(c?.warnings) ? c.warnings : []), replyWarning] } : c;
+    const withReplyWarning = (c: Partial<ParsedEventCandidate>) => {
+      const added = [replyWarning, unclosedQuoteWarning(c)].filter(Boolean);
+      return added.length ? { ...c, warnings: [...(Array.isArray(c?.warnings) ? c.warnings : []), ...added] } : c;
+    };
 
     const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const }));
     // The schema always wraps the reply in a list; a list of one is a single
@@ -1695,6 +1697,23 @@ const eventProperties = {
  * normalizer below, as before. Always a `candidates` list, even for one event.
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs
  */
+/**
+ * A bare ASCII quote meant to close „ ends a JSON string. Under structured
+ * outputs that reply still parses, with the title or description cut at the
+ * quote, so the only trace left is an opening mark that nothing closes.
+ */
+export function unclosedQuoteWarning(c: Partial<ParsedEventCandidate>): string {
+  const unclosed = (text: unknown) => {
+    if (typeof text !== "string") return false;
+    const count = (re: RegExp) => (text.match(re) ?? []).length;
+    return count(/„/g) > count(/[“”"]/g) || count(/»/g) > count(/«/g);
+  };
+  const cut = [c?.title && unclosed(c.title) ? "naslov" : "", c?.description && unclosed(c.description) ? "opis" : ""].filter(Boolean);
+  return cut.length
+    ? `Navodnik u polju ${cut.join(" i ")} nije zatvoren; tekst je možda odrezan. Provjerite prema izvoru.`
+    : "";
+}
+
 export const EXTRACTION_OUTPUT_SCHEMA = {
   type: "object",
   properties: {

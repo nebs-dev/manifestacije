@@ -1,15 +1,17 @@
-import { BadGatewayException, HttpException, Logger } from "@nestjs/common";
+import { BadGatewayException, HttpException, Logger, UnprocessableEntityException } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
+import { parseFailureReason } from "../src/ai-parser/source-evidence";
 import { AiEventParserService, EXTRACTION_OUTPUT_SCHEMA, repairUnescapedQuotes } from "../src/ai-parser/ai-event-parser.service";
 
 jest.mock("@anthropic-ai/sdk", () => ({ __esModule: true, default: jest.fn() }));
 
 /**
  * Structured outputs (output_config.format) make the provider constrain the
- * reply to a JSON Schema, so an unescaped quote can no longer end a string
- * early. The quote repair and the salvage stay as the fallback for the cases
- * the docs list as still able to break the schema: a reply cut off at
- * max_tokens, and a refusal.
+ * reply to a JSON Schema, so the reply always parses. It does not stop a bare
+ * quote from ending a string early: that now yields valid JSON with the text
+ * cut, which is why a „ left unclosed is flagged. The quote repair and the
+ * salvage stay as the fallback for the cases the docs list as still able to
+ * break the schema: a reply cut off at max_tokens, and a refusal.
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs
  */
 describe("AI extraction with structured outputs", () => {
@@ -163,6 +165,33 @@ describe("AI extraction with structured outputs", () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
+  // Under the schema a bare ASCII quote meant to close „ ends the string, and
+  // the reply stays valid JSON with the text cut at that point. The cut is
+  // still visible: an opening „ that nothing closes.
+  it("flags a title cut at an unescaped quote, which the schema cannot catch", async () => {
+    reply(JSON.stringify({ candidates: [event({ title: "Koncert „Tamburaši" })] }));
+    const [candidate] = (await parse()).candidates;
+    expect(candidate.warnings.some((w) => /navodnik/i.test(w))).toBe(true);
+    expect(candidate.confidence).toBeLessThanOrEqual(0.6);
+  });
+
+  it("flags a description cut the same way", async () => {
+    reply(JSON.stringify({ candidates: [event({ description: "Nastupaju „Zlatni dukati i gosti." })] }));
+    const [candidate] = (await parse()).candidates;
+    expect(candidate.warnings.some((w) => /navodnik/i.test(w))).toBe(true);
+  });
+
+  it.each([
+    ["Koncert „Tamburaši“"],
+    ['Koncert „Tamburaši"'],
+    ["Koncert »Tamburaši«"],
+    ["Koncert Tamburaši"],
+  ])("does not flag closed or absent quotes: %s", async (title) => {
+    reply(JSON.stringify({ candidates: [event({ title })] }));
+    const [candidate] = (await parse()).candidates;
+    expect(candidate.warnings).toEqual([]);
+  });
+
   it("adds no warning to a clean structured reply", async () => {
     reply(JSON.stringify({ candidates: [event()] }));
     const result = await parse();
@@ -202,5 +231,16 @@ describe("repairUnescapedQuotes cannot silently change a value", () => {
   it("leaves valid JSON exactly as it was", () => {
     const valid = JSON.stringify({ description: 'Već escapeano: "citat", „hrvatski"', warnings: ["a", "b"], n: 1, ok: true, x: null });
     expect(repairUnescapedQuotes(valid)).toBe(valid);
+  });
+});
+
+describe("refusal on paths that store the failure", () => {
+  // Reparse, organizer submissions and screenshot uploads keep the source and
+  // store a reason instead of throwing; a refusal must not read as a glitch
+  // worth retrying.
+  it("stores the refusal reason, not the generic one", () => {
+    const reason = parseFailureReason(new UnprocessableEntityException("AI je odbio obraditi ovaj sadržaj."));
+    expect(reason).toContain("odbio");
+    expect(reason).not.toContain("pokušajte ponovno parsirati");
   });
 });
