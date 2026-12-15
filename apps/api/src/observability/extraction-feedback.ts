@@ -1,20 +1,26 @@
-import { langfuseClient } from "./langfuse";
+import { langfuseCapturesContent, langfuseClient } from "./langfuse";
 import { redactDeep, redactString } from "./redact";
+import { sourceDates, sourceTimes } from "../ai-parser/date-evidence";
 
 /**
  * Turns what an editor did with a parsed candidate into data about the
  * extraction, with no extra step for the editor: the comparison runs when a
  * candidate is approved (imported) or rejected (ignored).
  *
- * Each tracked field gets one verdict:
+ * Each tracked field gets one verdict. An editor's change alone never makes
+ * an AI error: that needs the source text to state the editor's value and
+ * not the model's (or not contain the model's value at all).
  *   correct          the editor kept the model's value
- *   missing          the model gave nothing, the editor supplied a value
- *   extraction_error the editor changed a value that is not a matter of taste
- *                    (date, year, times, city, number of occurrences)
+ *   missing          the model gave nothing, and the source text states the
+ *                    value the editor supplied
+ *   extraction_error the editor changed a date, year, time or term, the
+ *                    source text states the editor's value and not the model's
  *   editorial        the change looks deliberate: same text reformatted,
- *                    shortened or extended
- *   uncertain        changed, and nothing tells taste from error (category,
- *                    venue wording)
+ *                    shortened or extended, or a value the source never gave
+ *   uncertain        changed, and nothing tells taste from error: category,
+ *                    a canonicalised city, a date the source states both ways
+ *                    (rescheduled?), and every change on a screenshot or on a
+ *                    value a detail page supplied, where no text is at hand
  *   fabricated       the model's value does not occur in the source text at
  *                    all (only judged for text sources, never screenshots)
  *
@@ -86,11 +92,13 @@ export function appearsIn(normalizedSource: string, value: string | null | undef
 
 const empty = (v: unknown) => v === undefined || v === null || v === "";
 
-function textVerdict(ai: string, final: string, kind: "title" | "venue" | "city" | "category"): FieldVerdict {
+function textVerdict(ai: string, final: string, kind: "title" | "venue" | "city" | "category", groundTruth = false): FieldVerdict {
   const a = normalizeText(ai);
   const f = normalizeText(final);
   if (a === f) return ai === final ? "correct" : "editorial";
-  if (kind === "city") return "extraction_error";
+  // A different city is as often a canonical name (a district, a village
+  // under its town) as a misreading; an invented one is caught as fabricated.
+  if (kind === "city") return groundTruth ? "extraction_error" : "uncertain";
   if (kind === "category") return "uncertain";
   if (a && f && (a.includes(f) || f.includes(a))) return "editorial";
   return "uncertain";
@@ -103,11 +111,30 @@ export function compareExtraction(input: {
   /** The text the model read; omit for screenshot sources. */
   sourceText?: string;
   now?: Date;
+  /**
+   * `final` is a known-correct answer (an evaluation case), not an editor's
+   * decision: every difference in a date, time, term or city is the model's.
+   */
+  groundTruth?: boolean;
 }): ExtractionFeedback {
   const { ai, final } = input;
   const fields: ExtractionFeedback["fields"] = {};
   const source = input.sourceText ? normalizeText(input.sourceText) : undefined;
   const inSource = (value: string | null | undefined) => !source || appearsIn(source, value);
+  // What the source itself states, for dates and times. Without source text
+  // (a screenshot) nothing can be checked, and a change stays "uncertain":
+  // an editor's correction is never an AI error on the change alone.
+  const now = input.now ?? new Date();
+  const statedDates = input.sourceText ? new Set(sourceDates(input.sourceText, now)) : undefined;
+  const statedTimes = input.sourceText ? new Set(sourceTimes(input.sourceText)) : undefined;
+  /** Changed value: an error only when the source states the editor's value and not the model's. */
+  const changedVerdict = (stated: Set<string> | undefined, aiValue: string, finalValue: string, enrichedValue?: boolean): FieldVerdict =>
+    input.groundTruth ? "extraction_error"
+      : !stated || enrichedValue ? "uncertain" : stated.has(finalValue) && !stated.has(aiValue) ? "extraction_error" : "uncertain";
+  /** Value the model left empty: missed only when the source states it; the editor's own addition otherwise. */
+  const absent = (stated: Set<string> | undefined, finalValue: string, enrichedValue?: boolean): FieldVerdict =>
+    input.groundTruth ? "missing"
+      : !stated || enrichedValue ? "uncertain" : stated.has(finalValue) ? "missing" : "editorial";
   const enriched = new Set(ai._enrichedFields ?? []);
   const enrichedField: Partial<Record<TrackedField, boolean>> = {
     date: enriched.has("startsAt"), year: enriched.has("startsAt"), startTime: enriched.has("startsAt"),
@@ -127,8 +154,13 @@ export function compareExtraction(input: {
       ["category", ai.category, final.category, "category"],
     ] as const) {
       if (empty(a) && empty(f)) continue;
-      if (empty(a)) { set(field, "missing", a, f); continue; }
-      const verdict = empty(f) ? "editorial" : textVerdict(String(a), String(f), kind);
+      if (empty(a)) {
+        const verdict = input.groundTruth && field !== "category" ? "missing"
+          : !source || field === "category" ? "uncertain" : appearsIn(source, String(f)) ? "missing" : "editorial";
+        set(field, verdict, a, f);
+        continue;
+      }
+      const verdict = empty(f) ? "editorial" : textVerdict(String(a), String(f), kind, input.groundTruth);
       // A value that is nowhere in the source and that the editor replaced
       // was invented, not misread. Judged on the venue's name only (an
       // address may be geocoded or sit elsewhere on the page), and not for
@@ -138,7 +170,7 @@ export function compareExtraction(input: {
       set(field, invented ? "fabricated" : verdict, a, f);
     }
 
-    // Dates and times: a change is never a matter of taste.
+    // Dates and times: judged against what the source states, see `changed`.
     const a = zagrebParts(ai.startsAt);
     const f = zagrebParts(final.startsAt);
     if (a || f) {
@@ -147,25 +179,53 @@ export function compareExtraction(input: {
         // value is invented. An approved event always has one.
         set("date", "fabricated", a?.date, null);
       } else if (!a) {
-        set("date", "missing", null, f.date);
-        if (!final.isAllDay) set("startTime", "missing", null, f.time);
+        const dateVerdict = absent(statedDates, f.date, enrichedField.date);
+        set("date", dateVerdict, null, f.date);
+        // The model returns one start: a blank one is about the date unless
+        // the date itself was there to read.
+        if (!final.isAllDay) set("startTime", dateVerdict === "missing" ? absent(statedTimes, f.time, enrichedField.startTime) : dateVerdict, null, f.time);
       } else {
-        set("date", a.date === f.date ? "correct" : "extraction_error", a.date, f.date);
-        set("year", a.date.slice(0, 4) === f.date.slice(0, 4) ? "correct" : "extraction_error", a.date.slice(0, 4), f.date.slice(0, 4));
-        if (!final.isAllDay || !ai.isAllDay) set("startTime", a.time === f.time && Boolean(ai.isAllDay) === Boolean(final.isAllDay) ? "correct" : "extraction_error", ai.isAllDay ? "cijeli dan" : a.time, final.isAllDay ? "cijeli dan" : f.time);
+        const dateVerdict = a.date === f.date ? "correct" : changedVerdict(statedDates, a.date, f.date, enrichedField.date);
+        set("date", dateVerdict, a.date, f.date);
+        set("year", a.date.slice(0, 4) === f.date.slice(0, 4) ? "correct" : dateVerdict, a.date.slice(0, 4), f.date.slice(0, 4));
+        if (!final.isAllDay || !ai.isAllDay) {
+          const sameTime = a.time === f.time && Boolean(ai.isAllDay) === Boolean(final.isAllDay);
+          // Switching to or from all day is a judgement about the source, not a misread clock.
+          const timeVerdict = sameTime ? "correct" : ai.isAllDay || final.isAllDay ? "uncertain" : changedVerdict(statedTimes, a.time, f.time, enrichedField.startTime);
+          set("startTime", timeVerdict, ai.isAllDay ? "cijeli dan" : a.time, final.isAllDay ? "cijeli dan" : f.time);
+        }
       }
     }
     const ae = zagrebParts(ai.endsAt);
     const fe = zagrebParts(final.endsAt);
     if (ae || fe) {
       const same = ae && fe && ae.date === fe.date && ae.time === fe.time;
-      set("endTime", same ? "correct" : !ae ? "missing" : !fe ? "editorial" : "extraction_error", ae ? `${ae.date} ${ae.time}` : null, fe ? `${fe.date} ${fe.time}` : null);
+      const verdict = same ? "correct"
+        : !ae ? absent(statedTimes, fe!.time, enrichedField.endTime)
+          : !fe ? "editorial"
+            : changedVerdict(statedTimes, ae.time, fe.time, enrichedField.endTime);
+      set("endTime", verdict, ae ? `${ae.date} ${ae.time}` : null, fe ? `${fe.date} ${fe.time}` : null);
     }
     // The dates themselves, not just how many: three dates, one wrong, is an error.
     const dates = (list: CandidateLike["occurrences"]) => (list ?? []).map((o) => zagrebParts(o.startsAt)).filter(Boolean).map((p) => `${p!.date} ${p!.time}`).sort();
     const ao = dates(ai.occurrences);
     const fo = dates(final.occurrences);
-    if (ao.length || fo.length) set("occurrences", ao.join("|") === fo.join("|") ? "correct" : !ao.length ? "missing" : "extraction_error", ao, fo);
+    if (ao.length || fo.length) {
+      // Each term is a date and a time. An error needs the source to state
+      // every term the editor kept, and the model to have given a term the
+      // source does not state or left out one it does. A stated term the
+      // editor removed may be a cancellation: uncertain.
+      const stated = (term: string) => Boolean(statedDates?.has(term.slice(0, 10)) && statedTimes?.has(term.slice(11)));
+      const evidence = statedDates && !enrichedField.occurrences;
+      const unstatedByModel = ao.some((term) => !stated(term));
+      const leftOut = fo.some((term) => !ao.includes(term));
+      const verdict = ao.join("|") === fo.join("|") ? "correct"
+        : input.groundTruth ? (ao.length ? "extraction_error" : "missing")
+        : !evidence ? "uncertain"
+          : !ao.length ? (fo.every(stated) ? "missing" : "editorial")
+            : fo.every(stated) && (unstatedByModel || leftOut) ? "extraction_error" : "uncertain";
+      set("occurrences", verdict, ao, fo);
+    }
   }
 
   const confirmedErrors = (Object.entries(fields) as [TrackedField, { verdict: FieldVerdict }][])
@@ -176,6 +236,9 @@ export function compareExtraction(input: {
 }
 
 export const CORRECTIONS_DATASET = "manifestacije-extraction-corrections";
+
+/** Compared fields whose values are free text rather than a fixed shape. */
+const FREE_TEXT_FIELDS = new Set<string>(["title", "venue"]);
 
 /** Where a candidate came from: its model call's Langfuse trace and generation. */
 export type AiTraceRef = { traceId: string; observationId?: string };
@@ -237,14 +300,21 @@ export function sendExtractionFeedback(input: {
       client.score.create({ traceId: target.traceId, observationId: target.observationId, id: `${feedbackKey(target, input.ids.candidateIndex)}-${field}`, name: `field_${field}`, value: value.verdict, dataType: "CATEGORICAL" });
     }
     if (feedback.confirmedErrors.length) {
-      const expected = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, v?.final ?? null]));
-      const actual = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, v?.ai ?? null]));
+      const capture = langfuseCapturesContent();
+      // Title and venue are the candidate's own wording; without content
+      // capture the example keeps their verdicts (in metadata) but not the words.
+      const value = (field: string, v: unknown) => (capture || !FREE_TEXT_FIELDS.has(field) ? v ?? null : null);
+      const expected = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, value(k, v?.final)]));
+      const actual = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, value(k, v?.ai)]));
+      const verdicts = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, v?.verdict]));
       void ensureDataset(client).then(() => client.dataset.createItem({
         datasetName: CORRECTIONS_DATASET,
         id: key,
-        input: input.sourceText ? { sourceText: redactString(input.sourceText, 12_000) } : { sourceText: null, note: "screenshot source: open the trace" },
+        input: !capture
+          ? { sourceText: null, note: "content capture is off: read the source locally by eventSourceId", eventSourceId: input.ids.eventSourceId }
+          : input.sourceText ? { sourceText: redactString(input.sourceText, 12_000) } : { sourceText: null, note: "screenshot source: open the trace" },
         expectedOutput: redactDeep(expected),
-        metadata: redactDeep({ modelOutput: actual, confirmedErrors: feedback.confirmedErrors, ...input.ids }),
+        metadata: redactDeep({ modelOutput: actual, verdicts, confirmedErrors: feedback.confirmedErrors, contentCaptured: capture, ...input.ids }),
         sourceTraceId: ai.traceId,
         sourceObservationId: ai.observationId,
       })).catch(() => undefined);

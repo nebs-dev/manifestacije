@@ -64,7 +64,7 @@ export function scoreCase(testCase: EvalCase, candidates: EvalCandidate[]): Case
     const index = unmatched.findIndex((c) => sameEvent(c.title, expected.title));
     if (index < 0) { missedEvents.push(expected.title); continue; }
     const [candidate] = unmatched.splice(index, 1);
-    const feedback = compareExtraction({ ai: candidate, final: expected, decision: "approved_auto", sourceText: testCase.input.rawText });
+    const feedback = compareExtraction({ ai: candidate, final: expected, decision: "approved_auto", sourceText: testCase.input.rawText, groundTruth: true });
     // A title or venue worded differently is not an extraction error; a
     // category is a judgement. What counts: dates, times, city, occurrences,
     // missing and invented values.

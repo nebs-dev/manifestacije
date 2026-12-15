@@ -51,6 +51,7 @@ describe("AI extraction traces sent to Langfuse", () => {
   beforeEach(() => {
     create = jest.fn().mockResolvedValue({
       content: [{ type: "text", text: REPLY }],
+      stop_reason: "end_turn",
       usage: { input_tokens: 1200, output_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
     });
     (Anthropic as unknown as jest.Mock).mockImplementation(() => ({ messages: { create } }));
@@ -61,7 +62,7 @@ describe("AI extraction traces sent to Langfuse", () => {
 
   let spans: InMemorySpanExporter;
   const exported = () => JSON.stringify(spans.getFinishedSpans().map((span) => ({ name: span.name, attributes: span.attributes })));
-  const configure = (baseUrl: string, inMemory = true) => {
+  const configure = (baseUrl: string, inMemory = true, extraEnv: Record<string, string> = {}) => {
     spans = new InMemorySpanExporter();
     process.env = {
       ...originalEnv,
@@ -69,34 +70,59 @@ describe("AI extraction traces sent to Langfuse", () => {
       LANGFUSE_PUBLIC_KEY: "pk-lf-test-public",
       LANGFUSE_SECRET_KEY: "sk-lf-test-secret",
       LANGFUSE_BASE_URL: baseUrl,
+      LANGFUSE_CAPTURE_CONTENT: "",
+      ...extraEnv,
     };
     expect(initLangfuse(inMemory ? spans : undefined)).toBe(true);
   };
 
-  it("records the model, prompt version, tokens, cost and result, without the screenshot or personal data", async () => {
+  const SOURCE = "Koncert 20.12. u 19h, Kino Urania.\nKontakt osoba: Andrijana Horvat, urednica@example.com, 091 234 5678";
+  const extract = () => new AiEventParserService().parseBatchWithLlm({
+    rawText: SOURCE,
+    sourceUrl: "https://example.org/program/andrijana-horvat?token=abc123secret",
+    screenshots: [{ base64: SCREENSHOT_BASE64, mediaType: "image/png" }],
+    telemetry: { operation: "admin.manual_source", ids: { event_source_id: 77 } },
+  });
+
+  it("by default records structure, metrics and IDs, and no free text", async () => {
     const langfuse = await fakeLangfuse();
     try {
       configure(langfuse.baseUrl);
-      const result = await new AiEventParserService().parseBatchWithLlm({
-        rawText: "Koncert 20.12. u 19h, Kino Urania.\nKontakt osoba: Andrijana Horvat, urednica@example.com, 091 234 5678",
-        sourceUrl: "https://example.org/program?token=abc123secret",
-        screenshots: [{ base64: SCREENSHOT_BASE64, mediaType: "image/png" }],
-        telemetry: { operation: "admin.manual_source", ids: { event_source_id: 77 } },
-      });
+      const result = await extract();
       await flushLangfuse();
 
       // The candidate carries its trace, for the editor's later decision.
       expect(result.candidates[0]._ai).toEqual({ traceId: expect.any(String), observationId: expect.any(String), model: "claude-haiku-4-5" });
 
       const traces = exported();
-      expect(traces).toContain("event-extraction");
-      expect(traces).toContain("admin.manual_source");
-      expect(traces).toContain("claude-haiku-4-5");
+      for (const kept of ["event-extraction", "admin.manual_source", "claude-haiku-4-5", "approxBytes", "1200", "event_source_id", "Osijek", "glazba", "textChars", "end_turn", "https://example.org"]) {
+        expect({ kept, present: traces.includes(kept) }).toEqual({ kept, present: true });
+      }
       expect(traces).toMatch(/extract-[0-9a-f]{10}\\"/);
+      // Free text: the submitted source, the model's raw reply and the
+      // candidate's own wording (title, venue, description) stay out.
+      for (const free of ["Queen & ABBA", "Kino Urania", "Koncert uz svijeće", "Koncert 20.12.", "/program", "andrijana-horvat"]) {
+        expect({ free, present: traces.includes(free) }).toEqual({ free, present: false });
+      }
+      const everything = traces + langfuse.received.map((r) => r.body).join("\n");
+      for (const leaked of [SCREENSHOT_BASE64.slice(0, 40), "Andrijana Horvat", "urednica@example.com", "091 234 5678", "abc123secret", "sk-ant-api03", "sk-lf-test-secret"]) {
+        expect(everything).not.toContain(leaked);
+      }
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("records redacted text only when LANGFUSE_CAPTURE_CONTENT=true", async () => {
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl, true, { LANGFUSE_CAPTURE_CONTENT: "true" });
+      await extract();
+      await flushLangfuse();
+
+      const traces = exported();
       expect(traces).toContain("Queen & ABBA Pod Svijećama");
-      expect(traces).toContain("approxBytes");
-      expect(traces).toContain("1200");
-      expect(traces).toContain("event_source_id");
+      expect(traces).toContain("Kino Urania");
 
       const everything = traces + langfuse.received.map((r) => r.body).join("\n");
       for (const leaked of [SCREENSHOT_BASE64.slice(0, 40), "Andrijana Horvat", "urednica@example.com", "091 234 5678", "abc123secret", "sk-ant-api03", "sk-lf-test-secret"]) {
@@ -111,9 +137,9 @@ describe("AI extraction traces sent to Langfuse", () => {
     const langfuse = await fakeLangfuse();
     try {
       configure(langfuse.baseUrl);
-      const ai = { title: "Koncert", startsAt: "2027-01-05T20:00:00+01:00", city: "Osijek" };
-      const feedback = compareExtraction({ ai, final: { ...ai, startsAt: "2026-12-05T20:00:00+01:00" }, decision: "approved_auto", sourceText: "Koncert 5. prosinca, Osijek" });
-      sendExtractionFeedback({ feedback, ai: { traceId: "a".repeat(32), observationId: "b".repeat(16) }, ids: { eventSourceId: 77, candidateIndex: 0, eventId: 9 }, sourceText: "Koncert 5. prosinca, Osijek. urednica@example.com" });
+      const ai = { title: "Božićni koncert Tamburaša", startsAt: "2027-01-05T20:00:00+01:00", city: "Osijek" };
+      const feedback = compareExtraction({ ai, final: { ...ai, startsAt: "2026-12-05T20:00:00+01:00" }, decision: "approved_auto", sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek" });
+      sendExtractionFeedback({ feedback, ai: { traceId: "a".repeat(32), observationId: "b".repeat(16) }, ids: { eventSourceId: 77, candidateIndex: 0, eventId: 9 }, sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek. urednica@example.com" });
       await new Promise((resolve) => setImmediate(resolve));
       await flushLangfuse();
       // Dataset creation is chained on a promise; give it a turn to send.
@@ -129,7 +155,11 @@ describe("AI extraction traces sent to Langfuse", () => {
       expect(item?.body).toContain("manifestacije-extraction-corrections");
       expect(item?.body).toContain(`${"a".repeat(32)}-c0`);
       expect(item?.body).toContain("2026-12-05");
+      expect(item?.body).toContain("Osijek");
+      expect(item?.body).toContain("eventSourceId");
       expect(item?.body).not.toContain("urednica@example.com");
+      // Content capture is off by default: no source text and no title wording.
+      expect(item?.body).not.toContain("Tamburaša");
     } finally {
       await langfuse.close();
     }
@@ -150,8 +180,10 @@ describe("AI extraction traces sent to Langfuse", () => {
       expect(linked).toBe(span.spanContext().traceId);
       expect(span.attributes["langfuse.observation.level"]).toBe("ERROR");
       expect(span.attributes["langfuse.observation.status_message"]).toBe("unreadable model JSON");
-      // The unreadable reply is kept on the trace for diagnosis; it is model text, not submitted content.
-      expect(exported()).toContain("ne mogu pročitati");
+      // The unreadable reply is model text derived from the submission: its
+      // length is kept, its wording only with content capture on.
+      expect(exported()).not.toContain("ne mogu pročitati");
+      expect(exported()).toContain("rawChars");
     } finally {
       await langfuse.close();
     }

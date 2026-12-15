@@ -101,7 +101,7 @@ describe("recording what the editor did with the model's candidate", () => {
     await service.createEventFromSource(5, 0, { startsAt: "2026-12-05T19:00:00.000Z" });
 
     const yearScores = scoreCreate.mock.calls.map(([s]) => s).filter((s) => s.name === "field_year");
-    expect(yearScores).toEqual([expect.objectContaining({ traceId: enrichTrace.traceId, value: "extraction_error" })]);
+    expect(yearScores).toEqual([expect.objectContaining({ traceId: enrichTrace.traceId, value: "uncertain" })]);
     expect(scoreCreate).toHaveBeenCalledWith(expect.objectContaining({ traceId: TRACE.traceId, name: "editor_decision" }));
   });
 

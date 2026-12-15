@@ -1,6 +1,6 @@
 import { propagateAttributes, startObservation } from "@langfuse/tracing";
 import type { LangfuseGeneration } from "@langfuse/tracing";
-import { langfuseEnabled } from "./langfuse";
+import { langfuseCapturesContent, langfuseEnabled } from "./langfuse";
 import { redactDeep, redactString } from "./redact";
 import { currentRequestId, setLangfuseTraceId } from "./request-context";
 
@@ -53,6 +53,8 @@ export type ExtractionTraceStart = {
 
 export type ExtractionTraceEnd = {
   rawOutput: string;
+  /** The provider's stop_reason: end_turn, max_tokens, refusal... */
+  stopReason?: string | null;
   usage?: ProviderUsage;
   parseMode: "strict" | "repaired" | "salvaged";
   candidates: Record<string, unknown>[];
@@ -70,6 +72,12 @@ export type ExtractionTrace = {
 function bareUrl(url: string | undefined) {
   if (!url) return undefined;
   try { const u = new URL(url); return `${u.origin}${u.pathname}`; } catch { return undefined; }
+}
+
+/** Only the site: a path can name a person (a profile, an organiser's page). */
+function urlOrigin(url: string | undefined) {
+  if (!url) return undefined;
+  try { return new URL(url).origin; } catch { return undefined; }
 }
 
 function cleanIds(ids: AiTelemetry["ids"]) {
@@ -91,6 +99,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     const operation = start.telemetry?.operation ?? `ai.extract.${start.inputKind}`;
     const requestId = currentRequestId();
     const ids = cleanIds(start.telemetry?.ids);
+    const capture = langfuseCapturesContent();
     const generation: LangfuseGeneration = propagateAttributes(
       {
         traceName: operation,
@@ -108,10 +117,11 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
           input: {
             // Images are described, never sent: no screenshot or base64 leaves for monitoring.
             images: start.images.map((image) => ({ mediaType: image.mediaType, approxBytes: Math.round((image.base64.length * 3) / 4) })),
-            text: redactString(start.promptText, 12_000),
-            sourceUrl: bareUrl(start.sourceUrl),
+            ...(capture
+              ? { text: redactString(start.promptText, 12_000), sourceUrl: bareUrl(start.sourceUrl) }
+              : { textChars: start.promptText.length, sourceOrigin: urlOrigin(start.sourceUrl) }),
           },
-          metadata: { operation, inputKind: start.inputKind, provider: "anthropic", promptVersion: start.promptVersion, requestId, ...ids },
+          metadata: { operation, inputKind: start.inputKind, provider: "anthropic", promptVersion: start.promptVersion, requestId, contentCaptured: capture, ...ids },
         },
         { asType: "generation" },
       ),
@@ -136,15 +146,15 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
           const warnings = result.candidates.flatMap((c) => (Array.isArray(c.warnings) ? c.warnings as string[] : []));
           const missing = result.candidates.flatMap((c) => (Array.isArray(c.missingFields) ? c.missingFields as string[] : []));
           generation.update({
-            output: {
-              raw: redactString(result.rawOutput, 20_000),
-              candidates: redactDeep(result.candidates.map(trackedFields)),
-            },
+            output: capture
+              ? { raw: redactString(result.rawOutput, 20_000), candidates: redactDeep(result.candidates.map(trackedFields)) }
+              : { rawChars: result.rawOutput.length, candidates: result.candidates.map(structuredFields) },
             usageDetails: usageDetails(result.usage),
             costDetails: cost(result.usage),
             level: result.parseMode === "strict" ? "DEFAULT" : "WARNING",
             statusMessage: result.parseMode === "strict" ? undefined : `model JSON needed ${result.parseMode} parsing`,
             metadata: {
+              stopReason: result.stopReason ?? undefined,
               validation: {
                 parseMode: result.parseMode,
                 candidates: result.candidates.length,
@@ -161,7 +171,8 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
         reportUsage(details?.usage);
         try {
           generation.update({
-            output: details?.rawOutput ? { raw: redactString(details.rawOutput, 20_000) } : undefined,
+            output: details?.rawOutput === undefined ? undefined
+              : capture ? { raw: redactString(details.rawOutput, 20_000) } : { rawChars: details.rawOutput.length },
             usageDetails: usageDetails(details?.usage),
             costDetails: cost(details?.usage),
             level: "ERROR",
@@ -175,6 +186,32 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
   } catch {
     return untraced;
   }
+}
+
+/**
+ * What the trace keeps of a candidate when content capture is off: values
+ * with a fixed shape (ISO times, flags, numbers, the category slug, the city
+ * name) and counts, never the candidate's own wording.
+ */
+export function structuredFields(c: Record<string, unknown>) {
+  const occurrences = Array.isArray(c.occurrences) ? c.occurrences as Record<string, unknown>[] : [];
+  const filled = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  return {
+    startsAt: c.startsAt,
+    endsAt: c.endsAt,
+    isAllDay: c.isAllDay,
+    occurrences: occurrences.map((o) => ({ startsAt: o.startsAt, endsAt: o.endsAt, isAllDay: o.isAllDay })),
+    city: c.city,
+    category: c.category,
+    confidence: c.confidence,
+    missingFields: c.missingFields,
+    warnings: Array.isArray(c.warnings) ? c.warnings.length : 0,
+    hasTitle: filled(c.title),
+    hasVenue: filled(c.venueName),
+    hasAddress: filled(c.address),
+    hasDateQuote: filled(c.dateText),
+    hasTimeQuote: filled(c.timeText),
+  };
 }
 
 /** The fields editors check and the feedback loop compares. */

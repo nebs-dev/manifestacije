@@ -182,9 +182,10 @@ runs after an event is saved.
 Every model call of the event extractor (screenshot and text sources, URL
 parsing, re-parse, event supplements, monitored sources, enrichment and
 organizer submissions) becomes one Langfuse trace: operation, model, prompt
-version, sanitised input, model output, the candidates' tracked fields, parse
-mode (strict / repaired / salvaged), token usage, estimated cost (Haiku 4.5
-list prices, read 2026-12-15) and errors. A failed extraction's Sentry event
+version (it changes with the prompt or the output schema), the candidates'
+structured values, parse mode (strict / repaired / salvaged), the provider's
+stop reason, token usage, estimated cost (Haiku 4.5 list prices, read
+2026-12-15), lengths, counts and errors. A failed extraction's Sentry event
 carries the `langfuse_trace_id` tag. No extra model call is made for this.
 
 **Free plan:** Langfuse Cloud **Hobby**, EU region (`https://cloud.langfuse.com`).
@@ -196,15 +197,25 @@ Off unless both keys are set. Set them on **Railway only**:
 | `LANGFUSE_SECRET_KEY` | `sk-lf-…`, Railway only: never on Vercel or in `NEXT_PUBLIC_*` |
 | `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` (EU; the default when empty) |
 | `LANGFUSE_TRACING_ENVIRONMENT` | optional, e.g. `production` (defaults to the Railway environment name) |
+| `LANGFUSE_CAPTURE_CONTENT` | leave unset. `true` adds free text, see below |
 
-What never leaves the API: screenshots and their base64 (an image is
-described by type and approximate size only; media upload is off), API keys,
-authorization headers, cookies, e-mail addresses, phone numbers and contact
-lines such as `Kontakt osoba: …` (redacted before export, with a second pass
-in the exporter's mask), and query strings of source URLs. The submitted text
-itself is sent, redacted, as the trace's input: it is what the model read.
-**A person's name elsewhere in that text is not detected** (it cannot be told
-from a performer's name); if that is not acceptable, leave Langfuse off.
+**By default no free text is sent.** A trace carries the input's length and
+the source's site (origin only, no path), the image type and approximate
+size, and of each candidate only values with a fixed shape: start and end
+times, all-day flag, occurrences, city, category slug, confidence, missing
+fields, and counts (warnings; whether a title, venue, address and date quote
+were found). Not sent: the submitted text, the model's raw reply, and the
+candidate's title, description, venue, address, quotes and warning texts.
+
+`LANGFUSE_CAPTURE_CONTENT=true` adds that free text, redacted. The redaction
+removes API keys, authorization headers, cookies, e-mail addresses, phone
+numbers, contact lines such as `Kontakt osoba: …` and URL query strings, but
+**a person's name elsewhere in the text is not detected** (it cannot be told
+from a performer's name). Turn it on only for a debugging window you accept
+that for.
+
+Never sent, whatever the setting: screenshots and their base64 (media upload
+is off), API keys, authorization headers and cookies.
 
 Export is batched in the background with a 5-second timeout. If Langfuse is
 down, slow or over the Hobby quota, traces are dropped and extraction carries
@@ -218,8 +229,17 @@ without edits) or rejected, the API compares the model's values with the
 approved event: title, date, year, start and end time, venue, city,
 category, number of occurrences, and, for text sources, whether a value
 appears in the source at all. Each field gets a verdict (`correct`,
-`missing`, `extraction_error`, `editorial`, `uncertain`, `fabricated`); a
-reworded title is `editorial`, a changed date is `extraction_error`. The
+`missing`, `extraction_error`, `editorial`, `uncertain`, `fabricated`).
+
+An editor's change is never counted as an AI error on its own. It is an
+error only when the source text proves it: the source states the editor's
+date, time or term and not the model's (`extraction_error`), states a value
+the model left empty (`missing`), or does not contain the model's value at
+all (`fabricated`). A value the source never gave is `editorial`. Everything
+the text cannot decide is `uncertain`: a date the source states both ways (a
+rescheduled event), a canonicalised city, a category, and every change on a
+screenshot source or on a value a detail page supplied, where no text is at
+hand. `uncertain` is scored but never filed as an example. The
 result is stored on the candidate (`parsedJson.candidates[i]._feedback`) and,
 after the decision is committed, sent as scores on the candidate's trace
 (`editor_decision`, `confirmed_extraction_errors`, `field_<name>`).
@@ -227,7 +247,10 @@ after the decision is committed, sent as scores on the candidate's trace
 A candidate with a confirmed error (`extraction_error`, `missing`,
 `fabricated`) is filed in the dataset `manifestacije-extraction-corrections`
 with the editor's values as the expected output, ready for evaluations.
-Screenshot sources are filed without input text; open the linked trace.
+The example holds the structured values and verdicts; the title and venue
+wording and the source text only with `LANGFUSE_CAPTURE_CONTENT=true`.
+Otherwise read the source locally by the `eventSourceId` it carries.
+Screenshot sources never yield a confirmed error (see above).
 Nothing here changes a prompt: that stays a human decision.
 
 Known limits of the comparison:

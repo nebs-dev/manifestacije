@@ -1015,7 +1015,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // can be scored against what the model actually returned.
     const ai = trace.traceId ? { traceId: trace.traceId, observationId: trace.observationId, model } : undefined;
     const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const, ...(ai ? { _ai: ai } : {}) }));
-    trace.succeeded({ rawOutput: content.text, usage: response.usage, parseMode, candidates: candidates as unknown as Record<string, unknown>[] });
+    trace.succeeded({ rawOutput: content.text, stopReason: response.stop_reason, usage: response.usage, parseMode, candidates: candidates as unknown as Record<string, unknown>[] });
     // The schema always wraps the reply in a list; a list of one is a single
     // event, as in every other parse path.
     return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates };
@@ -1833,5 +1833,7 @@ export const EXTRACTION_MAX_TOKENS = 16384;
 export function extractionPromptVersion(systemPrompt: string): string {
   const today = zagrebDateKey();
   const template = systemPrompt.split(today).join("{today}").split(today.slice(0, 4)).join("{year}");
-  return `extract-${createHash("sha256").update(template).digest("hex").slice(0, 10)}`;
+  // The output schema is part of what the model is asked for: a schema change
+  // is a new version too.
+  return `extract-${createHash("sha256").update(template).update(JSON.stringify(EXTRACTION_OUTPUT_SCHEMA)).digest("hex").slice(0, 10)}`;
 }

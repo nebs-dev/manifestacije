@@ -61,6 +61,19 @@ export function langfuseEnabled(): boolean {
   return processor !== undefined;
 }
 
+/**
+ * Whether traces and dataset items may carry free text: the submitted source,
+ * the model's raw reply, and a candidate's title, venue, address, quotes and
+ * warnings. Off unless LANGFUSE_CAPTURE_CONTENT is exactly "true": the
+ * redaction removes keys, e-mails, phone numbers and contact lines, but not a
+ * name in running text. With it off, Langfuse still gets every structured
+ * value (dates, times, city, category, occurrences), counts, lengths, tokens,
+ * cost, verdicts and internal IDs.
+ */
+export function langfuseCapturesContent(): boolean {
+  return process.env.LANGFUSE_CAPTURE_CONTENT === "true";
+}
+
 /** Scores and dataset items; undefined when Langfuse is off. */
 export function langfuseClient(): LangfuseClient | undefined {
   return client;
