@@ -105,6 +105,35 @@ integration("editor feedback on parsed candidates, in PostgreSQL", () => {
     expect(send.mock.calls[0][0].ids).toMatchObject({ eventSourceId: row.id, candidateIndex: 1, eventId: event.id });
   });
 
+  // The parser reads the editor's supplements with the source, so a venue
+  // taken from a supplement is in what the model read, not invented.
+  it("compares against the supplement text the model also read", async () => {
+    const row = await source({
+      rawText: "Božićni koncert 20. prosinca 2099. u 19:00",
+      candidates: [candidate({ _ai: traced(7) })],
+      evidence: { supplements: [{ id: "s1", at: "2099-01-01T00:00:00.000Z", text: "Mjesto: Kino Urania, QA grad", imageUrls: [] }] },
+    });
+    await admin.createEventFromSource(row.id, 0, undefined, false, adminId);
+    const [saved] = await stored(row.id);
+    const feedback = saved._feedback as feedbackModule.ExtractionFeedback;
+    expect(feedback.fields.venue?.verdict).not.toBe("fabricated");
+    expect(feedback.confirmedErrors).toEqual([]);
+    expect(send.mock.calls[0][0].sourceText).toContain("Kino Urania");
+  });
+
+  it("treats a source with a supplement image like a screenshot", async () => {
+    const row = await source({
+      rawText: "Božićni koncert 20. prosinca 2099. u 19:00",
+      candidates: [candidate({ _ai: traced(8) })],
+      evidence: { supplements: [{ id: "s2", at: "2099-01-01T00:00:00.000Z", imageUrls: ["https://res.cloudinary.com/demo/image/upload/plakat.png"] }] },
+    });
+    await admin.createEventFromSource(row.id, 0, undefined, false, adminId);
+    const [saved] = await stored(row.id);
+    const feedback = saved._feedback as feedbackModule.ExtractionFeedback;
+    expect(feedback.fields.venue?.verdict).not.toBe("fabricated");
+    expect(send.mock.calls[0][0].sourceText).toBeUndefined();
+  });
+
   it("stores a rejection, clears it on undo, and hands both off after commit", async () => {
     const row = await source({ candidates: [candidate({ _ai: traced(3) }), candidate({ title: "Nije događaj", _ai: traced(3) })] });
 

@@ -34,7 +34,7 @@ import { EventsService } from "../events/events.service";
 import { AiEventParserService, MAX_PARSE_IMAGES, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
 import { DuplicatesService } from "../duplicates/duplicates.service";
 import { dropPastCandidates, flagAlreadyImported, proposeFromFresh, retainCandidateDecisions } from "../ai-parser/candidate-filters";
-import { InlineImage, MAX_SUPPLEMENTS, parseFailureReason, parsedWithEvidence, pendingSourceJson, readEvidence, SCREENSHOT_MEDIA_TYPES, SourceSupplement, supplementId, supplementText, withoutInlinePoster } from "../ai-parser/source-evidence";
+import { InlineImage, MAX_SUPPLEMENTS, parseFailureReason, parsedWithEvidence, pendingSourceJson, readEvidence, SCREENSHOT_MEDIA_TYPES, type SourceEvidence, SourceSupplement, supplementId, supplementText, withoutInlinePoster } from "../ai-parser/source-evidence";
 import { EmailService } from "../email/email.service";
 import { formatHrDate } from "../email/format-date";
 import { AdminEventDto, CandidateOverrideDto, ManualEmailDto, OrganizerAdminDto, ParseUrlDto, SplitWeeklySeriesDto, SupplementDto, UpdateEventSourceDto } from "./admin.dto";
@@ -1195,14 +1195,17 @@ export class AdminService {
     return { event, candidateIndex, feedback };
   }
 
-  /** The text the model read, for the fabrication check. None for screenshot
-   *  sources: an image is never compared, and never sent anywhere. */
+  /** The text the model read, supplements included, for the evidence checks.
+   *  None when it also read an image (a screenshot or a supplement image): an
+   *  image is never compared, and never sent anywhere. */
   private feedbackSourceText(source: { rawText: string | null; rawHtml: string | null }, result: ParsedSourceResult): string | undefined {
-    const evidence = result as ParsedSourceResult & { sourceImageUrls?: unknown[]; pendingScreenshots?: unknown[] };
+    const evidence = result as ParsedSourceResult & SourceEvidence;
     if (evidence.sourceImageUrls?.length || evidence.pendingScreenshots?.length) return undefined;
-    if (source.rawText?.trim()) return source.rawText;
-    if (source.rawHtml) return this.parser.textForFingerprint(source.rawHtml.slice(0, DERIVED_HTML_LIMIT));
-    return undefined;
+    if (evidence.supplements?.some((item) => item.imageUrls?.length || item.inlineImages?.length)) return undefined;
+    const main = source.rawText?.trim() ? source.rawText
+      : source.rawHtml ? this.parser.textForFingerprint(source.rawHtml.slice(0, DERIVED_HTML_LIMIT)) : undefined;
+    const text = [main, supplementText(evidence)].filter(Boolean).join("\n\n");
+    return text || undefined;
   }
 
   /**
