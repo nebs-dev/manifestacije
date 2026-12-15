@@ -608,6 +608,9 @@ export class AiEventParserService {
     preparedText?: string;
     /** Names the calling operation in the Langfuse trace; no effect on parsing. */
     telemetry?: AiTelemetry;
+    /** Live eval only: a smaller output budget for short synthetic cases.
+     *  Production callers never pass it, and it can only lower the limit. */
+    outputTokenBudget?: number;
   }): Promise<ParsedSourceResult> {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) {
@@ -744,7 +747,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // of 10 minutes per attempt. Large listings stay well within this limit.
     setPipelinePhase("ai_extraction");
     const model = EXTRACTION_MODEL;
-    const maxTokens = EXTRACTION_MAX_TOKENS;
+    const maxTokens = input.outputTokenBudget && input.outputTokenBudget > 0
+      ? Math.min(Math.floor(input.outputTokenBudget), EXTRACTION_MAX_TOKENS) : EXTRACTION_MAX_TOKENS;
     const trace = startExtractionTrace({
       telemetry: input.telemetry,
       inputKind: isScreenshot ? "screenshot" : input.rawHtml || input.preparedText ? "html" : "text",

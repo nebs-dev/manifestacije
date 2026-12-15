@@ -4,6 +4,7 @@ import { Logger } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { compareRuns, scoreCase, summarize, type EvalCandidate, type EvalCase } from "../src/evals/extraction-eval";
+import { withRunChecks, worstCaseCallUsd } from "../src/scripts/extraction-eval";
 
 jest.mock("@anthropic-ai/sdk", () => ({ __esModule: true, default: jest.fn() }));
 
@@ -68,5 +69,56 @@ describe("scoring", () => {
       newlyPassing: ["x"],
       newlyFailing: [],
     });
+  });
+});
+
+/**
+ * Seam: what the live eval relies on to stay inside its budget and to prove
+ * structured outputs were used. All recorded replies; nothing is called.
+ */
+describe("live eval guard", () => {
+  const originalEnv = process.env;
+  let create: jest.Mock;
+  const reply = { content: [{ type: "text", text: JSON.stringify({ candidates: [] }) }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } };
+
+  beforeEach(() => {
+    process.env = { ...originalEnv, ANTHROPIC_API_KEY: "x", LANGFUSE_PUBLIC_KEY: "", LANGFUSE_SECRET_KEY: "" };
+    create = jest.fn().mockResolvedValue(reply);
+    (Anthropic as unknown as jest.Mock).mockImplementation(() => ({ messages: { create } }));
+    jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+  });
+  afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
+
+  it("keeps the production output budget unless an eval asks for less", async () => {
+    const parser = new AiEventParserService();
+    await parser.parseBatchWithLlm({ rawText: "Koncert" });
+    await parser.parseBatchWithLlm({ rawText: "Koncert", outputTokenBudget: 2048 });
+    await parser.parseBatchWithLlm({ rawText: "Koncert", outputTokenBudget: 999_999 });
+    expect(create.mock.calls.map((c) => c[0].max_tokens)).toEqual([16384, 2048, 16384]);
+  });
+
+  it("reports whether the reply was constrained by the schema, and why it stopped", async () => {
+    const seen: unknown[] = [];
+    const telemetry = { onUsage: (info: { structuredOutput?: boolean; stopReason?: string | null }) => seen.push({ structuredOutput: info.structuredOutput, stopReason: info.stopReason }) };
+    const { APIError } = jest.requireActual("@anthropic-ai/sdk");
+    await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert", telemetry });
+    create.mockRejectedValueOnce(APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "Schema is too complex for compilation" } }, undefined, new Headers()));
+    await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert", telemetry });
+    expect(seen).toEqual([{ structuredOutput: true, stopReason: "end_turn" }, { structuredOutput: false, stopReason: "end_turn" }]);
+  });
+
+  it("does not count a case that ran without the schema, or was cut off, as a pass", () => {
+    const passed = { id: "a", missedEvents: [], extraEvents: [], errors: [], passed: true };
+    expect(withRunChecks(passed, { structuredOutput: true, stopReason: "end_turn" })).toEqual(passed);
+    expect(withRunChecks(passed, { structuredOutput: false, stopReason: "end_turn" })).toMatchObject({ passed: false, runIssue: "ran_without_structured_outputs" });
+    expect(withRunChecks(passed, { structuredOutput: true, stopReason: "max_tokens" })).toMatchObject({ passed: false, runIssue: "output_budget_too_small" });
+  });
+
+  it("fits all five synthetic cases inside $0.10 at the worst case", () => {
+    const bounds = fixtures.cases.map((c) => worstCaseCallUsd(c.input.rawText.length));
+    expect(bounds.reduce((a, b) => a + b, 0)).toBeLessThan(0.10);
+    // Never below what the output budget alone can cost: 2048 tokens at $5 per million.
+    for (const bound of bounds) expect(bound).toBeGreaterThan(2048 * 5 / 1e6);
   });
 });

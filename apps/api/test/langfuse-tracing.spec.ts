@@ -193,7 +193,8 @@ describe("AI extraction traces sent to Langfuse", () => {
     const langfuse = await fakeLangfuse();
     try {
       configure(langfuse.baseUrl);
-      const rejected = Object.assign(new Error("400 output_config.format.schema: unsupported"), { status: 400 });
+      const { APIError } = jest.requireActual("@anthropic-ai/sdk");
+      const rejected = APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "output_config.format.schema: unsupported" } }, undefined, new Headers());
       create.mockRejectedValueOnce(rejected);
       await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert" });
       await flushLangfuse();

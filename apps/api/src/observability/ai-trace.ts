@@ -5,13 +5,23 @@ import { redactDeep, redactString } from "./redact";
 import { currentRequestId, setLangfuseTraceId } from "./request-context";
 
 /** What a caller of the extractor says about itself, for traces only. */
+export type UsageInfo = {
+  usage?: ProviderUsage;
+  model: string;
+  promptVersion: string;
+  /** Known only for a reply that arrived. */
+  stopReason?: string | null;
+  /** False when the API refused the schema and the call ran without it. */
+  structuredOutput?: boolean;
+};
+
 export type AiTelemetry = {
   /** e.g. "admin.manual_source", "monitored_source.listing", "organizer.submission". */
   operation?: string;
   /** Internal identifiers: event source, monitored source, event, user. Never content. */
   ids?: Record<string, string | number | undefined | null>;
   /** Called once per model call with its token usage, traced or not (the live eval's cost guard). */
-  onUsage?: (info: { usage?: ProviderUsage; model: string; promptVersion: string }) => void;
+  onUsage?: (info: UsageInfo) => void;
 };
 
 /**
@@ -92,10 +102,11 @@ function cleanIds(ids: AiTelemetry["ids"]) {
  * extractor returns or how long it takes.
  */
 export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTrace {
-  const reportUsage = (usage?: ProviderUsage) => {
-    try { start.telemetry?.onUsage?.({ usage, model: start.model, promptVersion: start.promptVersion }); } catch { /* caller's problem, not the extraction's */ }
+  const reportUsage = (usage?: ProviderUsage, reply?: Pick<UsageInfo, "stopReason" | "structuredOutput">) => {
+    try { start.telemetry?.onUsage?.({ usage, model: start.model, promptVersion: start.promptVersion, ...reply }); } catch { /* caller's problem, not the extraction's */ }
   };
-  const untraced: ExtractionTrace = { succeeded: (r) => reportUsage(r.usage), failed: (_reason, details) => reportUsage(details?.usage) };
+  const replyOf = (r: ExtractionTraceEnd) => ({ stopReason: r.stopReason, structuredOutput: !r.structuredOutputFallback });
+  const untraced: ExtractionTrace = { succeeded: (r) => reportUsage(r.usage, replyOf(r)), failed: (_reason, details) => reportUsage(details?.usage) };
   if (!langfuseEnabled()) return untraced;
   try {
     const operation = start.telemetry?.operation ?? `ai.extract.${start.inputKind}`;
@@ -143,7 +154,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
       traceId: generation.traceId,
       observationId: generation.id,
       succeeded(result) {
-        reportUsage(result.usage);
+        reportUsage(result.usage, replyOf(result));
         try {
           const warnings = result.candidates.flatMap((c) => (Array.isArray(c.warnings) ? c.warnings as string[] : []));
           const missing = result.candidates.flatMap((c) => (Array.isArray(c.missingFields) ? c.missingFields as string[] : []));
