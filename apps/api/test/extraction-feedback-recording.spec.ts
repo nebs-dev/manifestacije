@@ -38,7 +38,8 @@ function harness(candidates: ParsedSourceResult["candidates"]) {
     category: { findFirst: jest.fn().mockResolvedValue({ id: 22 }) },
     organizer: { findMany: jest.fn().mockResolvedValue([]) },
   };
-  const events = { createFromDto: jest.fn(async (dto: { startsAt: string }) => ({ id: 44, startsAt: new Date(dto.startsAt), endsAt: null, isAllDay: false, organizerId: null })) };
+  // Like the real events service: an all-day event's end is derived (end of the Zagreb day).
+  const events = { createFromDto: jest.fn(async (dto: { startsAt: string; isAllDay?: boolean }) => ({ id: 44, startsAt: new Date(dto.startsAt), endsAt: dto.isAllDay ? new Date("2026-12-20T22:59:59.999Z") : null, isAllDay: Boolean(dto.isAllDay), organizerId: null })) };
   const service = new AdminService(prisma as never, events as never, { textForFingerprint: (h: string) => h } as never, {} as never,
     { revalidate: jest.fn().mockResolvedValue(true) } as never, { detectForEvent: jest.fn() } as never, { uploadEventImageFromUrl: async () => null } as never);
   const stored = () => (prisma.eventSource.update.mock.calls.at(-1)![0] as { data: { parsedJson: ParsedSourceResult } }).data.parsedJson.candidates;
@@ -84,5 +85,29 @@ describe("recording what the editor did with the model's candidate", () => {
     const { service } = harness([aiCandidate({ _ai: undefined })]);
     await service.createEventFromSource(5, 0);
     expect(scoreCreate).not.toHaveBeenCalled();
+  });
+
+  it("records an all-day event approved as is without a false end-time error", async () => {
+    const { service, stored } = harness([aiCandidate({ startsAt: "2026-12-20T00:00:00+01:00", isAllDay: true })]);
+    await service.createEventFromSource(5, 0);
+    const feedback = stored()[0]._feedback as ExtractionFeedback;
+    expect(feedback.decision).toBe("approved");
+    expect(feedback.fields.endTime).toBeUndefined();
+  });
+
+  it("scores a field the detail page supplied on that page's trace, not the listing's", async () => {
+    const enrichTrace = { traceId: "d".repeat(32), observationId: "c".repeat(16), model: "claude-haiku-4-5" };
+    const { service } = harness([aiCandidate({ _enrichedFields: ["startsAt"], _aiEnrich: enrichTrace })]);
+    await service.createEventFromSource(5, 0, { startsAt: "2026-12-05T19:00:00.000Z" });
+
+    const yearScores = scoreCreate.mock.calls.map(([s]) => s).filter((s) => s.name === "field_year");
+    expect(yearScores).toEqual([expect.objectContaining({ traceId: enrichTrace.traceId, value: "extraction_error" })]);
+    expect(scoreCreate).toHaveBeenCalledWith(expect.objectContaining({ traceId: TRACE.traceId, name: "editor_decision" }));
+  });
+
+  it("keys scores by trace, and overwrites the decision when an ignore is undone", async () => {
+    const { service } = harness([aiCandidate({ _status: "ignored" })]);
+    await service.ignoreCandidate(5, 0, true);
+    expect(scoreCreate).toHaveBeenCalledWith(expect.objectContaining({ id: `${TRACE.traceId}-c0-decision`, name: "editor_decision", value: "reopened" }));
   });
 });

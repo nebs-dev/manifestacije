@@ -72,11 +72,43 @@ describe("comparing the model's candidate with the editor's approved event", () 
       final: { ...ai, occurrences: [{ startsAt: "2026-12-20T19:00:00+01:00" }, { startsAt: "2026-12-21T19:00:00+01:00" }] },
       decision: "approved_auto",
     });
-    expect(fb.fields.occurrences).toEqual({ verdict: "extraction_error", ai: 1, final: 2 });
+    expect(fb.fields.occurrences).toEqual({ verdict: "extraction_error", ai: ["2026-12-20 19:00"], final: ["2026-12-20 19:00", "2026-12-21 19:00"] });
   });
 
   it("records a rejection without judging fields", () => {
     const fb = compareExtraction({ ai, final: ai, decision: "rejected" });
     expect(fb).toMatchObject({ decision: "rejected", fields: {}, confirmedErrors: [] });
+  });
+
+  it("compares occurrence dates, not just how many there are", () => {
+    const fb = compareExtraction({
+      ai: { ...ai, occurrences: [{ startsAt: "2026-12-20T19:00:00+01:00" }, { startsAt: "2026-12-22T19:00:00+01:00" }] },
+      final: { ...ai, occurrences: [{ startsAt: "2026-12-20T19:00:00+01:00" }, { startsAt: "2026-12-21T19:00:00+01:00" }] },
+      decision: "approved_auto",
+    });
+    expect(fb.fields.occurrences?.verdict).toBe("extraction_error");
+  });
+
+  it("judges invention on the venue's name, not on a geocoded or separate address", () => {
+    const src = "Koncert u Kinu Urania, Osijek. Adresa: Šetalište kardinala Franje Šepera 8";
+    const fb = compareExtraction({
+      ai: { ...ai, venueName: "Kino Urania", address: "Šepera 8" },
+      final: { ...ai, venueName: "Kino Urania", address: "Šetalište kardinala Franje Šepera 8, 31000 Osijek" },
+      decision: "approved_auto", sourceText: src,
+    });
+    // "Kino Urania" is in the source as "Kinu Urania": inflected, not invented.
+    expect(fb.fields.venue?.verdict).not.toBe("fabricated");
+    expect(fb.confirmedErrors).not.toContain("venue");
+  });
+
+  it("marks a value a detail page supplied, and never calls it invented against the listing text", () => {
+    const fb = compareExtraction({
+      ai: { ...ai, startsAt: "2026-12-21T19:00:00+01:00", venueName: "Dvorana Gradski vrt", _enrichedFields: ["startsAt", "venueName"] },
+      final: ai,
+      decision: "approved_auto", sourceText: source,
+    });
+    expect(fb.fields.date).toMatchObject({ verdict: "extraction_error", fromEnrichment: true });
+    expect(fb.fields.venue).toMatchObject({ verdict: "uncertain", fromEnrichment: true });
+    expect(fb.fields.title?.fromEnrichment).toBeUndefined();
   });
 });

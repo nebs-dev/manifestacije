@@ -78,4 +78,3 @@ export function resetLangfuseForTests() {
   client = undefined;
 }
 
-export const MAX_TRACE_STRING_LENGTH = MAX_TRACE_STRING;

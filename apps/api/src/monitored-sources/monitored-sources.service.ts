@@ -892,8 +892,14 @@ export class MonitoredSourcesService {
       const detailImage = detail.imageUrl && !this.isGenericImage(detail.imageUrl) ? detail.imageUrl : "";
       const matchedImage = (hasRealImage ? candidate.imageUrl : "") || detailImage || this.findMatchingImage(candidate.title, detailResult.body, match);
 
+      // Which tracked fields the detail page's model call supplied: the
+      // editor's later corrections of those belong to that call, not the listing's.
+      const enrichedFields = (["startsAt", "endsAt", "venueName", "address"] as const).filter((k) => !candidate[k] && detail[k]);
+      if (!candidate.occurrences?.length && detail.occurrences?.length) (enrichedFields as string[]).push("occurrences");
+      const detailAi = (detail as { _ai?: ParsedSourceResult["candidates"][number]["_ai"] })._ai;
       candidates[i] = {
         ...candidate,
+        ...(enrichedFields.length ? { _enrichedFields: enrichedFields as string[], ...(detailAi ? { _aiEnrich: detailAi } : {}) } : {}),
         description: detail.description || candidate.description,
         imageUrl: matchedImage,
         startsAt: candidate.startsAt || detail.startsAt,

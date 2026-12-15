@@ -199,10 +199,12 @@ Off unless both keys are set. Set them on **Railway only**:
 
 What never leaves the API: screenshots and their base64 (an image is
 described by type and approximate size only; media upload is off), API keys,
-authorization headers, cookies, e-mail addresses and phone numbers (redacted
-before export, with a second pass in the exporter's mask), and query strings
-of source URLs. The submitted text itself is sent, redacted, as the trace's
-input: it is what the model read.
+authorization headers, cookies, e-mail addresses, phone numbers and contact
+lines such as `Kontakt osoba: …` (redacted before export, with a second pass
+in the exporter's mask), and query strings of source URLs. The submitted text
+itself is sent, redacted, as the trace's input: it is what the model read.
+**A person's name elsewhere in that text is not detected** (it cannot be told
+from a performer's name); if that is not acceptable, leave Langfuse off.
 
 Export is batched in the background with a 5-second timeout. If Langfuse is
 down, slow or over the Hobby quota, traces are dropped and extraction carries
@@ -227,6 +229,18 @@ A candidate with a confirmed error (`extraction_error`, `missing`,
 with the editor's values as the expected output, ready for evaluations.
 Screenshot sources are filed without input text; open the linked trace.
 Nothing here changes a prompt: that stays a human decision.
+
+Known limits of the comparison:
+
+- It runs when the candidate is imported. Edits made later in the event
+  editor (e.g. before publishing a `PENDING_REVIEW` event) are not compared.
+- A value filled in by a monitored source's detail-page call is marked
+  `fromEnrichment` and scored on that call's trace, not the listing's.
+- "Fabricated" is judged on text sources only, word by word with Croatian
+  inflection allowed, and on the venue's name only (addresses are geocoded).
+- A rejection records the decision only: "the model invented this event" and
+  "not an event we want" look the same.
+- Whether the SDK retried a call is not recorded (only its retry setting).
 
 ### Evaluations
 

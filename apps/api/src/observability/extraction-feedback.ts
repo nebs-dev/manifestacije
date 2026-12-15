@@ -29,7 +29,8 @@ export type EditorDecision = "approved" | "approved_with_edits" | "rejected";
 export type ExtractionFeedback = {
   decision: EditorDecision;
   decidedAt: string;
-  fields: Partial<Record<TrackedField, { verdict: FieldVerdict; ai: unknown; final: unknown }>>;
+  /** `fromEnrichment`: the value came from a monitored source's detail-page call, not the candidate's own trace. */
+  fields: Partial<Record<TrackedField, { verdict: FieldVerdict; ai: unknown; final: unknown; fromEnrichment?: true }>>;
   confirmedErrors: TrackedField[];
 };
 
@@ -43,6 +44,7 @@ type CandidateLike = {
   city?: string | null;
   category?: string | null;
   occurrences?: { startsAt?: string | Date | null }[] | null;
+  _enrichedFields?: string[];
 };
 
 const CONFIRMED: FieldVerdict[] = ["extraction_error", "missing", "fabricated"];
@@ -64,6 +66,22 @@ export function normalizeText(value: string | null | undefined): string {
   return (value ?? "")
     .normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d")
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/**
+ * Whether a value occurs in the source allowing for Croatian inflection
+ * ("Kino Urania" in "u Kinu Urania"): every word of three or more letters
+ * must begin a word of the source with the same stem (all but its last two
+ * letters, at least three).
+ */
+export function appearsIn(normalizedSource: string, value: string | null | undefined): boolean {
+  const words = normalizeText(value).split(" ").filter((w) => w.length >= 3);
+  if (!words.length) return true;
+  const sourceWords = normalizedSource.split(" ");
+  return words.every((w) => {
+    const stem = w.slice(0, Math.max(3, w.length - 2));
+    return sourceWords.some((s) => s.startsWith(stem));
+  });
 }
 
 const empty = (v: unknown) => v === undefined || v === null || v === "";
@@ -89,10 +107,15 @@ export function compareExtraction(input: {
   const { ai, final } = input;
   const fields: ExtractionFeedback["fields"] = {};
   const source = input.sourceText ? normalizeText(input.sourceText) : undefined;
-  const inSource = (value: string | null | undefined) => !source || !normalizeText(value) || source.includes(normalizeText(value));
+  const inSource = (value: string | null | undefined) => !source || appearsIn(source, value);
+  const enriched = new Set(ai._enrichedFields ?? []);
+  const enrichedField: Partial<Record<TrackedField, boolean>> = {
+    date: enriched.has("startsAt"), year: enriched.has("startsAt"), startTime: enriched.has("startsAt"),
+    endTime: enriched.has("endsAt"), venue: enriched.has("venueName") || enriched.has("address"), occurrences: enriched.has("occurrences"),
+  };
 
   const set = (field: TrackedField, verdict: FieldVerdict, aiValue: unknown, finalValue: unknown) => {
-    fields[field] = { verdict, ai: aiValue ?? null, final: finalValue ?? null };
+    fields[field] = { verdict, ai: aiValue ?? null, final: finalValue ?? null, ...(enrichedField[field] ? { fromEnrichment: true as const } : {}) };
   };
 
   if (input.decision !== "rejected") {
@@ -107,8 +130,11 @@ export function compareExtraction(input: {
       if (empty(a)) { set(field, "missing", a, f); continue; }
       const verdict = empty(f) ? "editorial" : textVerdict(String(a), String(f), kind);
       // A value that is nowhere in the source and that the editor replaced
-      // was invented, not misread.
-      const invented = verdict !== "correct" && field !== "category" && !inSource(String(a));
+      // was invented, not misread. Judged on the venue's name only (an
+      // address may be geocoded or sit elsewhere on the page), and not for
+      // values a detail page supplied: the source text is the listing's.
+      const judged = field === "venue" ? ai.venueName : a;
+      const invented = verdict !== "correct" && field !== "category" && !enrichedField[field] && Boolean(judged) && !inSource(String(judged));
       set(field, invented ? "fabricated" : verdict, a, f);
     }
 
@@ -135,9 +161,11 @@ export function compareExtraction(input: {
       const same = ae && fe && ae.date === fe.date && ae.time === fe.time;
       set("endTime", same ? "correct" : !ae ? "missing" : !fe ? "editorial" : "extraction_error", ae ? `${ae.date} ${ae.time}` : null, fe ? `${fe.date} ${fe.time}` : null);
     }
-    const ao = ai.occurrences?.length ?? 0;
-    const fo = final.occurrences?.length ?? 0;
-    if (ao || fo) set("occurrences", ao === fo ? "correct" : "extraction_error", ao, fo);
+    // The dates themselves, not just how many: three dates, one wrong, is an error.
+    const dates = (list: CandidateLike["occurrences"]) => (list ?? []).map((o) => zagrebParts(o.startsAt)).filter(Boolean).map((p) => `${p!.date} ${p!.time}`).sort();
+    const ao = dates(ai.occurrences);
+    const fo = dates(final.occurrences);
+    if (ao.length || fo.length) set("occurrences", ao.join("|") === fo.join("|") ? "correct" : !ao.length ? "missing" : "extraction_error", ao, fo);
   }
 
   const confirmedErrors = (Object.entries(fields) as [TrackedField, { verdict: FieldVerdict }][])
@@ -148,6 +176,22 @@ export function compareExtraction(input: {
 }
 
 export const CORRECTIONS_DATASET = "manifestacije-extraction-corrections";
+
+/** Where a candidate came from: its model call's Langfuse trace and generation. */
+export type AiTraceRef = { traceId: string; observationId?: string };
+
+function feedbackKey(ai: AiTraceRef, candidateIndex: number) {
+  return `${ai.traceId}-c${candidateIndex}`;
+}
+
+/** An ignored candidate put back to pending: overwrite its decision score. */
+export function sendDecisionReopened(ai: AiTraceRef, candidateIndex: number): void {
+  try {
+    langfuseClient()?.score.create({ traceId: ai.traceId, observationId: ai.observationId, id: `${feedbackKey(ai, candidateIndex)}-decision`, name: "editor_decision", value: "reopened", dataType: "CATEGORICAL" });
+  } catch {
+    /* advisory */
+  }
+}
 
 let datasetReady: Promise<unknown> | undefined;
 /** Creates the dataset once per process; an error (already exists, offline)
@@ -169,7 +213,9 @@ function ensureDataset(client: NonNullable<ReturnType<typeof langfuseClient>>) {
  */
 export function sendExtractionFeedback(input: {
   feedback: ExtractionFeedback;
-  ai?: { traceId: string; observationId?: string };
+  ai?: AiTraceRef;
+  /** The detail-page call's trace, for fields it supplied. */
+  aiEnrich?: AiTraceRef;
   ids: { eventSourceId: number; candidateIndex: number; eventId?: number };
   /** Only for text sources. Screenshots are never sent. */
   sourceText?: string;
@@ -179,11 +225,16 @@ export function sendExtractionFeedback(input: {
   try {
     const { feedback, ai } = input;
     const base = { traceId: ai.traceId, observationId: ai.observationId };
-    const key = `src${input.ids.eventSourceId}-c${input.ids.candidateIndex}`;
+    // Unique per trace: a re-parse is a new trace and keeps the old scores.
+    const key = feedbackKey(ai, input.ids.candidateIndex);
     client.score.create({ ...base, id: `${key}-decision`, name: "editor_decision", value: feedback.decision, dataType: "CATEGORICAL" });
     client.score.create({ ...base, id: `${key}-errors`, name: "confirmed_extraction_errors", value: feedback.confirmedErrors.length, dataType: "NUMERIC" });
     for (const [field, value] of Object.entries(feedback.fields)) {
-      if (value) client.score.create({ ...base, id: `${key}-${field}`, name: `field_${field}`, value: value.verdict, dataType: "CATEGORICAL" });
+      if (!value) continue;
+      // A field the detail page supplied is scored on that call's trace, or not at all.
+      const target = value.fromEnrichment ? input.aiEnrich : ai;
+      if (!target) continue;
+      client.score.create({ traceId: target.traceId, observationId: target.observationId, id: `${feedbackKey(target, input.ids.candidateIndex)}-${field}`, name: `field_${field}`, value: value.verdict, dataType: "CATEGORICAL" });
     }
     if (feedback.confirmedErrors.length) {
       const expected = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, v?.final ?? null]));

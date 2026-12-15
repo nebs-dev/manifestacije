@@ -1,4 +1,4 @@
-import { compareExtraction, type TrackedField } from "../observability/extraction-feedback";
+import { compareExtraction, normalizeText, type TrackedField } from "../observability/extraction-feedback";
 
 /**
  * Scores extraction against expected values, with the same field rules the
@@ -51,8 +51,8 @@ export type EvalSummary = {
 const key = (title: string | undefined) => (title ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 function sameEvent(a: string | undefined, b: string | undefined) {
-  const x = key(a);
-  const y = key(b);
+  const x = normalizeText(a);
+  const y = normalizeText(b);
   return Boolean(x && y && (x === y || x.includes(y) || y.includes(x)));
 }
 

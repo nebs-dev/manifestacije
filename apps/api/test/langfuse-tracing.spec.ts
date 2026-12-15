@@ -78,7 +78,7 @@ describe("AI extraction traces sent to Langfuse", () => {
     try {
       configure(langfuse.baseUrl);
       const result = await new AiEventParserService().parseBatchWithLlm({
-        rawText: "Koncert 20.12. u 19h, Kino Urania. Kontakt: urednica@example.com, 091 234 5678",
+        rawText: "Koncert 20.12. u 19h, Kino Urania.\nKontakt osoba: Andrijana Horvat, urednica@example.com, 091 234 5678",
         sourceUrl: "https://example.org/program?token=abc123secret",
         screenshots: [{ base64: SCREENSHOT_BASE64, mediaType: "image/png" }],
         telemetry: { operation: "admin.manual_source", ids: { event_source_id: 77 } },
@@ -99,7 +99,7 @@ describe("AI extraction traces sent to Langfuse", () => {
       expect(traces).toContain("event_source_id");
 
       const everything = traces + langfuse.received.map((r) => r.body).join("\n");
-      for (const leaked of [SCREENSHOT_BASE64.slice(0, 40), "urednica@example.com", "091 234 5678", "abc123secret", "sk-ant-api03", "sk-lf-test-secret"]) {
+      for (const leaked of [SCREENSHOT_BASE64.slice(0, 40), "Andrijana Horvat", "urednica@example.com", "091 234 5678", "abc123secret", "sk-ant-api03", "sk-lf-test-secret"]) {
         expect(everything).not.toContain(leaked);
       }
     } finally {
@@ -127,7 +127,7 @@ describe("AI extraction traces sent to Langfuse", () => {
 
       const item = langfuse.received.find((r) => r.path.includes("dataset-items"));
       expect(item?.body).toContain("manifestacije-extraction-corrections");
-      expect(item?.body).toContain("src77-c0");
+      expect(item?.body).toContain(`${"a".repeat(32)}-c0`);
       expect(item?.body).toContain("2026-12-05");
       expect(item?.body).not.toContain("urednica@example.com");
     } finally {

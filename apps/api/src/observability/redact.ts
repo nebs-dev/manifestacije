@@ -16,6 +16,9 @@ const PATTERNS: [RegExp, string][] = [
   [/\b(sk-ant-[A-Za-z0-9_-]+|sk-lf-[A-Za-z0-9-]+|pk-lf-[A-Za-z0-9-]+|re_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9]{20,})\b/g, "[key]"],
   [/((?:api[_-]?key|secret|password|token|signature)["']?\s*[:=]\s*["']?)[^"'\s&,}]+/gi, "$1[Filtered]"],
   // Personal data.
+  // A contact line names a person ("Kontakt: Ivana Horvat, 091 …"). Names
+  // cannot be told from performers' names in general; contact lines can.
+  [/(^|[\n.;]\s*)(kontakt(?:\s+osoba)?|kontakt\s+za\s+medije|informacije|info|prijave|rezervacije|contact)\s*[:\-–][^\n]*/gim, "$1[kontakt uklonjen]"],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]"],
   [/(?:\+385|00385|\b0)\s?\(?\d{1,2}\)?[\s/-]?\d{3}[\s/-]?\d{3,4}\b/g, "[phone]"],
 ];

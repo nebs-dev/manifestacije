@@ -14,12 +14,12 @@
 import "dotenv/config";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AiEventParserService } from "../ai-parser/ai-event-parser.service";
+import { AiEventParserService, EXTRACTION_MAX_TOKENS, EXTRACTION_MODEL } from "../ai-parser/ai-event-parser.service";
 import { compareRuns, scoreCase, summarize, type CaseResult, type EvalCandidate, type EvalCase, type EvalSummary } from "../evals/extraction-eval";
 import { estimateCostUsd, MODEL_PRICING_USD_PER_MTOK, type ProviderUsage } from "../observability/ai-trace";
 
-const MODEL = "claude-haiku-4-5";
-const MAX_OUTPUT_TOKENS = 16_384;
+const MODEL = EXTRACTION_MODEL;
+const MAX_OUTPUT_TOKENS = EXTRACTION_MAX_TOKENS;
 const DEFAULT_CASES = join(__dirname, "../../test/fixtures/extraction-eval/cases.json");
 
 function arg(name: string) {

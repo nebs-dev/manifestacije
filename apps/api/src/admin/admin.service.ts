@@ -4,7 +4,7 @@ import { DuplicateStatus, EventStatus, EventSourceStatus, EventSourceType, Organ
 import * as bcrypt from "bcryptjs";
 import { PrismaService } from "../prisma/prisma.service";
 import { setPipelinePhase } from "../observability/request-context";
-import { compareExtraction, sendExtractionFeedback, type ExtractionFeedback } from "../observability/extraction-feedback";
+import { compareExtraction, sendDecisionReopened, sendExtractionFeedback, type AiTraceRef, type ExtractionFeedback } from "../observability/extraction-feedback";
 import { slugify, uniqueSlug } from "../common/slug";
 import { formatZagrebIso, zagrebDateKey } from "../common/zagreb-time";
 import { findOrCreateCity } from "../common/city-resolver";
@@ -1134,7 +1134,7 @@ export class AdminService {
       { organizerId, status: publish ? EventStatus.PUBLISHED : EventStatus.PENDING_REVIEW, sourceType: "URL_SUBMISSION", createdByUserId }, db
     );
 
-    let feedback: { feedback: ExtractionFeedback; ai?: { traceId: string; observationId?: string }; sourceText?: string } | undefined;
+    let feedback: { feedback: ExtractionFeedback; ai?: AiTraceRef; aiEnrich?: AiTraceRef; sourceText?: string } | undefined;
     if (isBatchFormat) {
       const result = parsedJson as ParsedSourceResult;
       const primaryCategory = categoryIds?.length ? category?.slug ?? candidate.category : candidate.category;
@@ -1145,11 +1145,14 @@ export class AdminService {
         feedback = {
           feedback: compareExtraction({
             ai: originalCandidate,
-            final: { ...candidate, category: primaryCategory, startsAt: event.startsAt, endsAt: event.endsAt, isAllDay: event.isAllDay },
+            // The values the editor approved, not the saved row: the event
+            // service derives an all-day end and a multi-date span itself.
+            final: { ...candidate, category: primaryCategory },
             decision: "approved_auto",
             sourceText,
           }),
           ai: originalCandidate._ai,
+          aiEnrich: originalCandidate._aiEnrich,
           sourceText,
         };
       } catch { feedback = undefined; }
@@ -1220,6 +1223,7 @@ export class AdminService {
    *  back on the pending list. Created candidates stay untouched either way. */
   async ignoreCandidate(id: number, candidateIndex: number, undo = false) {
     let rejected: { candidate: ParsedSourceResult["candidates"][number]; feedback: ExtractionFeedback } | undefined;
+    let reopened: ParsedSourceResult["candidates"][number] | undefined;
     const updated = await this.prisma.$transaction(async db => {
       await db.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
       const source = await db.eventSource.findUnique({ where: { id } });
@@ -1240,6 +1244,7 @@ export class AdminService {
         i === candidateIndex ? { ...c, _status: nextStatus, _feedback: decided } : c
       );
       if (decided) rejected = { candidate: result.candidates[candidateIndex], feedback: decided };
+      else reopened = result.candidates[candidateIndex];
       const allDone = updatedCandidates.every((c) => c._status === "created" || c._status === "ignored");
 
       await this.recordDiscoveryDecision(db, result.candidates[candidateIndex]._discoveryKey, {
@@ -1252,6 +1257,7 @@ export class AdminService {
       });
     });
     if (rejected) sendExtractionFeedback({ feedback: rejected.feedback, ai: rejected.candidate._ai, ids: { eventSourceId: id, candidateIndex } });
+    else if (reopened?._ai) sendDecisionReopened(reopened._ai, candidateIndex);
     return updated;
   }
 
@@ -1295,7 +1301,7 @@ export class AdminService {
       const updatedCandidates = result.candidates.map((c, i) => (chosen.has(i) ? { ...c, _status: "ignored" as const, _feedback: rejection(c) } : c));
       for (const index of unique) {
         const c = updatedCandidates[index];
-        afterCommit.push(() => sendExtractionFeedback({ feedback: c._feedback as ExtractionFeedback, ai: c._ai, ids: { eventSourceId: id, candidateIndex: index } }));
+        if (c._feedback) afterCommit.push(() => sendExtractionFeedback({ feedback: c._feedback!, ai: c._ai, ids: { eventSourceId: id, candidateIndex: index } }));
       }
       const allDone = updatedCandidates.every((c) => c._status === "created" || c._status === "ignored");
 

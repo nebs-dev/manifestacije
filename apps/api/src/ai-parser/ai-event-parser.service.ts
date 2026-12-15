@@ -85,7 +85,10 @@ export type ParsedSourceResult = {
     /** The Langfuse trace of the model call that produced this candidate (when tracing is on). */
     _ai?: { traceId: string; observationId?: string; model: string };
     /** What the editor did with the model's values; see observability/extraction-feedback.ts. */
-    _feedback?: unknown;
+    _feedback?: import("../observability/extraction-feedback").ExtractionFeedback;
+    /** Fields a monitored source's detail-page call filled in, and that call's trace. */
+    _enrichedFields?: string[];
+    _aiEnrich?: { traceId: string; observationId?: string; model: string };
     _existingEventId?: number;
     _discoveryKey?: string;
     /**
@@ -740,8 +743,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // the source for review) instead of a request hanging for the SDK default
     // of 10 minutes per attempt. Large listings stay well within this limit.
     setPipelinePhase("ai_extraction");
-    const model = "claude-haiku-4-5";
-    const maxTokens = 16384;
+    const model = EXTRACTION_MODEL;
+    const maxTokens = EXTRACTION_MAX_TOKENS;
     const trace = startExtractionTrace({
       telemetry: input.telemetry,
       inputKind: isScreenshot ? "screenshot" : input.rawHtml || input.preparedText ? "html" : "text",
@@ -1823,6 +1826,10 @@ export function repairUnescapedQuotes(text: string): string {
  * evaluations can be compared across prompt changes without a manual version
  * bump. Today's date is part of the prompt; it is masked out first.
  */
+/** The extractor's model and output budget; the live eval's cost guard reads them too. */
+export const EXTRACTION_MODEL = "claude-haiku-4-5";
+export const EXTRACTION_MAX_TOKENS = 16384;
+
 export function extractionPromptVersion(systemPrompt: string): string {
   const today = zagrebDateKey();
   const template = systemPrompt.split(today).join("{today}").split(today.slice(0, 4)).join("{year}");
