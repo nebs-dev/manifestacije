@@ -100,9 +100,9 @@ export class AiStub {
     await this.request.post(`${AI_STUB_URL}/__control`, { data: { mode: "malformed" } });
   }
 
-  /** The next parse gets exactly this text as the model's reply. */
-  async willReturnText(text: string): Promise<void> {
-    await this.request.post(`${AI_STUB_URL}/__control`, { data: { mode: "raw", text } });
+  /** The next parse gets exactly this text as the model's reply, stopped for this reason. */
+  async willReturnText(text: string, stopReason: "end_turn" | "max_tokens" = "end_turn"): Promise<void> {
+    await this.request.post(`${AI_STUB_URL}/__control`, { data: { mode: "raw", text, stopReason } });
   }
 
   async callCount(): Promise<number> {
