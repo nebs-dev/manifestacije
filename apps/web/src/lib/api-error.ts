@@ -1,3 +1,5 @@
+import { addBreadcrumb } from "@sentry/nextjs"
+
 /**
  * Turns an API error response into text an editor can act on.
  *
@@ -8,7 +10,7 @@
  * the screen.
  */
 
-export const UNEXPECTED_ERROR_TEXT = "Dogodila se neočekivana greška. Uneseni podaci nisu izgubljeni — pokušajte ponovno."
+export const UNEXPECTED_ERROR_TEXT = "Dogodila se neočekivana greška. Pokušajte ponovno."
 
 export type ApiError = { status: number; message: string; requestId?: string; unexpected: boolean }
 
@@ -31,11 +33,26 @@ export async function readApiError(res: Response): Promise<ApiError> {
   }
 
   const unexpected = status >= 500
-  // Nest's default and any English framework text are not for editors.
-  if (!message || message === "Internal server error" || (unexpected && !/[čćžšđ]|Pokušajte|greška|nije/i.test(message))) {
-    message = unexpected || !message ? UNEXPECTED_ERROR_TEXT : message
+  // Every handled 5xx the API sends is Croatian; anything else on a 5xx is
+  // framework or proxy text (Nest's "Internal server error", a gateway page)
+  // and not for editors.
+  if (unexpected && (!message || message === "Internal server error" || !/[čćžšđ]|Pokušajte|greška|nije/i.test(message))) {
+    message = UNEXPECTED_ERROR_TEXT
   }
+  if (!message) message = `Zahtjev nije uspio (HTTP ${status}).`
   return { status, message, requestId, unexpected }
+}
+
+/** Ties a later browser error to the API call that failed before it. The API
+ *  reports its own 5xx; this only leaves a breadcrumb, never a second incident. */
+export function recordFailedApiCall(method: string | undefined, path: string, res: Response) {
+  if (res.ok) return
+  addBreadcrumb({
+    category: "api",
+    level: res.status >= 500 ? "error" : "warning",
+    message: `${method ?? "GET"} ${path.split("?")[0]} → ${res.status}`,
+    data: { requestId: res.headers?.get?.("x-request-id") ?? undefined },
+  })
 }
 
 /** One line for a toast or an inline error. */

@@ -1,7 +1,7 @@
 "use client";
 
 import * as Sentry from "@sentry/nextjs";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TriangleAlert } from "lucide-react";
 import { SiteHeader } from "@/components/public/site-header";
@@ -14,9 +14,12 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const [reference, setReference] = useState<string | undefined>(error.digest);
   useEffect(() => {
     console.error(error);
-    Sentry.captureException(error);
+    // A digest means the error happened on the server, where it was already
+    // reported; reporting the browser's copy again would double it.
+    if (!error.digest) setReference(Sentry.captureException(error));
   }, [error]);
 
   return (
@@ -28,6 +31,7 @@ export default function GlobalError({
         <p className="text-muted-foreground">
           Došlo je do neočekivane greške pri učitavanju stranice. Pokušaj ponovno ili se vrati na početnu.
         </p>
+        {reference ? <p className="text-xs text-muted-foreground">Referentni broj: {reference}</p> : null}
         <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
           <button
             onClick={reset}

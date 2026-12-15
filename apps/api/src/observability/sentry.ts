@@ -47,7 +47,10 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
   if (event.user) event.user = event.user.id ? { id: event.user.id } : undefined;
   if (event.message) event.message = redactString(event.message);
   for (const ex of event.exception?.values ?? []) {
-    if (ex.value) ex.value = redactString(ex.value);
+    // Prisma puts the arguments of the failed call, i.e. submitted text, in
+    // its messages. Keep the class (and code, tagged by report.ts) only.
+    if (ex.type?.startsWith("PrismaClient")) ex.value = `${ex.type} (message removed: it contains query arguments)`;
+    else if (ex.value) ex.value = redactString(ex.value);
     for (const frame of ex.stacktrace?.frames ?? []) delete frame.vars;
   }
   if (event.extra) event.extra = redactDeep(event.extra);

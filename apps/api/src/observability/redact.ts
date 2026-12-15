@@ -1,6 +1,6 @@
 /**
  * Redaction applied to everything that leaves the process for a monitoring
- * service (Sentry, Langfuse). It is a second line of defence: the first is
+ * service. It is a second line of defence: the first is
  * never attaching request bodies, headers or screenshots at all.
  */
 

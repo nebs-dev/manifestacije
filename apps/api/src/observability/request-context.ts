@@ -28,16 +28,24 @@ export function currentPipelinePhase(): string | undefined {
 
 /**
  * Gives every request one ID, shown to the editor on failure and attached to
- * every Sentry event and Langfuse trace it produces. Railway's edge ID is
- * reused when present so its HTTP logs line up with ours; anything that does
- * not look like an ID is replaced, never echoed.
+ * every Sentry event it produces. Railway's edge ID is reused when present so
+ * its HTTP logs line up with ours. A client-sent X-Request-Id is not trusted
+ * (anyone could reuse another editor's reference), and anything that does not
+ * look like an ID is replaced, never echoed.
  */
 export function requestContextMiddleware(req: HttpRequest, res: HttpResponse, next: () => void) {
-  const incoming = [req.header("x-railway-request-id"), req.header("x-request-id")].find((v) => v && VALID_ID.test(v));
+  const edge = req.header("x-railway-request-id");
+  const incoming = edge && VALID_ID.test(edge) ? edge : undefined;
   const requestId = incoming ?? randomUUID();
   req.requestId = requestId;
   res.setHeader("X-Request-Id", requestId);
   storage.run({ requestId }, () => next());
+}
+
+/** Gives background work (cron ticks, scripts) the same context a request has,
+ *  so its reports carry an ID and a pipeline phase. */
+export function runWithRequestContext<T>(requestId: string, fn: () => T): T {
+  return storage.run({ requestId }, fn);
 }
 
 export function requestIdOf(req: unknown): string | undefined {

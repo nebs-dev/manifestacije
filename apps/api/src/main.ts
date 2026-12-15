@@ -27,9 +27,10 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   const proxyHops = configureTrustProxy(app);
   console.log(`[api] trust proxy hops: ${proxyHops}`);
+  // First, so that a request rejected by the body parser still has an ID.
+  configureObservability(app);
   // Nest preserves exact webhook bytes before parsing, with a bounded body size.
   app.useBodyParser("json", { limit: "10mb" });
-  configureObservability(app);
   app.setGlobalPrefix("api");
   app.enableCors({ origin: corsOrigin, credentials: true, methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"], exposedHeaders: ["X-Request-Id"] });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));

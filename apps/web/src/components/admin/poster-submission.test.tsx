@@ -75,7 +75,7 @@ describe("poster submission forms", () => {
 
   it("on an unexpected server error shows a Croatian message with the reference ID and keeps the typed text (2026-12-15 incident)", async () => {
     authedFetch.mockImplementation(async () => new Response(
-      JSON.stringify({ statusCode: 500, message: "Dogodila se neočekivana greška. Uneseni podaci nisu izgubljeni — pokušajte ponovno. Ako se ponovi, javite referentni broj: mHYPE9b0SnehYE7Y7fhULg.", requestId: "mHYPE9b0SnehYE7Y7fhULg" }),
+      JSON.stringify({ statusCode: 500, message: "Dogodila se neočekivana greška. Pokušajte ponovno. Ako se ponovi, javite referentni broj: mHYPE9b0SnehYE7Y7fhULg.", requestId: "mHYPE9b0SnehYE7Y7fhULg" }),
       { status: 500, headers: { "content-type": "application/json", "x-request-id": "mHYPE9b0SnehYE7Y7fhULg" } },
     ))
     await act(async () => root.render(<ManualSourceForm />))

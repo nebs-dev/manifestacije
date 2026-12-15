@@ -1,4 +1,4 @@
-import { addBreadcrumb } from "@sentry/nextjs"
+import { recordFailedApiCall } from "@/lib/api-error"
 import { API_URL } from "@/lib/api"
 import { clearOrganizerSession, ORG_TOKEN_KEY } from "@/lib/organizer/auth"
 
@@ -21,9 +21,7 @@ export async function orgFetch(path: string, init?: RequestInit): Promise<Respon
     clearOrganizerSession()
     window.location.assign("/organizer/login?sesija=istekla")
   }
-  if (!res.ok) {
-    addBreadcrumb({ category: "api", level: res.status >= 500 ? "error" : "warning", message: `${init?.method ?? "GET"} ${path.split("?")[0]} → ${res.status}`, data: { requestId: res.headers?.get?.("x-request-id") ?? undefined } })
-  }
+  recordFailedApiCall(init?.method, path, res)
   return res
 }
 

@@ -11,7 +11,8 @@ const PATTERNS: [RegExp, string][] = [
   [/[A-Za-z0-9+/]{200,}={0,2}/g, "[base64 removed]"],
   [/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [Filtered]"],
   [/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/g, "[jwt]"],
-  [/((?:token|secret|password|api[_-]?key)=)[^&\s]+/gi, "$1[Filtered]"],
+  [/\b(sk-ant-[A-Za-z0-9_-]+|sk-lf-[A-Za-z0-9-]+|pk-lf-[A-Za-z0-9-]+|re_[A-Za-z0-9_]{16,})\b/g, "[key]"],
+  [/((?:api[_-]?key|secret|password|token|signature)["']?\s*[:=]\s*["']?)[^"'\s&,}]+/gi, "$1[Filtered]"],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]"],
   [/(?:\+385|00385|\b0)\s?\(?\d{1,2}\)?[\s/-]?\d{3}[\s/-]?\d{3,4}\b/g, "[phone]"],
 ]
@@ -27,7 +28,7 @@ function redactDeep<T>(value: T, depth = 0): T {
   if (value === null || typeof value !== "object" || depth > 8) return value
   if (Array.isArray(value)) return value.slice(0, 200).map((v) => redactDeep(v, depth + 1)) as T
   return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) =>
-    [k, /authorization|cookie|password|secret|token|base64|screenshot/i.test(k) ? "[Filtered]" : redactDeep(v, depth + 1)])) as T
+    [k, /authorization|cookie|password|secret|token|api[_-]?key|base64|screenshot/i.test(k) ? "[Filtered]" : redactDeep(v, depth + 1)])) as T
 }
 
 /** An API that answered 4xx did its job; that is not an incident. */

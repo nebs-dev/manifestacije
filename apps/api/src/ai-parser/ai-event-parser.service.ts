@@ -978,6 +978,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       return added.length ? { ...c, warnings: [...(Array.isArray(c?.warnings) ? c.warnings : []), ...added] } : c;
     };
 
+    // Whatever fails after this point is not the AI call's fault.
+    setPipelinePhase("after_ai_extraction");
     const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const }));
     // The schema always wraps the reply in a list; a list of one is a single
     // event, as in every other parse path.

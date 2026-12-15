@@ -37,6 +37,8 @@ const termIdentity = (scope: string, titleKey: string, city: string | null | und
 };
 import { CreateMonitoredSourceDto, UpdateMonitoredSourceDto } from "./monitored-sources.dto";
 import { isExpectedError, reportError } from "../observability/report";
+import { runWithRequestContext } from "../observability/request-context";
+import { randomUUID } from "node:crypto";
 
 const MAX_CONSECUTIVE_FAILURES_BEFORE_DISABLE = 10;
 const MAX_BACKOFF_MULTIPLIER = 8;
@@ -157,7 +159,7 @@ export class MonitoredSourcesService {
     try {
       await this.runDueChecksOnce();
     } catch (err) {
-      // The scheduler only logs a failed tick; report it so a broken cron is seen.
+      // Caught here, so the scheduler never sees it: log and report it ourselves.
       this.logger.error("Monitored-source cron tick failed", err instanceof Error ? err.stack : String(err));
       reportError(err, { operation: "monitored_source.cron" });
     }
@@ -175,7 +177,7 @@ export class MonitoredSourcesService {
           const claimed = await this.claim(source.id);
           if (!claimed) return; // lost the claim race to another process
           try {
-            await this.checkClaimedSource(claimed);
+            await runWithRequestContext(`cron-${randomUUID()}`, () => this.checkClaimedSource(claimed));
           } catch (err) {
             this.logger.error(`Unhandled error checking source ${source.id}`, err instanceof Error ? err.stack : String(err));
             reportError(err, { operation: "monitored_source.cron", ids: { monitored_source_id: source.id } });
@@ -260,7 +262,9 @@ export class MonitoredSourcesService {
       await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "DONE", result: outcome } });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      if (!isExpectedError(err)) {
+      // First failure of a streak only: a broken source is retried every few
+      // minutes, and each retry would otherwise be another report.
+      if (!isExpectedError(err) && source.consecutiveFailures === 0) {
         reportError(err, { operation: "monitored_source.check", ids: { monitored_source_id: source.id, ingestion_job_id: job.id } });
       }
       await this.recordFailure(source.id, message);

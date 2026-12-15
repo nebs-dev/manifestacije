@@ -31,6 +31,12 @@ describe("reading API errors for editors", () => {
     expect(await apiErrorText(json(409, { statusCode: 409, message: "Događaj već postoji." }))).toBe("Događaj već postoji.")
   })
 
+  it("names the status of a refused request that carries no message, without calling it unexpected", async () => {
+    const error = await readApiError(new Response("", { status: 413 }))
+    expect(error).toMatchObject({ status: 413, unexpected: false, message: "Zahtjev nije uspio (HTTP 413)." })
+    expect(await apiErrorText(new Response("<html>413 Request Entity Too Large</html>", { status: 413 }))).toBe("Zahtjev nije uspio (HTTP 413).")
+  })
+
   it("handles a plain-text body and a body that cannot be read", async () => {
     expect(await apiErrorText(new Response("Previše zahtjeva.", { status: 429 }))).toBe("Previše zahtjeva.")
     expect(await apiErrorText(new Response("<html>Bad gateway</html>", { status: 502 }))).toContain("neočekivana greška")
