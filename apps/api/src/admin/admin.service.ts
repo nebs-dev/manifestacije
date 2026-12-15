@@ -14,6 +14,14 @@ import { venueDuplicateGroups } from "./venue-duplicates";
 import { safeHttpUrlOrUndefined } from "../common/safe-url";
 import { safeFetch } from "../common/ssrf";
 
+/**
+ * Telemetry after a committed decision. The editor's action has already
+ * succeeded, so nothing thrown here may turn it into an error response.
+ */
+function afterCommitTelemetry(send: () => void): void {
+  try { send(); } catch { /* advisory */ }
+}
+
 /** True only when the host really is our Cloudinary delivery domain. */
 function isOurCloudinary(url: string): boolean {
   try {
@@ -1052,7 +1060,7 @@ export class AdminService {
       return this.importCandidate(tx, id, candidateIndex, candidateOverride, publish, createdByUserId);
     }, { timeout: 60000 });
     // External side effects follow commit; retries cannot recreate this candidate.
-    if (result.feedback) sendExtractionFeedback({ ...result.feedback, ids: { eventSourceId: id, candidateIndex, eventId: result.event.id } });
+    if (result.feedback) afterCommitTelemetry(() => sendExtractionFeedback({ ...result.feedback!, ids: { eventSourceId: id, candidateIndex, eventId: result.event.id } }));
     for (const tag of ["events", "taxonomy"] as const) { try { await this.revalidate.revalidate(tag); } catch { /* already committed */ } }
     try { await this.duplicates.detectForEvent(result.event.id); } catch { /* advisory */ }
     if (publish && result.event.organizerId) await this.notifyOrganizerOfStatusChange(result.event.id, EventStatus.PUBLISHED);
@@ -1256,8 +1264,10 @@ export class AdminService {
         data: { parsedJson: { ...result, candidates: updatedCandidates } as object, status: allDone ? "LINKED" : "PARSED" },
       });
     });
-    if (rejected) sendExtractionFeedback({ feedback: rejected.feedback, ai: rejected.candidate._ai, ids: { eventSourceId: id, candidateIndex } });
-    else if (reopened?._ai) sendDecisionReopened(reopened._ai, candidateIndex);
+    const sentRejection = rejected;
+    const reopenedTrace = reopened?._ai;
+    if (sentRejection) afterCommitTelemetry(() => sendExtractionFeedback({ feedback: sentRejection.feedback, ai: sentRejection.candidate._ai, ids: { eventSourceId: id, candidateIndex } }));
+    else if (reopenedTrace) afterCommitTelemetry(() => sendDecisionReopened(reopenedTrace, candidateIndex));
     return updated;
   }
 
@@ -1315,7 +1325,7 @@ export class AdminService {
       });
       return { ignored: unique.length, candidateIndexes: unique };
     });
-    for (const send of afterCommit) send();
+    for (const send of afterCommit) afterCommitTelemetry(send);
     return outcome;
   }
 

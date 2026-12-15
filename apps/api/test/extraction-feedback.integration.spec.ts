@@ -134,11 +134,21 @@ integration("editor feedback on parsed candidates, in PostgreSQL", () => {
   it("still imports when the comparison cannot be sent", async () => {
     send.mockImplementation(() => { throw new Error("Langfuse down"); });
     const row = await source({ rawText: "Koncert 20. prosinca 2099. u 19:00", candidates: [candidate({ _ai: traced(5) })] });
-    // sendExtractionFeedback never throws in production; even if it did, the
-    // decision is already committed.
-    await expect(admin.createEventFromSource(row.id, 0, undefined, false, adminId)).rejects.toThrow("Langfuse down");
+    // The decision is committed before telemetry runs, so the editor gets
+    // the created event, not an error, whatever the sender does.
+    const result = await admin.createEventFromSource(row.id, 0, undefined, false, adminId);
     const [saved] = await stored(row.id);
+    expect(saved._eventId).toBe(result.event.id);
     expect(saved._status).toBe("created");
     expect(await prisma.event.count({ where: { id: saved._eventId as number } })).toBe(1);
+  });
+
+  it("still ignores when the comparison cannot be sent", async () => {
+    send.mockImplementation(() => { throw new Error("Langfuse down"); });
+    const row = await source({ rawText: "Koncert 20. prosinca 2099. u 19:00", candidates: [candidate({ _ai: traced(6) }), candidate({ _ai: traced(6) })] });
+    await expect(admin.ignoreCandidate(row.id, 0)).resolves.toBeDefined();
+    await expect(admin.ignoreCandidates(row.id, [1])).resolves.toBeDefined();
+    const saved = await stored(row.id);
+    expect(saved.map((c) => c._status)).toEqual(["ignored", "ignored"]);
   });
 });

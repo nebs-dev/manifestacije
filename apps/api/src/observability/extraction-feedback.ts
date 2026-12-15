@@ -283,9 +283,9 @@ export function sendExtractionFeedback(input: {
   /** Only for text sources. Screenshots are never sent. */
   sourceText?: string;
 }): void {
-  const client = langfuseClient();
-  if (!client || !input.ai?.traceId) return;
   try {
+    const client = langfuseClient();
+    if (!client || !input.ai?.traceId) return;
     const { feedback, ai } = input;
     const base = { traceId: ai.traceId, observationId: ai.observationId };
     // Unique per trace: a re-parse is a new trace and keeps the old scores.
