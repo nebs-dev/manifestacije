@@ -1,4 +1,4 @@
-import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
 import { isTimeRange, sourceDates, sourceTimes } from "./date-evidence";
@@ -639,7 +639,7 @@ export class AiEventParserService {
   "endDateText": "doslovni završni datum ili prazan string",
   "endTimeText": "doslovno završno vrijeme ili prazan string",
   "isAllDay": false,
-  "occurrences": [{ "startsAt": "YYYY-MM-DDTHH:mm:ss", "endsAt": null, "dateText": "doslovni datum", "timeText": "doslovno vrijeme", "endDateText": "", "endTimeText": "", "isAllDay": false }] ili izostavljeno,
+  "occurrences": [{ "startsAt": "YYYY-MM-DDTHH:mm:ss", "endsAt": null, "dateText": "doslovni datum", "timeText": "doslovno vrijeme", "endDateText": "", "endTimeText": "", "isAllDay": false }] ili prazna lista [],
   "venueName": "string",
   "address": "string (ulica i kućni broj) ili ''",
   "city": "string (ime grada na hrvatskom)",
@@ -691,7 +691,7 @@ Ako nešto ne možeš pronaći, koristi prazan string ili null.
 OBAVEZNA polja (jedino ova idu u missingFields): title, startsAt, city, category.
 OPCIONALNA polja — nikad ne stavljaj u missingFields: endsAt, priceText, imageUrl, ticketUrl, venueName, address, organizerName.
 
-occurrences koristi SAMO kada izvor eksplicitno navodi odvojene dnevne termine ili više termina istog dana. Svaki navedeni termin prenesi zasebno. Nikad ne stvaraj dnevne termine iz samog raspona datuma i nikad ne pretpostavljaj da su sati isti svaki dan. Ako izvor kaže samo "14.–16. kolovoza" bez dnevnog rasporeda, izostavi occurrences i sačuvaj samo poznati ukupni raspon.
+occurrences koristi SAMO kada izvor eksplicitno navodi odvojene dnevne termine ili više termina istog dana. Svaki navedeni termin prenesi zasebno. Nikad ne stvaraj dnevne termine iz samog raspona datuma i nikad ne pretpostavljaj da su sati isti svaki dan. Ako izvor kaže samo "14.–16. kolovoza" bez dnevnog rasporeda, ostavi occurrences praznim ([]) i sačuvaj samo poznati ukupni raspon.
 
 address je ULICA I KUĆNI BROJ, ne naziv prostora i ne grad. "Dvorac Prandau - Mailath" je venueName, "Vukovarska 1" je address, "Donji Miholjac" je city.
 Adresu često nađeš izvan glavnog opisa — u bloku "Informacije"/"Lokacija"/"Kontakt", uz vrijeme održavanja, ili ispod naslova. Pretraži cijeli sadržaj, ne samo opis događaja.
@@ -699,10 +699,7 @@ Ne izmišljaj adresu i ne prepisuj adresu organizatora ili izdavača stranice (n
 Warnings koristi samo za stvarne probleme (datum u prošlosti, nevažeći URL i sl.).
 Description mora zadržati format originala koliko je moguće: odlomke odvoji s "\\n\\n", stavke programa/lista ostavi u zasebnim linijama. Ne vraćaj cijeli opis kao jedan dugi red ako original ima odlomke ili listu.
 
-AKO SADRŽAJ SADRŽI JEDAN DOGAĐAJ — vrati jedan JSON objekt:
-${eventSchema}
-
-AKO SADRŽAJ SADRŽI LISTING VIŠE DOGAĐAJA — vrati JSON s poljem "candidates":
+Uvijek vrati JSON s poljem "candidates". Za jedan događaj lista ima jedan element; za listing više događaja svaki događaj je zaseban element:
 {
   "candidates": [
     ${eventSchema},
@@ -737,6 +734,10 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     const response = await client.messages.create({
       model: "claude-haiku-4-5",
       max_tokens: 16384,
+      // The provider constrains the reply to this schema, so it is valid JSON
+      // by construction; the repair and salvage below remain for the replies
+      // that can still break it (max_tokens, refusal).
+      output_config: { format: { type: "json_schema", schema: EXTRACTION_OUTPUT_SCHEMA } },
       system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
       messages: [{
         role: "user",
@@ -757,6 +758,16 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       throw new ServiceUnavailableException("AI parsiranje trenutačno nije dostupno. Pokušajte ponovno kasnije.");
     });
 
+    // A refusal's text need not follow the schema, and even when it parses it
+    // is not an extraction; stop before reading it as one.
+    if (response.stop_reason === "refusal") {
+      this.logger.warn("AI provider refused the extraction request");
+      throw new UnprocessableEntityException("AI je odbio obraditi ovaj sadržaj. Unesite događaj ručno ili pokušajte s drugim izvorom.");
+    }
+    // The reply stopped at max_tokens, so events or fields after the cut are
+    // missing even where what arrived still parses.
+    const cutOff = response.stop_reason === "max_tokens";
+    let salvagedBrokenReply = false;
     const content = response.content[0];
     if (content?.type !== "text") {
       this.logger.error(`Claude API returned no text block (${content?.type ?? "empty"})`);
@@ -791,10 +802,11 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         const salvaged = this.salvageTruncatedCandidates(repaired) ?? this.salvageTruncatedCandidates(jsonText);
         if (!salvaged) {
           // Lengths only: the reply is derived from the submitted content.
-          this.logger.error(`Claude nije vratio validan JSON (${content.text.length} znakova, fenced: ${Boolean(closed ?? open)})`);
+          this.logger.error(`Claude nije vratio validan JSON (${content.text.length} znakova, fenced: ${Boolean(closed ?? open)}, stop: ${response.stop_reason ?? "unknown"})`);
           throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
         }
         rawParsed = salvaged;
+        salvagedBrokenReply = !cutOff;
       }
     }
 
@@ -931,18 +943,27 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
 
     const asBatch = rawParsed && typeof rawParsed === "object" && "candidates" in (rawParsed as object)
       && Array.isArray((rawParsed as { candidates: unknown }).candidates);
-
-    if (asBatch) {
-      const { candidates: raw } = rawParsed as { candidates: Partial<ParsedEventCandidate>[] };
-      const candidates = raw.map((c) => ({ ...normalize(c), _status: "pending" as const }));
-      return { sourceUrl, sourceType: "batch", candidates };
+    const raw = asBatch
+      ? (rawParsed as { candidates: Partial<ParsedEventCandidate>[] }).candidates
+      : [rawParsed as Partial<ParsedEventCandidate>];
+    if (!raw.length && cutOff) {
+      this.logger.error("Claude reply stopped at max_tokens before the first event");
+      throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
     }
+    // Said on every candidate, because the editor reviews them one by one and
+    // a missing event is invisible from any single one of them.
+    const replyWarning = cutOff
+      ? "AI odgovor je prekinut prije kraja (predug izvor); neki događaji ili polja možda nedostaju. Provjerite izvor."
+      : salvagedBrokenReply
+        ? "Dio AI odgovora nije bio čitljiv; provjerite jesu li preuzeti svi događaji iz izvora."
+        : "";
+    const withReplyWarning = (c: Partial<ParsedEventCandidate>) =>
+      replyWarning ? { ...c, warnings: [...(Array.isArray(c?.warnings) ? c.warnings : []), replyWarning] } : c;
 
-    return {
-      sourceUrl,
-      sourceType: "single",
-      candidates: [{ ...normalize(rawParsed as Partial<ParsedEventCandidate>), _status: "pending" }],
-    };
+    const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const }));
+    // The schema always wraps the reply in a list; a list of one is a single
+    // event, as in every other parse path.
+    return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates };
   }
 
   /**
@@ -1631,6 +1652,48 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
  * Known limit: `"Queen", "ABBA"` inside a string is indistinguishable from
  * the end of one value and the start of the next, and is not repaired.
  */
+const nullable = (type: "string" | "boolean") => ({ type: [type, "null"] });
+const str = { type: "string" } as const;
+const strings = { type: "array", items: str } as const;
+const occurrenceSchema = {
+  type: "object",
+  properties: {
+    startsAt: str, endsAt: nullable("string"), dateText: str, timeText: str,
+    endDateText: str, endTimeText: str, isAllDay: { type: "boolean" },
+  },
+  required: ["startsAt", "endsAt", "dateText", "timeText", "endDateText", "endTimeText", "isAllDay"],
+  additionalProperties: false,
+} as const;
+const eventProperties = {
+  title: str, description: str, startsAt: str, dateText: str, timeText: str,
+  endsAt: nullable("string"), endDateText: str, endTimeText: str, isAllDay: { type: "boolean" },
+  occurrences: { type: "array", items: occurrenceSchema },
+  venueName: str, address: str, city: str, category: str, isFree: nullable("boolean"),
+  priceText: str, ticketUrl: str, organizerName: str, imageUrl: str,
+  confidence: { type: "number" }, missingFields: strings, warnings: strings,
+} as const;
+
+/**
+ * The reply shape the prompt describes, enforced by the provider through
+ * structured outputs (`output_config.format`), so the reply is always valid
+ * JSON. Every field is required and plain-typed: the API rejects optional
+ * fields past 24, unions past 16, and constraints such as `minLength` or
+ * `format`, so values stay as loose as the prompt and are checked by the
+ * normalizer below, as before. Always a `candidates` list, even for one event.
+ * https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+ */
+export const EXTRACTION_OUTPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    candidates: {
+      type: "array",
+      items: { type: "object", properties: eventProperties, required: Object.keys(eventProperties), additionalProperties: false },
+    },
+  },
+  required: ["candidates"],
+  additionalProperties: false,
+};
+
 export function repairUnescapedQuotes(text: string): string {
   const nextNonBlank = (from: number) => {
     let j = from;
