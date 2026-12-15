@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
 import { isTimeRange, sourceDates, sourceTimes } from "./date-evidence";
@@ -771,9 +771,22 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     try {
       rawParsed = JSON.parse(jsonText);
     } catch {
-      const salvaged = this.salvageTruncatedCandidates(jsonText);
-      if (!salvaged) throw new Error(`Claude nije vratio validan JSON: ${content.text.slice(0, 200)}`);
-      rawParsed = salvaged;
+      // The model writes Croatian quotation marks and sometimes closes „ with
+      // a bare ASCII quote it does not escape, which ends the JSON string
+      // early. Repair that before salvaging: salvage alone either gave up
+      // (HTTP 500, 2026-12-13 and 2026-12-15) or kept a candidate whose
+      // description stopped at the stray quote.
+      const repaired = repairUnescapedQuotes(jsonText);
+      try {
+        rawParsed = JSON.parse(repaired);
+      } catch {
+        const salvaged = this.salvageTruncatedCandidates(repaired);
+        if (!salvaged) {
+          this.logger.error(`Claude nije vratio validan JSON: ${content.text.slice(0, 200)}`);
+          throw new BadGatewayException("AI nije vratio čitljiv rezultat. Pokušajte ponovno ili unesite događaj ručno.");
+        }
+        rawParsed = salvaged;
+      }
     }
 
     type Evidence = { dateText?: string; timeText?: string; endDateText?: string; endTimeText?: string };
@@ -1595,4 +1608,43 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       warnings: ["Empty input"],
     };
   }
+}
+
+/**
+ * Escapes ASCII quotes that cannot be the end of a JSON string.
+ *
+ * Inside a string, a `"` is taken as the closing quote only when no Croatian
+ * „ is still open in that string and the next non-blank character is one JSON
+ * allows after a string (`,` `}` `]` `:` or the end). Anything else is text
+ * the model forgot to escape. Only ever applied after a strict parse failed.
+ */
+export function repairUnescapedQuotes(text: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  let openLow = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (!inString) {
+      out += ch;
+      if (ch === '"') { inString = true; openLow = 0; }
+      continue;
+    }
+    if (escaped) { escaped = false; out += ch; continue; }
+    if (ch === "\\") { escaped = true; out += ch; continue; }
+    if (ch === "\u201E") { openLow++; out += ch; continue; }
+    if ((ch === "\u201C" || ch === "\u201D") && openLow > 0) { openLow--; out += ch; continue; }
+    if (ch !== '"') { out += ch; continue; }
+    if (openLow > 0) { openLow--; out += '\\"'; continue; }
+    let j = i + 1;
+    while (j < text.length && /\s/.test(text[j])) j++;
+    const next = text[j] as string | undefined;
+    if (next === undefined || next === "," || next === "}" || next === "]" || next === ":") {
+      inString = false;
+      out += ch;
+    } else {
+      out += '\\"';
+    }
+  }
+  return out;
 }
