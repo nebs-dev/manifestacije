@@ -111,6 +111,8 @@ export const apiServerEnv: Record<string, string> = {
 
   // Monitoring: never reported from a test run.
   SENTRY_DSN: "",
+  LANGFUSE_PUBLIC_KEY: "",
+  LANGFUSE_SECRET_KEY: "",
 
   PUBLIC_WEB_URL: WEB_URL,
   WEB_URL,

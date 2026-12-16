@@ -1,0 +1,225 @@
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import { gunzipSync } from "node:zlib";
+import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
+import { Logger } from "@nestjs/common";
+import Anthropic from "@anthropic-ai/sdk";
+import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
+import { flushLangfuse, initLangfuse, resetLangfuseForTests } from "../src/observability/langfuse";
+import { compareExtraction, sendExtractionFeedback } from "../src/observability/extraction-feedback";
+import { currentLangfuseTraceId, runWithRequestContext } from "../src/observability/request-context";
+
+jest.mock("@anthropic-ai/sdk", () => ({ __esModule: true, default: jest.fn() }));
+
+/**
+ * Seam: the real Langfuse SDK, the model call mocked. Scores and dataset
+ * items go over HTTP to a local stand-in for Langfuse Cloud. Spans are
+ * captured in memory after Langfuse's processor (and its mask) ran, because
+ * Jest cannot load the OTLP exporter's dynamic `import("http")`; those
+ * attributes are what the exporter serialises and sends.
+ */
+type Received = { path: string; body: string };
+
+async function fakeLangfuse(): Promise<{ baseUrl: string; received: Received[]; close(): Promise<void> }> {
+  const received: Received[] = [];
+  const read = (req: IncomingMessage) => new Promise<Buffer>((resolve) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+  });
+  const server: Server = createServer(async (req, res) => {
+    let raw = await read(req);
+    if (req.headers["content-encoding"] === "gzip") raw = gunzipSync(raw);
+    received.push({ path: req.url ?? "", body: raw.toString("utf8") });
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(req.url?.includes("ingestion") ? JSON.stringify({ successes: [], errors: [] }) : "{}");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  return { baseUrl: `http://127.0.0.1:${port}`, received, close: () => new Promise((resolve) => server.close(() => resolve())) };
+}
+
+const SCREENSHOT_BASE64 = Buffer.from("PNG-bytes-of-a-private-poster ".repeat(40)).toString("base64");
+const REPLY = JSON.stringify({ candidates: [{
+  title: "Queen & ABBA Pod Svijećama", description: "Koncert uz svijeće.", startsAt: "2026-12-20T19:00:00",
+  venueName: "Kino Urania", city: "Osijek", category: "glazba", confidence: 0.9, missingFields: [], warnings: [],
+}] });
+
+describe("AI extraction traces sent to Langfuse", () => {
+  const originalEnv = process.env;
+  let create: jest.Mock;
+
+  beforeEach(() => {
+    create = jest.fn().mockResolvedValue({
+      content: [{ type: "text", text: REPLY }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 1200, output_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    });
+    (Anthropic as unknown as jest.Mock).mockImplementation(() => ({ messages: { create } }));
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => { process.env = originalEnv; resetLangfuseForTests(); jest.restoreAllMocks(); });
+
+  let spans: InMemorySpanExporter;
+  const exported = () => JSON.stringify(spans.getFinishedSpans().map((span) => ({ name: span.name, attributes: span.attributes })));
+  const configure = (baseUrl: string, inMemory = true, extraEnv: Record<string, string> = {}) => {
+    spans = new InMemorySpanExporter();
+    process.env = {
+      ...originalEnv,
+      ANTHROPIC_API_KEY: "sk-ant-api03-never-in-telemetry",
+      LANGFUSE_PUBLIC_KEY: "pk-lf-test-public",
+      LANGFUSE_SECRET_KEY: "sk-lf-test-secret",
+      LANGFUSE_BASE_URL: baseUrl,
+      LANGFUSE_CAPTURE_CONTENT: "",
+      ...extraEnv,
+    };
+    expect(initLangfuse(inMemory ? spans : undefined)).toBe(true);
+  };
+
+  const SOURCE = "Koncert 20.12. u 19h, Kino Urania.\nKontakt osoba: Andrijana Horvat, urednica@example.com, 091 234 5678";
+  const extract = () => new AiEventParserService().parseBatchWithLlm({
+    rawText: SOURCE,
+    sourceUrl: "https://example.org/program/andrijana-horvat?token=abc123secret",
+    screenshots: [{ base64: SCREENSHOT_BASE64, mediaType: "image/png" }],
+    telemetry: { operation: "admin.manual_source", ids: { event_source_id: 77 } },
+  });
+
+  it("by default records structure, metrics and IDs, and no free text", async () => {
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl);
+      const result = await extract();
+      await flushLangfuse();
+
+      // The candidate carries its trace, for the editor's later decision.
+      expect(result.candidates[0]._ai).toEqual({ traceId: expect.any(String), observationId: expect.any(String), model: "claude-haiku-4-5" });
+
+      const traces = exported();
+      for (const kept of ["event-extraction", "admin.manual_source", "claude-haiku-4-5", "approxBytes", "1200", "event_source_id", "Osijek", "glazba", "textChars", "end_turn", "https://example.org"]) {
+        expect({ kept, present: traces.includes(kept) }).toEqual({ kept, present: true });
+      }
+      expect(traces).toMatch(/extract-[0-9a-f]{10}\\"/);
+      // Free text: the submitted source, the model's raw reply and the
+      // candidate's own wording (title, venue, description) stay out.
+      for (const free of ["Queen & ABBA", "Kino Urania", "Koncert uz svijeće", "Koncert 20.12.", "/program", "andrijana-horvat"]) {
+        expect({ free, present: traces.includes(free) }).toEqual({ free, present: false });
+      }
+      const everything = traces + langfuse.received.map((r) => r.body).join("\n");
+      for (const leaked of [SCREENSHOT_BASE64.slice(0, 40), "Andrijana Horvat", "urednica@example.com", "091 234 5678", "abc123secret", "sk-ant-api03", "sk-lf-test-secret"]) {
+        expect(everything).not.toContain(leaked);
+      }
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("records redacted text only when LANGFUSE_CAPTURE_CONTENT=true", async () => {
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl, true, { LANGFUSE_CAPTURE_CONTENT: "true" });
+      await extract();
+      await flushLangfuse();
+
+      const traces = exported();
+      expect(traces).toContain("Queen & ABBA Pod Svijećama");
+      expect(traces).toContain("Kino Urania");
+
+      const everything = traces + langfuse.received.map((r) => r.body).join("\n");
+      for (const leaked of [SCREENSHOT_BASE64.slice(0, 40), "Andrijana Horvat", "urednica@example.com", "091 234 5678", "abc123secret", "sk-ant-api03", "sk-lf-test-secret"]) {
+        expect(everything).not.toContain(leaked);
+      }
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("scores the trace with the editor's decision and files a confirmed error as a dataset example", async () => {
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl);
+      const ai = { title: "Božićni koncert Tamburaša", startsAt: "2027-01-05T20:00:00+01:00", city: "Osijek" };
+      const feedback = compareExtraction({ ai, final: { ...ai, startsAt: "2026-12-05T20:00:00+01:00" }, decision: "approved_auto", sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek" });
+      sendExtractionFeedback({ feedback, ai: { traceId: "a".repeat(32), observationId: "b".repeat(16) }, ids: { eventSourceId: 77, candidateIndex: 0, eventId: 9 }, sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek. urednica@example.com" });
+      await new Promise((resolve) => setImmediate(resolve));
+      await flushLangfuse();
+      // Dataset creation is chained on a promise; give it a turn to send.
+      for (let i = 0; i < 20 && !langfuse.received.some((r) => r.path.includes("dataset-items")); i++) await new Promise((r) => setTimeout(r, 25));
+
+      const scores = langfuse.received.filter((r) => r.path.includes("/scores")).map((r) => r.body).join("\n");
+      expect(scores).toContain("editor_decision");
+      expect(scores).toContain("approved_with_edits");
+      expect(scores).toContain("field_year");
+      expect(scores).toContain("a".repeat(32));
+
+      const item = langfuse.received.find((r) => r.path.includes("dataset-items"));
+      expect(item?.body).toContain("manifestacije-extraction-corrections");
+      expect(item?.body).toContain(`${"a".repeat(32)}-c0`);
+      expect(item?.body).toContain("2026-12-05");
+      expect(item?.body).toContain("Osijek");
+      expect(item?.body).toContain("eventSourceId");
+      expect(item?.body).not.toContain("urednica@example.com");
+      // Content capture is off by default: no source text and no title wording.
+      expect(item?.body).not.toContain("Tamburaša");
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("leaves the trace ID in the request context, so a Sentry report of the failure links to it", async () => {
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl);
+      create.mockResolvedValue({ content: [{ type: "text", text: "Nažalost, ne mogu pročitati ovaj sadržaj." }], usage: { input_tokens: 900, output_tokens: 12 } });
+      const linked = await runWithRequestContext("req-test-1", async () => {
+        await expect(new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert" })).rejects.toThrow();
+        return currentLangfuseTraceId();
+      });
+      await flushLangfuse();
+
+      const [span] = spans.getFinishedSpans();
+      expect(linked).toBe(span.spanContext().traceId);
+      expect(span.attributes["langfuse.observation.level"]).toBe("ERROR");
+      expect(span.attributes["langfuse.observation.status_message"]).toBe("unreadable model JSON");
+      // The unreadable reply is model text derived from the submission: its
+      // length is kept, its wording only with content capture on.
+      expect(exported()).not.toContain("ne mogu pročitati");
+      expect(exported()).toContain("rawChars");
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("marks a call that fell back from structured outputs", async () => {
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl);
+      const { APIError } = jest.requireActual("@anthropic-ai/sdk");
+      const rejected = APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "output_config.format.schema: unsupported" } }, undefined, new Headers());
+      create.mockRejectedValueOnce(rejected);
+      await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert" });
+      await flushLangfuse();
+      const [span] = spans.getFinishedSpans();
+      expect(span.attributes["langfuse.observation.level"]).toBe("WARNING");
+      expect(span.attributes["langfuse.observation.status_message"]).toBe("output schema rejected; retried without structured outputs");
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("extracts normally when Langfuse is unreachable", async () => {
+    // The real OTLP exporter, pointed at a closed port.
+    configure("http://127.0.0.1:9", false);
+    const started = Date.now();
+    const result = await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert 20.12. u 19h" });
+    expect(result.candidates[0].title).toBe("Queen & ABBA Pod Svijećama");
+    expect(Date.now() - started).toBeLessThan(2000);
+    await expect(flushLangfuse()).resolves.toBeUndefined();
+  });
+
+  it("is off, and adds nothing to candidates, without keys", async () => {
+    process.env = { ...originalEnv, ANTHROPIC_API_KEY: "x", LANGFUSE_PUBLIC_KEY: "", LANGFUSE_SECRET_KEY: "" };
+    expect(initLangfuse()).toBe(false);
+    const result = await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert 20.12. u 19h" });
+    expect(result.candidates[0]._ai).toBeUndefined();
+  });
+});

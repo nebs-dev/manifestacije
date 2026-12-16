@@ -4,6 +4,8 @@ import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
 import { isTimeRange, sourceDates, sourceTimes } from "./date-evidence";
 import { safeFetch } from "../common/ssrf";
 import { setPipelinePhase } from "../observability/request-context";
+import { startExtractionTrace, type AiTelemetry } from "../observability/ai-trace";
+import { createHash } from "node:crypto";
 import { MAX_WINDOWS, selectListingWindows, type WindowSelection } from "./listing-windows";
 // Pure identity helpers, no Nest provider behind them: the window merge has to
 // agree with the deduplication downstream, and the only way to guarantee that
@@ -80,6 +82,13 @@ export type ParsedSourceResult = {
   candidates: (ParsedEventCandidate & {
     _status?: "pending" | "created" | "ignored";
     _eventId?: number;
+    /** The Langfuse trace of the model call that produced this candidate (when tracing is on). */
+    _ai?: { traceId: string; observationId?: string; model: string };
+    /** What the editor did with the model's values; see observability/extraction-feedback.ts. */
+    _feedback?: import("../observability/extraction-feedback").ExtractionFeedback;
+    /** Fields a monitored source's detail-page call filled in, and that call's trace. */
+    _enrichedFields?: string[];
+    _aiEnrich?: { traceId: string; observationId?: string; model: string };
     _existingEventId?: number;
     _discoveryKey?: string;
     /**
@@ -597,6 +606,11 @@ export class AiEventParserService {
      *  step and the blind prefix cut, and `rawHtml` may still be passed
      *  alongside it purely for the page's fallback image. */
     preparedText?: string;
+    /** Names the calling operation in the Langfuse trace; no effect on parsing. */
+    telemetry?: AiTelemetry;
+    /** Live eval only: a smaller output budget for short synthetic cases.
+     *  Production callers never pass it, and it can only lower the limit. */
+    outputTokenBudget?: number;
   }): Promise<ParsedSourceResult> {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) {
@@ -732,13 +746,26 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // the source for review) instead of a request hanging for the SDK default
     // of 10 minutes per attempt. Large listings stay well within this limit.
     setPipelinePhase("ai_extraction");
+    const model = EXTRACTION_MODEL;
+    const maxTokens = input.outputTokenBudget && input.outputTokenBudget > 0
+      ? Math.min(Math.floor(input.outputTokenBudget), EXTRACTION_MAX_TOKENS) : EXTRACTION_MAX_TOKENS;
+    const trace = startExtractionTrace({
+      telemetry: input.telemetry,
+      inputKind: isScreenshot ? "screenshot" : input.rawHtml || input.preparedText ? "html" : "text",
+      model,
+      promptVersion: extractionPromptVersion(systemPrompt),
+      modelParameters: { max_tokens: maxTokens, sdk_max_retries: 1, timeout_ms: 180_000 },
+      promptText: textPrompt,
+      images,
+      sourceUrl,
+    });
     let structuredOutputFallback = false;
     const client = new Anthropic({ apiKey, timeout: 180_000, maxRetries: 1 });
     const statusOf = (error: unknown) => error && typeof error === "object" && "status" in error
       && typeof error.status === "number" ? error.status : undefined;
     const request = (structured: boolean) => client.messages.create({
-      model: "claude-haiku-4-5",
-      max_tokens: 16384,
+      model,
+      max_tokens: maxTokens,
       // The provider constrains the reply to this schema, so it is valid JSON
       // by construction; the repair and salvage below remain for the replies
       // that can still break it (max_tokens, refusal).
@@ -764,6 +791,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       // contain credentials or submitted content. Keep only a numeric status.
       const status = statusOf(error);
       this.logger.error(`AI provider request failed (HTTP ${status ?? "unavailable"})`);
+      trace.failed(`AI provider request failed (HTTP ${status ?? "unavailable"})`, { providerStatus: status });
       if (status === 400 || status === 413) {
         throw new BadRequestException("AI nije mogao obraditi sadržaj. Provjerite format i veličinu slike ili teksta.");
       }
@@ -777,6 +805,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // is not an extraction; stop before reading it as one.
     if (response.stop_reason === "refusal") {
       this.logger.warn("AI provider refused the extraction request");
+      trace.failed("refusal", { usage: response.usage });
       throw new UnprocessableEntityException("AI je odbio obraditi ovaj sadržaj. Unesite događaj ručno ili pokušajte s drugim izvorom.");
     }
     // The reply stopped at max_tokens, so events or fields after the cut are
@@ -786,11 +815,13 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     const content = response.content[0];
     if (content?.type !== "text") {
       this.logger.error(`Claude API returned no text block (${content?.type ?? "empty"})`);
+      trace.failed(`no text block (${content?.type ?? "empty"})`, { usage: response.usage });
       throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
     }
 
     setPipelinePhase("ai_output_parse");
     let rawParsed: unknown;
+    let parseMode: "strict" | "repaired" | "salvaged" = "strict";
     // Claude sometimes appends prose after the closing fence (e.g. explaining
     // why it found nothing) despite the "ISKLJUČIVO JSON" instruction — anchor
     // on the fenced block itself rather than assuming it's the whole response.
@@ -812,6 +843,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       const repaired = repairUnescapedQuotes(jsonText);
       try {
         rawParsed = JSON.parse(repaired);
+        parseMode = "repaired";
       } catch {
         // The repair can misjudge a string; salvage the original as well
         // rather than lose candidates main used to keep.
@@ -819,9 +851,11 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         if (!salvaged) {
           // Lengths only: the reply is derived from the submitted content.
           this.logger.error(`Claude nije vratio validan JSON (${content.text.length} znakova, fenced: ${Boolean(closed ?? open)}, stop: ${response.stop_reason ?? "unknown"})`);
+          trace.failed("unreadable model JSON", { rawOutput: content.text, usage: response.usage });
           throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
         }
         rawParsed = salvaged;
+        parseMode = "salvaged";
         salvagedBrokenReply = !cutOff;
       }
     }
@@ -964,6 +998,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       : [rawParsed as Partial<ParsedEventCandidate>];
     if (!raw.length && cutOff) {
       this.logger.error("Claude reply stopped at max_tokens before the first event");
+      trace.failed("max_tokens before the first event", { rawOutput: content.text, usage: response.usage });
       throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
     }
     // Said on every candidate, because the editor reviews them one by one and
@@ -980,7 +1015,11 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
 
     // Whatever fails after this point is not the AI call's fault.
     setPipelinePhase("after_ai_extraction");
-    const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const }));
+    // `_ai` ties each candidate to its trace, so an editor's later decision
+    // can be scored against what the model actually returned.
+    const ai = trace.traceId ? { traceId: trace.traceId, observationId: trace.observationId, model } : undefined;
+    const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const, ...(ai ? { _ai: ai } : {}) }));
+    trace.succeeded({ rawOutput: content.text, stopReason: response.stop_reason, structuredOutputFallback, usage: response.usage, parseMode, candidates: candidates as unknown as Record<string, unknown>[] });
     // The schema always wraps the reply in a list; a list of one is a single
     // event, as in every other parse path.
     return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates };
@@ -1004,6 +1043,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     sourceUrl: string;
     maxWindows?: number;
     now?: Date;
+    telemetry?: AiTelemetry;
   }): Promise<{ result: ParsedSourceResult; stats: ListingParseStats }> {
     const text = this.textForFingerprint(input.rawHtml);
     const selection = selectListingWindows({
@@ -1018,6 +1058,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         preparedText: window.text,
         rawHtml: input.rawHtml,
         sourceUrl: input.sourceUrl,
+        telemetry: input.telemetry,
       });
       groups.push(parsed.candidates);
     }
@@ -1782,4 +1823,21 @@ export function repairUnescapedQuotes(text: string): string {
     }
   }
   return out;
+}
+
+/**
+ * A short, stable identifier of the extraction prompt, so traces and
+ * evaluations can be compared across prompt changes without a manual version
+ * bump. Today's date is part of the prompt; it is masked out first.
+ */
+/** The extractor's model and output budget; the live eval's cost guard reads them too. */
+export const EXTRACTION_MODEL = "claude-haiku-4-5";
+export const EXTRACTION_MAX_TOKENS = 16384;
+
+export function extractionPromptVersion(systemPrompt: string): string {
+  const today = zagrebDateKey();
+  const template = systemPrompt.split(today).join("{today}").split(today.slice(0, 4)).join("{year}");
+  // The output schema is part of what the model is asked for: a schema change
+  // is a new version too.
+  return `extract-${createHash("sha256").update(template).update(JSON.stringify(EXTRACTION_OUTPUT_SCHEMA)).digest("hex").slice(0, 10)}`;
 }

@@ -32,6 +32,8 @@ const DEFAULTS = {
   mode: "candidates",
   status: 503,
   candidates: [],
+  /** end_turn, or max_tokens for a reply the provider cut off. */
+  stopReason: "end_turn",
 };
 
 let state = { ...DEFAULTS };
@@ -71,7 +73,7 @@ const message = (text) => ({
   role: "assistant",
   model: "claude-haiku-4-5",
   content: [{ type: "text", text }],
-  stop_reason: "end_turn",
+  stop_reason: state.stopReason ?? "end_turn",
   stop_sequence: null,
   usage: { input_tokens: 1, output_tokens: 1 },
 });

@@ -155,7 +155,7 @@ NEXT_PUBLIC_SENTRY_DSN=<DSN of the Sentry project "manifestacije-web">
 NEXT_PUBLIC_SENTRY_ENVIRONMENT=production   # "preview" on Preview
 SENTRY_ORG=<org slug>
 SENTRY_PROJECT=manifestacije-web
-SENTRY_AUTH_TOKEN=<organization auth token, scope project:releases + org:read>  # Production only; mark Sensitive
+SENTRY_AUTH_TOKEN=<organization auth token, scope org:ci>  # Production only; mark Sensitive
 ```
 
 Source maps are uploaded only when `SENTRY_AUTH_TOKEN` is present in the
@@ -176,6 +176,173 @@ Not reported yet: the `apps/api/src/scripts/*` one-off scripts (they do not
 load `instrument.ts`), e-mail delivery failures (tracked in `EmailDelivery`
 and the admin e-mail page instead), and the advisory duplicate detection that
 runs after an event is saved.
+
+### Setup (once)
+
+1. In the existing Sentry organisation (or a new free one: choose the **EU**
+   data region at sign-up; it cannot be changed later, and an EU DSN has the
+   host `…ingest.de.sentry.io`), create two projects: `manifestacije-api`
+   (platform Node.js / NestJS) and `manifestacije-web` (Next.js). They must
+   not be shared with any other application, so issues and alerts stay
+   separate. Stay on **Developer** (free). The error quota belongs to the
+   organisation, not the project: in an organisation another application also
+   reports to, the 5,000 errors a month are shared.
+2. Copy each project's DSN (Project settings → Client Keys). A DSN is not a
+   secret, but it is per project: never reuse another application's.
+3. Organisation settings → Auth Tokens → create an organisation token (scopes
+   `org:ci`) for source maps. Vercel Production only, marked Sensitive.
+4. Set the variables above, then redeploy both services.
+
+### Checking it is configured, then that it delivers
+
+`GET /api/health` reports whether each integration started, never a DSN, key
+or host:
+
+```json
+"observability": { "errorTracking": "on", "aiTracing": "on", "aiContentCapture": false }
+```
+
+- `on` means the SDK started with a usable configuration. It is **not** proof
+  that anything reached Sentry or Langfuse: a revoked DSN key or wrong
+  Langfuse keys still show `on`, and only fail when sending.
+- `misconfigured`: `SENTRY_DSN` is set but the SDK rejected it, or only one
+  of the two Langfuse keys is set, or Langfuse refused its keys or
+  `LANGFUSE_BASE_URL` (the API logs which, by variable name only).
+- `aiContentCapture` must stay `false` in production.
+
+Delivery is proven only by an event arriving:
+
+- API: the first unexpected 5xx appears as an issue in `manifestacije-api`
+  with a `request_id` tag matching the "Referentni broj" the editor saw.
+- Web: the first browser or server error appears in `manifestacije-web`.
+  Browser events go straight to the DSN host (no tunnel route), so an ad
+  blocker can hide them: test from a browser without one.
+- Langfuse: the trace from step 4 of its setup below.
+
+## AI Observability (Langfuse)
+
+Every model call of the event extractor (screenshot and text sources, URL
+parsing, re-parse, event supplements, monitored sources, enrichment and
+organizer submissions) becomes one Langfuse trace: operation, model, prompt
+version (it changes with the prompt or the output schema), the candidates'
+structured values, parse mode (strict / repaired / salvaged), the provider's
+stop reason, token usage, estimated cost (Haiku 4.5 list prices, read
+2026-12-15), lengths, counts and errors. A failed extraction's Sentry event
+carries the `langfuse_trace_id` tag. No extra model call is made for this.
+
+**Free plan:** Langfuse Cloud **Hobby**, EU region (`https://cloud.langfuse.com`).
+Off unless both keys are set. Set them on **Railway only**:
+
+| Variable | Value |
+| --- | --- |
+| `LANGFUSE_PUBLIC_KEY` | `pk-lf-…` from the project's API keys |
+| `LANGFUSE_SECRET_KEY` | `sk-lf-…`, Railway only: never on Vercel or in `NEXT_PUBLIC_*` |
+| `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` (EU; the default when empty) |
+| `LANGFUSE_TRACING_ENVIRONMENT` | optional, e.g. `production` (defaults to the Railway environment name) |
+| `LANGFUSE_CAPTURE_CONTENT` | leave unset. `true` adds free text, see below |
+
+**By default no free text is sent.** A trace carries the input's length and
+the source's site (origin only, no path), the image type and approximate
+size, and of each candidate only values with a fixed shape: start and end
+times, all-day flag, occurrences, city, category slug, confidence, missing
+fields, and counts (warnings; whether a title, venue, address and date quote
+were found). Not sent: the submitted text, the model's raw reply, and the
+candidate's title, description, venue, address, quotes and warning texts.
+
+`LANGFUSE_CAPTURE_CONTENT=true` adds that free text, redacted. The redaction
+removes API keys, authorization headers, cookies, e-mail addresses, phone
+numbers, contact lines such as `Kontakt osoba: …` and URL query strings, but
+**a person's name elsewhere in the text is not detected** (it cannot be told
+from a performer's name). Turn it on only for a debugging window you accept
+that for.
+
+Never sent, whatever the setting: screenshots and their base64 (media upload
+is off), API keys, authorization headers and cookies.
+
+Export is batched in the background with a 5-second timeout. If Langfuse is
+down, slow or over the Hobby quota, traces are dropped and extraction carries
+on unchanged. Traces still buffered when the process is replaced on redeploy
+(at most about 5 seconds' worth) are lost.
+
+### Editor feedback
+
+No extra step for editors. When a parsed candidate is approved (with or
+without edits) or rejected, the API compares the model's values with the
+approved event: title, date, year, start and end time, venue, city,
+category, number of occurrences, and, for text sources, whether a value
+appears in the source at all. Each field gets a verdict (`correct`,
+`missing`, `extraction_error`, `editorial`, `uncertain`, `fabricated`).
+
+The source text compared is what the model read: the pasted text or the
+fetched page, plus any editor supplements. A source with a screenshot or a
+supplement image has no text to compare.
+
+An editor's change is never counted as an AI error on its own. It is an
+error only when the source text proves it: the source states the editor's
+date, time or term and not the model's (`extraction_error`), states a value
+the model left empty (`missing`), or does not contain the model's value at
+all (`fabricated`). A value the source never gave is `editorial`. Everything
+the text cannot decide is `uncertain`: a date the source states both ways (a
+rescheduled event), a canonicalised city, a category, and every change on a
+screenshot source or on a value a detail page supplied, where no text is at
+hand. `uncertain` is scored but never filed as an example. The
+result is stored on the candidate (`parsedJson.candidates[i]._feedback`) and,
+after the decision is committed, sent as scores on the candidate's trace
+(`editor_decision`, `confirmed_extraction_errors`, `field_<name>`).
+
+A candidate with a confirmed error (`extraction_error`, `missing`,
+`fabricated`) is filed in the dataset `manifestacije-extraction-corrections`
+with the editor's values as the expected output, ready for evaluations.
+The example holds the structured values and verdicts; the title and venue
+wording and the source text only with `LANGFUSE_CAPTURE_CONTENT=true`.
+Otherwise read the source locally by the `eventSourceId` it carries.
+Screenshot sources never yield a confirmed error (see above).
+Nothing here changes a prompt: that stays a human decision.
+
+Known limits of the comparison:
+
+- It runs when the candidate is imported. Edits made later in the event
+  editor (e.g. before publishing a `PENDING_REVIEW` event) are not compared.
+- A value filled in by a monitored source's detail-page call is marked
+  `fromEnrichment` and scored on that call's trace, not the listing's.
+- "Fabricated" is judged on text sources only, word by word with Croatian
+  inflection allowed, and on the venue's name only (addresses are geocoded).
+- A rejection records the decision only: "the model invented this event" and
+  "not an event we want" look the same.
+- Whether the SDK retried a call is not recorded (only its retry setting).
+
+### Evaluations
+
+- **CI (free):** `apps/api/test/extraction-eval.spec.ts` replays recorded
+  model replies from `apps/api/test/fixtures/extraction-eval/cases.json`
+  (synthetic cases shaped on real incidents) through the real extractor and
+  scores them deterministically. Catches regressions in parsing and
+  normalisation, not prompt quality.
+- **Live (costs money, run by hand only):**
+  `pnpm --filter api eval:extraction -- --live --max-usd 0.10 --out a.json`
+  refuses to start without both flags, stops before any call that could pass
+  the limit, and sends no telemetry. It asks for 2048 output tokens (the
+  synthetic cases need at most two events), not production's 16384, through
+  an eval-only option; production `max_tokens` is unchanged, and all five
+  cases fit under $0.10 at the worst case. Each case logs its stop reason and
+  whether structured outputs were used; a case that ran without the schema,
+  or hit the 2048 limit, counts as not passed. It needs a valid
+  `ANTHROPIC_API_KEY` in the local `.env`. Run it on two prompt versions and
+  `pnpm --filter api eval:extraction -- --compare a.json b.json`.
+  No model grades another model.
+
+### Setup (once)
+
+1. Sign up at https://cloud.langfuse.com (choose the **EU** region), create
+   an organisation and a project, e.g. `manifestacije`. Stay on **Hobby**;
+   no card is needed.
+2. Project settings → API keys → create. Copy the public and secret key.
+3. Railway → service `manifestacije` → Variables: add the variables above,
+   then redeploy.
+4. Check: `GET /api/health` shows `"aiTracing": "on"` and
+   `"aiContentCapture": false` (configured, not yet delivered). Then create a
+   source from text in the admin; the trace appearing under Tracing within a
+   minute, named `admin.manual_source`, is the proof of delivery.
 
 ## Transactional Email (Resend)
 
@@ -428,10 +595,10 @@ curl https://<railway-api-domain>/api/health
 curl https://<railway-api-domain>/api/public/events
 ```
 
-Expected health response:
+Expected health response (abridged):
 
 ```json
-{"ok":true}
+{"ok":true,"db":"ok","observability":{"errorTracking":"on","aiTracing":"on","aiContentCapture":false}}
 ```
 
 Web:
