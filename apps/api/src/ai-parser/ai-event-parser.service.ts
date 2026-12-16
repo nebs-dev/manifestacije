@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
 import { isTimeRange, sourceDates, sourceTimes } from "./date-evidence";
@@ -9,6 +9,8 @@ import { MAX_WINDOWS, selectListingWindows, type WindowSelection } from "./listi
 // is to use the same function.
 import { discoveryIdentityKey, discoveryTitleKey } from "../monitored-sources/discovery-identity";
 import type { ImageBlockParam, TextBlockParam } from "@anthropic-ai/sdk/resources/messages/messages";
+
+const UNREADABLE_AI_OUTPUT = "AI nije vratio čitljiv rezultat. Pokušajte ponovno ili unesite događaj ručno.";
 
 /** What one listing read cost and recovered, for the run log. */
 export type ListingParseStats = {
@@ -637,7 +639,7 @@ export class AiEventParserService {
   "endDateText": "doslovni završni datum ili prazan string",
   "endTimeText": "doslovno završno vrijeme ili prazan string",
   "isAllDay": false,
-  "occurrences": [{ "startsAt": "YYYY-MM-DDTHH:mm:ss", "endsAt": null, "dateText": "doslovni datum", "timeText": "doslovno vrijeme", "endDateText": "", "endTimeText": "", "isAllDay": false }] ili izostavljeno,
+  "occurrences": [{ "startsAt": "YYYY-MM-DDTHH:mm:ss", "endsAt": null, "dateText": "doslovni datum", "timeText": "doslovno vrijeme", "endDateText": "", "endTimeText": "", "isAllDay": false }] ili prazna lista [],
   "venueName": "string",
   "address": "string (ulica i kućni broj) ili ''",
   "city": "string (ime grada na hrvatskom)",
@@ -689,7 +691,7 @@ Ako nešto ne možeš pronaći, koristi prazan string ili null.
 OBAVEZNA polja (jedino ova idu u missingFields): title, startsAt, city, category.
 OPCIONALNA polja — nikad ne stavljaj u missingFields: endsAt, priceText, imageUrl, ticketUrl, venueName, address, organizerName.
 
-occurrences koristi SAMO kada izvor eksplicitno navodi odvojene dnevne termine ili više termina istog dana. Svaki navedeni termin prenesi zasebno. Nikad ne stvaraj dnevne termine iz samog raspona datuma i nikad ne pretpostavljaj da su sati isti svaki dan. Ako izvor kaže samo "14.–16. kolovoza" bez dnevnog rasporeda, izostavi occurrences i sačuvaj samo poznati ukupni raspon.
+occurrences koristi SAMO kada izvor eksplicitno navodi odvojene dnevne termine ili više termina istog dana. Svaki navedeni termin prenesi zasebno. Nikad ne stvaraj dnevne termine iz samog raspona datuma i nikad ne pretpostavljaj da su sati isti svaki dan. Ako izvor kaže samo "14.–16. kolovoza" bez dnevnog rasporeda, ostavi occurrences praznim ([]) i sačuvaj samo poznati ukupni raspon.
 
 address je ULICA I KUĆNI BROJ, ne naziv prostora i ne grad. "Dvorac Prandau - Mailath" je venueName, "Vukovarska 1" je address, "Donji Miholjac" je city.
 Adresu često nađeš izvan glavnog opisa — u bloku "Informacije"/"Lokacija"/"Kontakt", uz vrijeme održavanja, ili ispod naslova. Pretraži cijeli sadržaj, ne samo opis događaja.
@@ -697,10 +699,7 @@ Ne izmišljaj adresu i ne prepisuj adresu organizatora ili izdavača stranice (n
 Warnings koristi samo za stvarne probleme (datum u prošlosti, nevažeći URL i sl.).
 Description mora zadržati format originala koliko je moguće: odlomke odvoji s "\\n\\n", stavke programa/lista ostavi u zasebnim linijama. Ne vraćaj cijeli opis kao jedan dugi red ako original ima odlomke ili listu.
 
-AKO SADRŽAJ SADRŽI JEDAN DOGAĐAJ — vrati jedan JSON objekt:
-${eventSchema}
-
-AKO SADRŽAJ SADRŽI LISTING VIŠE DOGAĐAJA — vrati JSON s poljem "candidates":
+Uvijek vrati JSON s poljem "candidates". Za jedan događaj lista ima jedan element; za listing više događaja svaki događaj je zaseban element:
 {
   "candidates": [
     ${eventSchema},
@@ -731,20 +730,37 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // Bounded so a stalled provider surfaces as a handled failure (callers keep
     // the source for review) instead of a request hanging for the SDK default
     // of 10 minutes per attempt. Large listings stay well within this limit.
+    let structuredOutputFallback = false;
     const client = new Anthropic({ apiKey, timeout: 180_000, maxRetries: 1 });
-    const response = await client.messages.create({
+    const statusOf = (error: unknown) => error && typeof error === "object" && "status" in error
+      && typeof error.status === "number" ? error.status : undefined;
+    const request = (structured: boolean) => client.messages.create({
       model: "claude-haiku-4-5",
       max_tokens: 16384,
+      // The provider constrains the reply to this schema, so it is valid JSON
+      // by construction; the repair and salvage below remain for the replies
+      // that can still break it (max_tokens, refusal).
+      ...(structured ? { output_config: { format: { type: "json_schema" as const, schema: EXTRACTION_OUTPUT_SCHEMA } } } : {}),
       system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
       messages: [{
         role: "user",
         content: userContent,
       }],
+    });
+    const response = await request(true).catch((error: unknown) => {
+      // A 400 about the schema itself (unbilled) must not stop extraction for
+      // everyone: ask once more without it, the way every call went before
+      // structured outputs. Other errors keep their handling below.
+      if (isStructuredOutputRejection(error)) {
+        this.logger.warn("AI provider rejected the output schema; retrying without structured outputs");
+        structuredOutputFallback = true;
+        return request(false);
+      }
+      throw error;
     }).catch((error: unknown) => {
       // Never log SDK errors, request headers or provider bodies: these may
       // contain credentials or submitted content. Keep only a numeric status.
-      const status = error && typeof error === "object" && "status" in error
-        && typeof error.status === "number" ? error.status : undefined;
+      const status = statusOf(error);
       this.logger.error(`AI provider request failed (HTTP ${status ?? "unavailable"})`);
       if (status === 400 || status === 413) {
         throw new BadRequestException("AI nije mogao obraditi sadržaj. Provjerite format i veličinu slike ili teksta.");
@@ -755,8 +771,21 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       throw new ServiceUnavailableException("AI parsiranje trenutačno nije dostupno. Pokušajte ponovno kasnije.");
     });
 
+    // A refusal's text need not follow the schema, and even when it parses it
+    // is not an extraction; stop before reading it as one.
+    if (response.stop_reason === "refusal") {
+      this.logger.warn("AI provider refused the extraction request");
+      throw new UnprocessableEntityException("AI je odbio obraditi ovaj sadržaj. Unesite događaj ručno ili pokušajte s drugim izvorom.");
+    }
+    // The reply stopped at max_tokens, so events or fields after the cut are
+    // missing even where what arrived still parses.
+    const cutOff = response.stop_reason === "max_tokens";
+    let salvagedBrokenReply = false;
     const content = response.content[0];
-    if (content.type !== "text") throw new Error("Neočekivani odgovor od Claude API-ja");
+    if (content?.type !== "text") {
+      this.logger.error(`Claude API returned no text block (${content?.type ?? "empty"})`);
+      throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
+    }
 
     let rawParsed: unknown;
     // Claude sometimes appends prose after the closing fence (e.g. explaining
@@ -771,9 +800,27 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     try {
       rawParsed = JSON.parse(jsonText);
     } catch {
-      const salvaged = this.salvageTruncatedCandidates(jsonText);
-      if (!salvaged) throw new Error(`Claude nije vratio validan JSON: ${content.text.slice(0, 200)}`);
-      rawParsed = salvaged;
+      // The model writes Croatian quotation marks and sometimes closes „ with
+      // a bare ASCII quote it does not escape, which ends the JSON string
+      // early (seen in the 2026-12-13 production log; assumed for the
+      // 2026-12-15 HTTP 500s, whose logged prefix ends before the fault).
+      // Salvage alone either gave up or kept a candidate whose description
+      // stopped at the stray quote.
+      const repaired = repairUnescapedQuotes(jsonText);
+      try {
+        rawParsed = JSON.parse(repaired);
+      } catch {
+        // The repair can misjudge a string; salvage the original as well
+        // rather than lose candidates main used to keep.
+        const salvaged = this.salvageTruncatedCandidates(repaired) ?? this.salvageTruncatedCandidates(jsonText);
+        if (!salvaged) {
+          // Lengths only: the reply is derived from the submitted content.
+          this.logger.error(`Claude nije vratio validan JSON (${content.text.length} znakova, fenced: ${Boolean(closed ?? open)}, stop: ${response.stop_reason ?? "unknown"})`);
+          throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
+        }
+        rawParsed = salvaged;
+        salvagedBrokenReply = !cutOff;
+      }
     }
 
     type Evidence = { dateText?: string; timeText?: string; endDateText?: string; endTimeText?: string };
@@ -909,18 +956,29 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
 
     const asBatch = rawParsed && typeof rawParsed === "object" && "candidates" in (rawParsed as object)
       && Array.isArray((rawParsed as { candidates: unknown }).candidates);
-
-    if (asBatch) {
-      const { candidates: raw } = rawParsed as { candidates: Partial<ParsedEventCandidate>[] };
-      const candidates = raw.map((c) => ({ ...normalize(c), _status: "pending" as const }));
-      return { sourceUrl, sourceType: "batch", candidates };
+    const raw = asBatch
+      ? (rawParsed as { candidates: Partial<ParsedEventCandidate>[] }).candidates
+      : [rawParsed as Partial<ParsedEventCandidate>];
+    if (!raw.length && cutOff) {
+      this.logger.error("Claude reply stopped at max_tokens before the first event");
+      throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
     }
-
-    return {
-      sourceUrl,
-      sourceType: "single",
-      candidates: [{ ...normalize(rawParsed as Partial<ParsedEventCandidate>), _status: "pending" }],
+    // Said on every candidate, because the editor reviews them one by one and
+    // a missing event is invisible from any single one of them.
+    const replyWarning = cutOff
+      ? "AI odgovor je prekinut prije kraja (predug izvor); neki događaji ili polja možda nedostaju. Provjerite izvor."
+      : salvagedBrokenReply
+        ? "Dio AI odgovora nije bio čitljiv; provjerite jesu li preuzeti svi događaji iz izvora."
+        : "";
+    const withReplyWarning = (c: Partial<ParsedEventCandidate>) => {
+      const added = [replyWarning, unclosedQuoteWarning(c)].filter(Boolean);
+      return added.length ? { ...c, warnings: [...(Array.isArray(c?.warnings) ? c.warnings : []), ...added] } : c;
     };
+
+    const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const }));
+    // The schema always wraps the reply in a list; a list of one is a single
+    // event, as in every other parse path.
+    return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates };
   }
 
   /**
@@ -1595,4 +1653,128 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       warnings: ["Empty input"],
     };
   }
+}
+
+/**
+ * Escapes ASCII quotes that cannot be the end of a JSON string.
+ *
+ * Inside a string, a `"` is taken as the closing quote only when what follows
+ * is something JSON allows after a string: `}` `]` `:` or the end, or a `,`
+ * followed by the start of a JSON value. Anything else is text the model
+ * forgot to escape (typically the end of a Croatian „…" quotation). Only ever
+ * applied after a strict parse failed, and it leaves valid JSON unchanged.
+ *
+ * Known limit: `"Queen", "ABBA"` inside a string is indistinguishable from
+ * the end of one value and the start of the next, and is not repaired.
+ */
+const nullable = (type: "string" | "boolean") => ({ type: [type, "null"] });
+const str = { type: "string" } as const;
+const strings = { type: "array", items: str } as const;
+const occurrenceSchema = {
+  type: "object",
+  properties: {
+    startsAt: str, endsAt: nullable("string"), dateText: str, timeText: str,
+    endDateText: str, endTimeText: str, isAllDay: { type: "boolean" },
+  },
+  required: ["startsAt", "endsAt", "dateText", "timeText", "endDateText", "endTimeText", "isAllDay"],
+  additionalProperties: false,
+} as const;
+const eventProperties = {
+  title: str, description: str, startsAt: str, dateText: str, timeText: str,
+  endsAt: nullable("string"), endDateText: str, endTimeText: str, isAllDay: { type: "boolean" },
+  occurrences: { type: "array", items: occurrenceSchema },
+  venueName: str, address: str, city: str, category: str, isFree: nullable("boolean"),
+  priceText: str, ticketUrl: str, organizerName: str, imageUrl: str,
+  confidence: { type: "number" }, missingFields: strings, warnings: strings,
+} as const;
+
+/**
+ * The reply shape the prompt describes, enforced by the provider through
+ * structured outputs (`output_config.format`), so the reply is always valid
+ * JSON. Every field is required and plain-typed: the API rejects optional
+ * fields past 24, unions past 16, and constraints such as `minLength` or
+ * `format`, so values stay as loose as the prompt and are checked by the
+ * normalizer below, as before. Always a `candidates` list, even for one event.
+ * https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+ */
+/**
+ * A 400 that the API gave because of structured outputs themselves, read from
+ * the response body the SDK keeps. Only the documented compile message and
+ * errors that name the output format count; any other 400 (an image too
+ * large, a malformed message) is handled as before, never retried.
+ */
+export function isStructuredOutputRejection(error: unknown): boolean {
+  if (!error || typeof error !== "object" || (error as { status?: unknown }).status !== 400) return false;
+  const body = (error as { error?: { error?: { message?: unknown } } }).error;
+  const message = typeof body?.error?.message === "string" ? body.error.message : "";
+  return /\boutput_config\b|\boutput_format\b|\bjson_schema\b|Schema is too complex for compilation/i.test(message);
+}
+
+/**
+ * A bare ASCII quote meant to close „ ends a JSON string. Under structured
+ * outputs that reply still parses, with the title or description cut at the
+ * quote, so the only trace left is an opening mark that nothing closes.
+ */
+export function unclosedQuoteWarning(c: Partial<ParsedEventCandidate>): string {
+  const unclosed = (text: unknown) => {
+    if (typeof text !== "string") return false;
+    const count = (re: RegExp) => (text.match(re) ?? []).length;
+    return count(/„/g) > count(/[“”"]/g) || count(/»/g) > count(/«/g);
+  };
+  const cut = [c?.title && unclosed(c.title) ? "naslov" : "", c?.description && unclosed(c.description) ? "opis" : ""].filter(Boolean);
+  return cut.length
+    ? `Navodnik u polju ${cut.join(" i ")} nije zatvoren; tekst je možda odrezan. Provjerite prema izvoru.`
+    : "";
+}
+
+export const EXTRACTION_OUTPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    candidates: {
+      type: "array",
+      items: { type: "object", properties: eventProperties, required: Object.keys(eventProperties), additionalProperties: false },
+    },
+  },
+  required: ["candidates"],
+  additionalProperties: false,
+};
+
+export function repairUnescapedQuotes(text: string): string {
+  const nextNonBlank = (from: number) => {
+    let j = from;
+    while (j < text.length && /\s/.test(text[j])) j++;
+    return j;
+  };
+  const endsString = (quoteAt: number) => {
+    const j = nextNonBlank(quoteAt + 1);
+    const next = text[j];
+    if (next === undefined || next === "}" || next === "]" || next === ":") return true;
+    if (next !== ",") return false;
+    const after = text[nextNonBlank(j + 1)];
+    return after === undefined || /["{[\-0-9tfn]/.test(after);
+  };
+
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (!inString) {
+      out += ch;
+      if (ch === '"') inString = true;
+      continue;
+    }
+    if (ch === "\\") {
+      out += ch + (text[i + 1] ?? "");
+      i++;
+      continue;
+    }
+    if (ch !== '"') { out += ch; continue; }
+    if (endsString(i)) {
+      inString = false;
+      out += ch;
+    } else {
+      out += '\\"';
+    }
+  }
+  return out;
 }
