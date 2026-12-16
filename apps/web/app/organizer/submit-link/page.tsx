@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import type { FormEvent } from "react"
 import { useState } from "react"
 import { AlertTriangle } from "lucide-react"
@@ -41,7 +42,7 @@ export default function SubmitLinkPage() {
     form.append("file", file)
     try {
       const res = await orgFetch("/api/organizer/uploads/event-image", { method: "POST", body: form })
-      if (!res.ok) throw new Error(await res.text())
+      if (!res.ok) throw new Error(await apiErrorText(res))
       const data = await res.json() as { imageUrl?: string }
       return data.imageUrl
     } catch {
@@ -74,7 +75,7 @@ export default function SubmitLinkPage() {
         method: "POST",
         body: JSON.stringify(body),
       })
-      if (!res.ok) { toast.error("Greška", { description: await res.text() }); return }
+      if (!res.ok) { toast.error("Greška", { description: await apiErrorText(res) }); return }
       const message = submissionMessage(await res.json().catch(() => ({})))
       toast.success(message.title, message.description ? { description: message.description } : undefined)
       router.refresh()

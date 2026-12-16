@@ -36,6 +36,9 @@ const termIdentity = (scope: string, titleKey: string, city: string | null | und
   return `${scope}|${titleKey}|${discoveryTitleKey(city)}|${term}`;
 };
 import { CreateMonitoredSourceDto, UpdateMonitoredSourceDto } from "./monitored-sources.dto";
+import { isExpectedError, reportError } from "../observability/report";
+import { runWithRequestContext } from "../observability/request-context";
+import { randomUUID } from "node:crypto";
 
 const MAX_CONSECUTIVE_FAILURES_BEFORE_DISABLE = 10;
 const MAX_BACKOFF_MULTIPLIER = 8;
@@ -153,6 +156,16 @@ export class MonitoredSourcesService {
   // this tick just decides "is anything due right now."
   @Cron(CronExpression.EVERY_5_MINUTES)
   async runDueChecks() {
+    try {
+      await this.runDueChecksOnce();
+    } catch (err) {
+      // Caught here, so the scheduler never sees it: log and report it ourselves.
+      this.logger.error("Monitored-source cron tick failed", err instanceof Error ? err.stack : String(err));
+      reportError(err, { operation: "monitored_source.cron" });
+    }
+  }
+
+  private async runDueChecksOnce() {
     const due = await this.dueSources();
     if (due.length === 0) return;
     this.logger.log(`${due.length} monitored source(s) due for check`);
@@ -164,9 +177,10 @@ export class MonitoredSourcesService {
           const claimed = await this.claim(source.id);
           if (!claimed) return; // lost the claim race to another process
           try {
-            await this.checkClaimedSource(claimed);
+            await runWithRequestContext(`cron-${randomUUID()}`, () => this.checkClaimedSource(claimed));
           } catch (err) {
             this.logger.error(`Unhandled error checking source ${source.id}`, err instanceof Error ? err.stack : String(err));
+            reportError(err, { operation: "monitored_source.cron", ids: { monitored_source_id: source.id } });
           }
         }),
       );
@@ -248,6 +262,11 @@ export class MonitoredSourcesService {
       await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "DONE", result: outcome } });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      // First failure of a streak only: a broken source is retried every few
+      // minutes, and each retry would otherwise be another report.
+      if (!isExpectedError(err) && source.consecutiveFailures === 0) {
+        reportError(err, { operation: "monitored_source.check", ids: { monitored_source_id: source.id, ingestion_job_id: job.id } });
+      }
       await this.recordFailure(source.id, message);
       await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "FAILED", error: message } }).catch(() => undefined);
     } finally {

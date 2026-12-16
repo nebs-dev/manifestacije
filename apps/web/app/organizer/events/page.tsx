@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { toast } from "sonner"
@@ -67,7 +68,7 @@ export default function OrganizerEventsPage() {
   async function deleteEvent(id: number) {
     try {
       const res = await orgFetch(`/api/organizer/events/${id}`, { method: "DELETE" })
-      if (!res.ok) { toast.error(await res.text()); return }
+      if (!res.ok) { toast.error(await apiErrorText(res)); return }
       setEvents((prev) => prev.filter((ev) => ev.id !== id))
       toast.success("Događaj obrisan")
     } catch {

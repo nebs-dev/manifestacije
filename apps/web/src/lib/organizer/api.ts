@@ -1,3 +1,4 @@
+import { recordFailedApiCall } from "@/lib/api-error"
 import { API_URL } from "@/lib/api"
 import { clearOrganizerSession, ORG_TOKEN_KEY } from "@/lib/organizer/auth"
 
@@ -20,6 +21,7 @@ export async function orgFetch(path: string, init?: RequestInit): Promise<Respon
     clearOrganizerSession()
     window.location.assign("/organizer/login?sesija=istekla")
   }
+  recordFailedApiCall(init?.method, path, res)
   return res
 }
 

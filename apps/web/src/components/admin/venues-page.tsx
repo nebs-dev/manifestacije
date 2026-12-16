@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 
@@ -55,7 +56,7 @@ export function VenuesPage() {
         method: "POST",
         body: JSON.stringify({ intoId: target.id }),
       })
-      if (!response.ok) { toast.error("Spajanje nije uspjelo", { description: await response.text() }); return }
+      if (!response.ok) { toast.error("Spajanje nije uspjelo", { description: await apiErrorText(response) }); return }
       const result = await response.json()
       toast.success(`Spojeno u „${target.name}"`, { description: `Premješteno događaja: ${result.movedEvents}` })
       setConfirming(null)

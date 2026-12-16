@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { RichTextEditor } from "@/components/rich-text-editor"
 import { PricingSelect } from "@/components/pricing-select"
 
@@ -110,7 +111,7 @@ export function EventCreateForm() {
       }
       if (!await duplicates.beforeSave(body)) return
       const res = await authedFetch("/api/admin/events", { method: "POST", body: JSON.stringify(body) })
-      if (!res.ok) throw new Error(await res.text())
+      if (!res.ok) throw new Error(await apiErrorText(res))
       const event = await res.json() as { id: number; _seriesCount?: number }
       const message = event._seriesCount && event._seriesCount > 1
         ? `Kreirano ${event._seriesCount} termina`

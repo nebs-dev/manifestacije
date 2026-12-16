@@ -1,3 +1,5 @@
+import { recordFailedApiCall } from "@/lib/api-error"
+
 export const TOKEN_KEY = "adminToken"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001"
@@ -40,5 +42,6 @@ export async function authedFetch(path: string, init?: RequestInit): Promise<Res
   if (res.status === 401 && token) {
     redirectToLogin()
   }
+  recordFailedApiCall(init?.method, path, res)
   return res
 }

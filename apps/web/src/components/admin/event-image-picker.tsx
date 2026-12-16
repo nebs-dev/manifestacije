@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useEffect, useRef, useState } from "react"
 import { ImagePlus, Loader2, TriangleAlert, X } from "lucide-react"
 import { toast } from "sonner"
@@ -84,7 +85,7 @@ export function EventImagePicker({
         method: "POST",
         body: form,
       })
-      if (!res.ok) throw new Error(await res.text())
+      if (!res.ok) throw new Error(await apiErrorText(res))
       const data = await res.json() as { imageUrl: string }
       patch({ imageUrl: data.imageUrl })
       toast.success("Slika učitana")

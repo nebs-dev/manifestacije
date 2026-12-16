@@ -26,6 +26,8 @@ const DEFAULTS = {
    *                takes its ServiceUnavailableException path
    * malformed    — answer 200 with prose instead of JSON
    * empty        — answer with an empty candidate list
+   * raw          — answer with `state.text` verbatim, for model output that is
+   *                almost JSON (the 2026-12 unescaped-quote incident)
    */
   mode: "candidates",
   status: 503,
@@ -204,6 +206,9 @@ const server = createServer(async (req, res) => {
 
     if (state.mode === "http-error") {
       return json(res, state.status, { type: "error", error: { type: "api_error", message: "e2e stub failure" } });
+    }
+    if (state.mode === "raw") {
+      return json(res, 200, message(String(state.text ?? "")));
     }
     if (state.mode === "malformed") {
       return json(res, 200, message("Nisam uspio pronaći nijedan događaj na ovoj stranici."));

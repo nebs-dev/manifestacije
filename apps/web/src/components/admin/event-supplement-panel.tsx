@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -44,8 +45,8 @@ export function EventSupplementPanel({ eventId, current, onApply }: {
       const res = await authedFetch(`/api/admin/events/${eventId}/supplement-parse`, {
         method: "POST", body: JSON.stringify({ text: text.trim() || undefined, screenshots: screenshotsPayload(shots) }),
       })
-      const body = await res.json().catch(() => ({})) as { proposal?: CandidateProposal; message?: string }
-      if (!res.ok) { setMessage({ tone: res.status === 503 ? "warn" : "error", text: body.message ?? "Obrada nije uspjela." }); return }
+      if (!res.ok) { setMessage({ tone: res.status === 503 ? "warn" : "error", text: await apiErrorText(res) }); return }
+      const body = await res.json().catch(() => ({})) as { proposal?: CandidateProposal }
       const fields = Object.keys(body.proposal ?? {})
       if (!fields.length) setMessage({ tone: "ok", text: "AI nije pronašao ništa što bi promijenio u postojećim podacima." })
       else setProposal(body.proposal!)

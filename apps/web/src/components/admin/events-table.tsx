@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { PricingSelect } from "@/components/pricing-select"
 import { pricingLabel, type PricingValue } from "@/lib/pricing"
 
@@ -632,7 +633,7 @@ export function EventsTable({
     if (res.ok) {
       onDelete?.()
     } else {
-      toast.error("Greška pri spremanju", { description: await res.text() })
+      toast.error("Greška pri spremanju", { description: await apiErrorText(res) })
     }
   }
 

@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
 import { isTimeRange, sourceDates, sourceTimes } from "./date-evidence";
 import { safeFetch } from "../common/ssrf";
+import { setPipelinePhase } from "../observability/request-context";
 import { MAX_WINDOWS, selectListingWindows, type WindowSelection } from "./listing-windows";
 // Pure identity helpers, no Nest provider behind them: the window merge has to
 // agree with the deduplication downstream, and the only way to guarantee that
@@ -730,6 +731,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // Bounded so a stalled provider surfaces as a handled failure (callers keep
     // the source for review) instead of a request hanging for the SDK default
     // of 10 minutes per attempt. Large listings stay well within this limit.
+    setPipelinePhase("ai_extraction");
     let structuredOutputFallback = false;
     const client = new Anthropic({ apiKey, timeout: 180_000, maxRetries: 1 });
     const statusOf = (error: unknown) => error && typeof error === "object" && "status" in error
@@ -787,6 +789,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       throw new BadGatewayException(UNREADABLE_AI_OUTPUT);
     }
 
+    setPipelinePhase("ai_output_parse");
     let rawParsed: unknown;
     // Claude sometimes appends prose after the closing fence (e.g. explaining
     // why it found nothing) despite the "ISKLJUČIVO JSON" instruction — anchor
@@ -975,6 +978,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       return added.length ? { ...c, warnings: [...(Array.isArray(c?.warnings) ? c.warnings : []), ...added] } : c;
     };
 
+    // Whatever fails after this point is not the AI call's fault.
+    setPipelinePhase("after_ai_extraction");
     const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const }));
     // The schema always wraps the reply in a list; a list of one is a single
     // event, as in every other parse path.

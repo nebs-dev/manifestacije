@@ -73,6 +73,23 @@ describe("poster submission forms", () => {
     expect(toastError).toHaveBeenCalledWith("Kreiranje neuspješno", expect.objectContaining({ description: expect.stringContaining("postavki pristupa") }))
   })
 
+  it("on an unexpected server error shows a Croatian message with the reference ID and keeps the typed text (2026-12-15 incident)", async () => {
+    authedFetch.mockImplementation(async () => new Response(
+      JSON.stringify({ statusCode: 500, message: "Dogodila se neočekivana greška. Pokušajte ponovno. Ako se ponovi, javite referentni broj: mHYPE9b0SnehYE7Y7fhULg.", requestId: "mHYPE9b0SnehYE7Y7fhULg" }),
+      { status: 500, headers: { "content-type": "application/json", "x-request-id": "mHYPE9b0SnehYE7Y7fhULg" } },
+    ))
+    await act(async () => root.render(<ManualSourceForm />))
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
+    await act(async () => { setValue.call(textarea, "Queen & ABBA Pod Svijećama, 20. prosinca 2026. u 19:00"); textarea.dispatchEvent(new Event("input", { bubbles: true })) })
+    await submit()
+    const [title, options] = toastError.mock.calls.at(-1)!
+    expect(title).toBe("Kreiranje neuspješno")
+    expect(options.description).toContain("mHYPE9b0SnehYE7Y7fhULg")
+    expect(options.description).not.toContain("statusCode")
+    expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Queen & ABBA Pod Svijećama, 20. prosinca 2026. u 19:00")
+  })
+
   it("organizer uploads evidence and sends image bytes plus its evidence URL for review", async () => {
     await act(async () => root.render(<SubmitLinkPage />))
     await attachPoster(); await submit()

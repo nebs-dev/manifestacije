@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { useState } from "react"
 import { Check, Loader2, X } from "lucide-react"
 import { toast } from "sonner"
@@ -94,10 +95,7 @@ export function CandidateRail({
         setConfirming(false)
         onBulkDone()
       } else {
-        const text = await res.text().catch(() => "")
-        let message = text
-        try { message = (JSON.parse(text) as { message?: string }).message ?? text } catch { /* plain text */ }
-        toast.error("Masovno ignoriranje nije uspjelo", { description: message || undefined })
+        toast.error("Masovno ignoriranje nije uspjelo", { description: await apiErrorText(res) })
       }
     } finally {
       setBusy(false)

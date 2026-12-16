@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import Link from "next/link"
 import { useEffect, useState, useCallback } from "react"
 import { Users as UsersIcon } from "lucide-react"
@@ -53,7 +54,7 @@ export default function UsersPage() {
   async function deleteUser(user: AdminUser) {
     const res = await authedFetch(`/api/admin/users/${user.id}`, { method: "DELETE" })
     if (res.ok) { toast.success(`Obrisano: ${user.email}`); load() }
-    else toast.error("Greška pri brisanju", { description: await res.text() })
+    else toast.error("Greška pri brisanju", { description: await apiErrorText(res) })
   }
 
   return (

@@ -1,9 +1,11 @@
-import "dotenv/config";
+// Must stay first: Sentry has to initialise before the modules it instruments.
+import "./instrument";
 import { ValidationPipe } from "@nestjs/common";
 import { NestExpressApplication } from "@nestjs/platform-express";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
 import { configureTrustProxy } from "./common/trusted-proxy";
+import { configureObservability } from "./observability/http";
 
 function corsOrigin(origin: string | undefined, callback: (error: Error | null, allow?: boolean) => void) {
   if (!origin) return callback(null, true);
@@ -25,10 +27,12 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   const proxyHops = configureTrustProxy(app);
   console.log(`[api] trust proxy hops: ${proxyHops}`);
+  // First, so that a request rejected by the body parser still has an ID.
+  configureObservability(app);
   // Nest preserves exact webhook bytes before parsing, with a bounded body size.
   app.useBodyParser("json", { limit: "10mb" });
   app.setGlobalPrefix("api");
-  app.enableCors({ origin: corsOrigin, credentials: true, methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"] });
+  app.enableCors({ origin: corsOrigin, credentials: true, methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"], exposedHeaders: ["X-Request-Id"] });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   const port = process.env.PORT ? Number(process.env.PORT) : 3001;
   try {

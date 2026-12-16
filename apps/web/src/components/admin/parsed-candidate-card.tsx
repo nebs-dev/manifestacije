@@ -1,5 +1,6 @@
 "use client"
 
+import { apiErrorText } from "@/lib/api-error"
 import { RichTextEditor } from "@/components/rich-text-editor"
 import { PricingSelect } from "@/components/pricing-select"
 
@@ -326,7 +327,7 @@ export function ParsedCandidateCard({
         settle()
         onUpdate?.()
       } else {
-        toast.error("Greška pri kreiranju", { description: await res.text() })
+        toast.error("Greška pri kreiranju", { description: await apiErrorText(res) })
       }
     } catch (error) {
       toast.error("Neispravan raspored", { description: error instanceof Error ? error.message : String(error) })
@@ -347,7 +348,7 @@ export function ParsedCandidateCard({
         toast.success("Vraćeno na čekanje")
         onUpdate?.()
       } else {
-        toast.error("Vraćanje nije uspjelo", { description: await res.text() })
+        toast.error("Vraćanje nije uspjelo", { description: await apiErrorText(res) })
       }
     } finally {
       setBusy(false)
@@ -369,7 +370,7 @@ export function ParsedCandidateCard({
         settle()
         onUpdate?.()
       } else {
-        toast.error("Greška", { description: await res.text() })
+        toast.error("Greška", { description: await apiErrorText(res) })
       }
     } finally {
       setBusy(false)
