@@ -139,6 +139,16 @@ security-sensitive: red → green → refactor. Not for config or docs.
 stays the authority on *where* a test goes for this repo. No fix is written
 before the cause is proven.
 
+## Production incidents
+
+A Sentry issue, a 5xx or a user's error report: run
+`mattpocock-skills:diagnosing-bugs` and read the evidence yourself — Sentry,
+Railway HTTP logs, Vercel runtime logs — before asking anyone to transcribe
+it. The Sentry token in `~/.config/sentry-read-token` is read-only and stays
+read-only; it is never printed, committed or sent anywhere but
+`de.sentry.io`. The commands and the gotchas of each source are in
+`docs/agents/production-incidents.md`.
+
 ## Fixing a defect
 
 1. **Reproduce it first, and say how.** No fix lands on a bug you have only
