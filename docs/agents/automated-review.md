@@ -22,7 +22,10 @@ Configured on 2026-12-18, reversing the earlier decision to run no AI reviewer o
 GitHub (the history of that decision is below).
 
 **What it does.** Reviews every non-draft pull request against `main`, and
-again on each push to it, with the `assertive` profile. It reads `CLAUDE.md`,
+again on each push to it, with the `assertive` profile. Automatic review does
+not pause after a number of reviewed pushes (`auto_pause_after_reviewed_commits:
+0`; the default pauses after five, which would leave later fixes unreviewed).
+A manual pause or CodeRabbit's own rate limits can still hold a review back. It reads `CLAUDE.md`,
 `docs/agents/*.md` and `e2e/README.md` as code guidelines, and
 `.coderabbit.yaml` gives it this repository's risk areas: path instructions
 for SSRF, authorization, telemetry and consent, legal pages, Zagreb dates, AI

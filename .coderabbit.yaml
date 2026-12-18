@@ -31,6 +31,9 @@ reviews:
     enabled: true
     drafts: false
     auto_incremental_review: true
+    # The schema's default (5) pauses automatic review after five reviewed
+    # pushes; every fix pushed after that would go unreviewed. 0 disables it.
+    auto_pause_after_reviewed_commits: 0
   finishing_touches:
     autofix:
       enabled: false
