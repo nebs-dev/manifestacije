@@ -11,7 +11,85 @@ that decision.
 
 ---
 
+## Re-triage, 18 December 2026 (pull request #19)
+
+The gate on #19 re-raised #1, #24 and #25. Each was read again from its data
+flow and measured. Two verdicts below were wrong and are corrected in place;
+the third found a real gap next to the alert rather than at it.
+
+- **#1 was real.** The first triage measured the wrong shape. Fixed below.
+- **#24 was real in effect.** The loop itself is linear, but the claim that a
+  5 MB fetch cap bounds it was wrong for pasted and submitted text. Fixed below.
+- **#25 (`ssrf.ts:360`) is #5 again**, re-raised because lines moved. The sink
+  is still the guard. But `politeFetch` — every monitored-source check, and
+  every URL those checks find inside fetched pages — validated the URL and
+  then called a plain `fetch`, which resolved the name again: the rebinding
+  gap that `SECURITY_SSRF_FOLLOWUP.md` records as closed was still open on
+  that path. CodeQL's data flow did not reach `politeFetch`'s call sites; it
+  was found by reading every outbound fetch. Fixed in the same change, with
+  the classifier's missing reserved ranges and a `safeFetch` timeout that
+  stopped at the headers and let a slow body run on.
+
+---
+
 ## Fixed
+
+### #1 — `js/polynomial-redos`, `safe-url.ts` (API and web) · **real** (corrected 18 December 2026)
+
+`/^mailto:[^…@/]+@[^…@/]+\.[^…@/]+$/i`: the two domain runs both accept `.`,
+so on a domain that alternates character and dot and then fails at the end,
+the engine tries every split. A run of dots alone (what the first triage
+measured) does not trigger it; `"mailto:!@!." + "!.".repeat(n) + "@"` does.
+Measured on Node:
+
+| characters | before | after |
+| ---: | ---: | ---: |
+| 4 012 | 9 ms | — |
+| 16 012 | 135 ms | — |
+| 32 012 | 545 ms | — |
+| 100 012 | 5.3 s | **1 ms** |
+
+Reachable: a ticket link accepts `mailto:`, and `ticketUrl` comes from
+self-registered organizers (`OrganizerEventDto`, no `MaxLength`, 10 MB JSON
+body), from admins, and from parsed or AI-extracted candidates. The web copy
+runs on every render of an event page with a stored ticket link.
+
+Replaced in both copies by a split on the single `@` and one anchored
+character-class test per part, which is linear. A test compares the new check
+with the old pattern on every string up to five characters over a hostile
+alphabet, in three prefix casings, so the accepted set is unchanged.
+
+### #24 — `js/loop-bound-injection`, `ai-event-parser.service.ts` · **real in effect** (corrected 18 December 2026)
+
+The flagged loop walks a real array of match positions, so the textbook form
+(a forged `length`) does not apply, and the loop is linear. What the text
+controls is how much follows: one candidate per date, each parsed, matched
+against existing events, stored in `parsedJson` and rendered as a review card.
+`rawText` from an admin's manual entry and from an organizer's submission has
+no `MaxLength`, only the 10 MB body limit, so a submission could produce on
+the order of 170 000 candidates.
+
+The block splitter is now one pass over the date matches with no array of
+positions, so nothing the text controls is held or looped over afterwards. It
+keeps at most `MAX_RULE_CANDIDATES` (100) blocks dated today or later and at
+most 100 already past, in source order, and only counts the rest. Separate
+allowances because the organizer and parse-URL paths drop past events after
+parsing: with one shared ceiling, a programme listing past events first filled
+it, and the editor received nothing at all (reproduced: 0 candidates). The
+month-heading listing format parses at most 100 lines and only counts the
+rest — it had parsed every line first, 3.2 s for 80 000 lines.
+
+Every kept candidate carries a Croatian warning saying how many events the
+source held, how many were read, and that the rest must be entered
+separately — on every card, as fetch and sub-page warnings already are, so
+filtering cannot remove it. The AI path was already bounded by its output
+budget and asks for at most 50 per call. Decisions on a source reparsed under
+the cap survive: `retainCandidateDecisions` keeps every earlier candidate.
+
+JSON-LD extraction is not capped, on purpose: its HTML only ever comes from a
+fetch, capped at 5 MB, never from a request body; and monitored sources read
+it unattended before past events are filtered, where a cut would drop upcoming
+events without an editor seeing the warning.
 
 ### #2, #3 — `js/polynomial-redos`, `croatia-geo.ts` · **real**
 
@@ -80,19 +158,12 @@ next iteration validates that too. So no value reaches `fetch` without having
 been validated immediately before, and since the pinning change the socket can
 only reach an address that passed.
 
-CodeQL cannot model a guard expressed as control flow. Covered by 82 tests in
+CodeQL cannot model a guard expressed as control flow. Covered by
 `ssrf.spec.ts` and `ssrf-pinning.spec.ts`, including a hostile resolver that
-answers public once and loopback after.
+answers public once and loopback after. Re-raised as **#25** on 18 December
+2026 when lines moved again; same sink, same reason.
 
 This one cannot be "fixed" — it is the fix. It wants a dismissal, not a patch.
-
-### #1 — `js/polynomial-redos`, `safe-url.ts` · **measured, not reachable**
-
-The sibling of #2/#3, on `MAILTO_LINK`. Measured on the shape CodeQL names
-(`mailto:a@` then a run of dots): **0.0 ms at 2 000, 8 000 and 20 000
-characters**. The `@` and `/` exclusions in the character classes stop the
-engine backtracking across the separator. Left alone rather than churned — a
-rewrite here would be change without benefit.
 
 ### #6, #17 — `js/insufficient-password-hash` / `js/weak-cryptographic-algorithm`, `uploads.service.ts`
 
@@ -145,12 +216,6 @@ CodeQL does not recognise it as a sanitizer.
 `<img src={shot.previewUrl}>` where `previewUrl` comes from
 `URL.createObjectURL` on a file the user themselves just picked. A `blob:` URL
 in `img src` cannot execute script.
-
-### #24 — `js/loop-bound-injection`, `ai-event-parser.service.ts`
-
-The loop iterates regex match positions found in the source text. The count is
-bounded by the text, the body is capped at 5 MB by `safeFetch`, and the work
-per position is a slice. Linear, not a blow-up.
 
 ---
 
