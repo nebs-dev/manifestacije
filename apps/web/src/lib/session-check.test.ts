@@ -1,5 +1,11 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { checkSession, classifySessionStatus, isTokenExpired, loginErrorMessage, resetSessionCheckCache } from "./session-check"
+import { setAnalyticsUser } from "@/lib/posthog/client"
+import { clearOrganizerSession } from "@/lib/organizer/auth"
+import { clearToken } from "@/lib/admin/api"
+
+vi.mock("@/lib/posthog/client", () => ({ setAnalyticsUser: vi.fn() }))
 
 const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_")
 export const fakeJwt = (expSecondsFromNow: number) => `${b64({ alg: "HS256" })}.${b64({ id: 1, exp: Math.floor(Date.now() / 1000) + expSecondsFromNow })}.sig`
@@ -58,6 +64,54 @@ describe("session check classification (AUTH-01)", () => {
     const token = fakeJwt(3600)
     expect((await checkSession(token, { fetchImpl })).kind).toBe("unavailable")
     expect((await checkSession(token, { fetchImpl })).kind).toBe("valid")
+  })
+})
+
+/**
+ * Who PostHog knows the browser as follows the session check. An answer that
+ * arrives after the session it was asked for has ended (sign-out, or a new
+ * sign-in) is about a session that no longer exists and must not change it.
+ */
+describe("session check and analytics identity", () => {
+  const identify = vi.mocked(setAnalyticsUser)
+  const pending = () => {
+    let answer: (value: Response) => void = () => undefined
+    const fetchImpl = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve }))
+    return { fetchImpl, answer: (status: number, body: unknown = {}) => answer(response(status, body)) }
+  }
+  afterEach(() => { identify.mockClear(); localStorage.clear() })
+
+  it("identifies the user when the answer is for the current session", async () => {
+    const request = pending()
+    const check = checkSession(fakeJwt(3600), { fetchImpl: request.fetchImpl })
+    request.answer(200, { id: 5, role: "ORGANIZER", organizerId: 2 })
+    await check
+    expect(identify).toHaveBeenLastCalledWith({ id: 5, role: "ORGANIZER" })
+  })
+
+  it.each([
+    ["an organizer", () => clearOrganizerSession()],
+    ["an admin", () => clearToken()],
+  ])("does not identify %s again when the answer arrives after they signed out", async (_who, signOut) => {
+    const request = pending()
+    const check = checkSession(fakeJwt(3600), { fetchImpl: request.fetchImpl })
+    signOut()
+    request.answer(200, { id: 5, role: "ADMIN", organizerId: null })
+    await check
+    expect(identify).not.toHaveBeenCalledWith({ id: 5, role: "ADMIN" })
+    expect(identify).toHaveBeenLastCalledWith(null)
+  })
+
+  it("does not clear the identity of a newer session when an older check is refused late", async () => {
+    const older = pending()
+    const oldCheck = checkSession(fakeJwt(3600), { fetchImpl: older.fetchImpl })
+    const newer = pending()
+    const newCheck = checkSession(fakeJwt(7200), { fetchImpl: newer.fetchImpl })
+    newer.answer(200, { id: 8, role: "ORGANIZER", organizerId: 3 })
+    await newCheck
+    older.answer(401)
+    await oldCheck
+    expect(identify).toHaveBeenLastCalledWith({ id: 8, role: "ORGANIZER" })
   })
 })
 

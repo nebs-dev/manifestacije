@@ -59,20 +59,23 @@ export default function PravilaPrivatnostiPage() {
             objavljuje događaj, učitava sliku ili šalje izvor na automatsku obradu), poslužitelj bilježi
             vrstu radnje, je li uspjela, koliko je trajala, vrstu eventualne greške te interne brojčane
             oznake (korisnika, uloge, događaja, izvora). Uz same radnje ne bilježimo sadržaj: naslove,
-            opise, poslani tekst, slike, e-mail adrese ni imena. Kad nastane greška, bilježi se i njezina
-            poruka, iz koje prije slanja uklanjamo e-mail adrese, brojeve telefona i pristupne ključeve;
-            poruke grešaka baze podataka ne šaljemo. Takva poruka ipak može sadržavati dio upisanog
-            teksta, primjerice naslov događaja. Ti se zapisi koriste isključivo za pronalaženje i
-            otklanjanje grešaka.
+            opise, poslani tekst, slike, e-mail adrese ni imena. Kad nastane greška, PostHogu šaljemo
+            njezinu vrstu, mjesto u kodu i tehničke oznake (kod greške, HTTP status), ali ne i
+            njezinu poruku. Poruku greške bilježi samo Sentry, nakon što
+            iz nje uklonimo e-mail adrese, brojeve telefona i pristupne ključeve; poruke grešaka baze
+            podataka ne šaljemo. Takva poruka ipak može sadržavati dio upisanog teksta, primjerice naslov
+            događaja. Ti se zapisi koriste isključivo za pronalaženje i otklanjanje grešaka.
           </p>
 
           <h3>e) Analitika i snimanje sesija (samo uz privolu)</h3>
           <p>
             Ako na to pristanete, preglednik šalje podatke o korištenju stranice i greškama (PostHog,
-            Google Analytics), a uz zasebnu privolu i snimku kretanja po stranici (PostHog). U snimkama su
+            Google Analytics), a uz zasebnu privolu i snimku kretanja po stranici (PostHog). Za greške
+            PostHog prima njihovu vrstu i mjesto u kodu, bez poruke. U snimkama su
             svi unosi u obrasce prikriveni, a adrese e-pošte i brojevi telefona uklonjeni; stranice za
             promjenu lozinke i preuzimanje profila ne snimaju se niti se s njih išta šalje. Iz adresa
-            stranica koje šalje PostHog uklanjamo parametre upita, u kojima mogu biti tokeni. Privolu možete povući u bilo
+            stranica koje šalje PostHog, i iz poveznica u snimkama, uklanjamo parametre upita, u kojima
+            mogu biti tokeni. Privolu možete povući u bilo
             kojem trenutku putem „Postavke kolačića”.
           </p>
 

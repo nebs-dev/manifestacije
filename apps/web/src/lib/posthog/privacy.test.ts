@@ -60,14 +60,29 @@ describe("PostHog privacy: what leaves the browser", () => {
     expect(JSON.stringify(sent)).not.toMatch(/ana@example|token=|q=koncert/)
   })
 
-  it("redacts e-mail addresses, phone numbers and tokens in a captured error", () => {
+  // A message can quote whatever the code was handed — a title being saved,
+  // a value typed into a form — and no pattern tells a title from other text.
+  // The type and the frames say where it broke; the message is withheld.
+  it("sends a captured error's type and frames, never its message", () => {
+    const frame = { filename: "https://manifestacije.hr/_next/static/chunks/app.js", function: "save", lineno: 3, colno: 9 }
     const sent = beforeSend(event("$exception", {
       $current_url: "https://manifestacije.hr/admin/events/3",
-      $exception_list: [{ type: "Error", value: "Spremanje nije uspjelo za ana@example.com, 091 234 5678, Bearer eyJhbGciOi.abcdefgh.ijklmnop" }],
+      $exception_message: "Spremanje nije uspjelo za Koncert kod Andrijane",
+      $exception_list: [{ type: "TypeError", value: "Cannot create property 'x' on string 'Koncert kod Andrijane, ana@example.com, Bearer eyJhbGciOi.abcdefgh.ijklmnop'", stacktrace: { type: "raw", frames: [frame] } }],
     }))
-    const text = JSON.stringify(sent)
-    expect(text).toContain("Spremanje nije uspjelo")
-    expect(text).not.toMatch(/ana@example\.com|091 234 5678|eyJhbGciOi/)
+    const [exception] = sent?.properties.$exception_list as { type: string; value: string; stacktrace: { frames: unknown[] } }[]
+    expect(exception.type).toBe("TypeError")
+    expect(exception.value).toMatch(/message withheld/)
+    expect(exception.stacktrace.frames).toEqual([frame])
+    expect(JSON.stringify(sent)).not.toMatch(/Andrijan|Spremanje|ana@example\.com|eyJhbGciOi/)
+  })
+
+  it("strips the query from a frame's file, which for an inline script is the page itself", () => {
+    const sent = beforeSend(event("$exception", {
+      $current_url: "https://manifestacije.hr/kalendar",
+      $exception_list: [{ type: "Error", value: "x", stacktrace: { type: "raw", frames: [{ filename: "https://manifestacije.hr/kalendar?probe=private-value", abs_path: "https://manifestacije.hr/kalendar?probe=private-value#x", lineno: 1 }] } }],
+    }))
+    expect(JSON.stringify(sent)).not.toContain("private-value")
   })
 })
 
@@ -95,6 +110,33 @@ describe("PostHog configuration", () => {
     expect(withReplay.session_recording).toMatchObject({ maskAllInputs: true, maskTextSelector: "*", recordHeaders: false, recordBody: false })
     expect(withReplay.enable_recording_console_log).toBe(false)
     expect(withReplay.capture_performance).toBe(false)
+  })
+
+  // The recorder writes the page's address into the recording itself (at
+  // every full snapshot, and on each navigation), out of beforeSend's reach;
+  // it passes each one, and each network request, through this callback.
+  it("strips the query from every address the replay recorder writes", () => {
+    const mask = config(true).session_recording?.maskCapturedNetworkRequestFn
+    expect(mask).toBeTypeOf("function")
+    const masked = mask!({ name: "https://manifestacije.hr/kalendar?probe=private-value#frag" } as never)
+    expect(masked).toMatchObject({ name: "https://manifestacije.hr/kalendar" })
+    expect(mask!({ name: "https://manifestacije.hr/reset-password?token=abc" } as never)).toMatchObject({ name: "https://manifestacije.hr/[sensitive]" })
+    expect(mask!({ name: "https://api.manifestacije.hr/api/events?search=Andrijana", initiatorType: "fetch" } as never)).toMatchObject({ name: "https://api.manifestacije.hr/api/events", initiatorType: "fetch" })
+  })
+
+  // Links copy the page's query into their own (the calendar's returnTo), and
+  // the recorder keeps every attribute of the page as it is.
+  it("strips the query from the links and form targets a recorded page contains", () => {
+    const mask = config(true).session_recording?.maskAttributeFn
+    expect(mask).toBeTypeOf("function")
+    const link = {} as Element
+    expect(mask!("href", "http://127.0.0.1:3300/eventi/jazz?from=kalendar&returnTo=%2Fkalendar%3Fprobe%3Dprivate-value", link)).toBe("http://127.0.0.1:3300/eventi/jazz")
+    expect(mask!("href", "/reset-password?token=abc", link)).toBe("/[sensitive]")
+    expect(mask!("action", "/admin/search?q=Andrijana", link)).toBe("/admin/search")
+    expect(mask!("formaction", "/x?y=1", link)).toBe("/x")
+    // Image addresses carry rendering parameters, not the page's state.
+    expect(mask!("src", "/_next/image?url=%2Fposter.jpg&w=640&q=75", link)).toBe("/_next/image?url=%2Fposter.jpg&w=640&q=75")
+    expect(mask!("class", "grid gap-4", link)).toBe("grid gap-4")
   })
 
   it("goes through the site's own /ingest proxy, keeps no cookies, and creates people only on login", () => {

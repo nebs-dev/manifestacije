@@ -8,10 +8,13 @@ import { redactString } from "@/lib/sentry-options"
  * - nothing at all from password-reset and profile-claim pages, whose URLs
  *   carry one-time tokens
  * - no query string or fragment on any URL
+ * - errors as their type and stack frames, never their message
  * - autocapture without element text or attributes
  * - session replay with every input masked, all other text passed through
  *   the same redaction as Sentry, and fully masked on pages that list people
- * - no network bodies, headers, timings or console output in replays
+ * - no network bodies, headers, timings or console output in replays, and
+ *   no query string on any address a replay holds: the page's, a request's,
+ *   or a link's in the recorded page
  */
 
 export const POSTHOG_PROXY_PATH = "/ingest"
@@ -43,6 +46,8 @@ function pathnameOf(properties: Record<string, unknown>): string {
 }
 
 const URL_KEY = /(url|referrer|href|pathname)$/i
+/** Attributes of a recorded page that hold an address a visitor navigates to. */
+const NAVIGATION_ATTRIBUTE = /^(href|action|formaction|xlink:href)$/i
 const SENSITIVE_PLACEHOLDER = "/[sensitive]"
 
 /**
@@ -76,10 +81,41 @@ function redactStrings(value: unknown, depth = 0): unknown {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactStrings(v, depth + 1)]))
 }
 
+const EXCEPTION_MESSAGE_KEY = /^\$(sentry_)?exception_(message|values)$|^\$sentry_exception$/
+
+/**
+ * A captured error as it may leave the browser: its type and stack frames,
+ * never its message. A message can quote whatever the code was handed — a
+ * title being saved, a value typed into a form — and no pattern can tell a
+ * title from any other text. A frame's file is a URL, and for an inline
+ * script it is the page itself, so it loses its query like any other URL.
+ */
+function withoutExceptionMessages(properties: Record<string, unknown>): Record<string, unknown> {
+  const out = Object.fromEntries(Object.entries(properties).filter(([key]) => !EXCEPTION_MESSAGE_KEY.test(key)))
+  const list = properties.$exception_list
+  if (!Array.isArray(list)) return out
+  out.$exception_list = list.map((entry) => {
+    if (entry === null || typeof entry !== "object") return entry
+    const { type, stacktrace } = entry as { type?: unknown; stacktrace?: { frames?: unknown } }
+    const name = typeof type === "string" && /^[A-Za-z_$][\w$.]{0,80}$/.test(type) ? type : "Error"
+    const frames = Array.isArray(stacktrace?.frames)
+      ? stacktrace.frames.map((frame) => (frame !== null && typeof frame === "object" ? sanitizeFrameFiles(frame as Record<string, unknown>) : frame))
+      : undefined
+    return { ...entry, value: `${name} (message withheld)`, ...(frames ? { stacktrace: { ...stacktrace, frames } } : {}) }
+  })
+  return out
+}
+
+function sanitizeFrameFiles(frame: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...frame }
+  for (const key of ["filename", "abs_path"]) if (typeof out[key] === "string") out[key] = sanitizeLocation(out[key] as string)
+  return out
+}
+
 /** The last step before an event is queued. Returns null to drop it. */
 export function beforeSend(event: CaptureResult | null): CaptureResult | null {
   if (!event) return null
-  const properties = event.properties ?? {}
+  const properties = event.event === "$exception" ? withoutExceptionMessages(event.properties ?? {}) : (event.properties ?? {})
   if (isSensitivePath(pathnameOf(properties))) return null
   // Replay snapshots are large and already masked at the source; only their URLs are touched.
   const cleaned = event.event === "$snapshot" ? properties : (redactStrings(properties) as typeof properties)
@@ -135,6 +171,15 @@ export function posthogConfig({ apiUrl, replay }: { apiUrl: string; replay: bool
       blockSelector: "img[src^='data:'], img[src^='blob:'], [data-ph-block]",
       recordHeaders: false,
       recordBody: false,
+      // The recorder writes the page's address into the recording itself, at
+      // every full snapshot and on each navigation, where beforeSend never
+      // looks; it passes each of those, and each network request's URL,
+      // through this callback (posthog-js 1.458, lazy recorder).
+      maskCapturedNetworkRequestFn: (request) => ({ ...request, name: sanitizeLocation(request.name) }),
+      // The recorder keeps every attribute of the page, and links carry the
+      // page's own query onward (the calendar's returnTo). Image addresses
+      // keep theirs: they hold rendering parameters, not the page's state.
+      maskAttributeFn: (name, value) => (NAVIGATION_ATTRIBUTE.test(name) ? sanitizeLocation(value) : value),
     },
     // X-POSTHOG-SESSION-ID and X-POSTHOG-DISTINCT-ID on calls to the API
     // only, so a server event and a Sentry report link to this session.

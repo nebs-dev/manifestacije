@@ -16,34 +16,37 @@ export const posthogConfigured = POSTHOG_KEY.startsWith("phc_")
 type AnalyticsUser = { id: number; role: string }
 
 let instance: PostHog | undefined
-let loading: Promise<PostHog | undefined> | undefined
+let download: Promise<PostHog | undefined> | undefined
 let active = false
 let replayAllowed = false
 let recording = false
 let user: AnalyticsUser | null = null
 let identifiedAs: string | null = null
+/** Counts decisions; one that is no longer the latest must not act once its download finishes. */
+let decision = 0
 
-async function load(replay: boolean): Promise<PostHog | undefined> {
-  if (instance) return instance
-  loading ??= import("posthog-js")
-    .then(({ default: posthog }) => {
-      // With replay enabled the SDK starts recording on its own at init, so
-      // a first page that is a password or claim page starts without it;
-      // applyRoute turns it on once the visitor leaves.
-      const startReplay = replay && !isSensitivePath(window.location.pathname)
-      posthog.init(POSTHOG_KEY, posthogConfig({ apiUrl: API_URL, replay: startReplay }))
-      // load() runs only with consent to analytics. An opt-out saved by an
-      // earlier withdrawal would otherwise outlive the visitor's new consent.
-      if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing({ captureEventName: false })
-      recording = startReplay
-      instance = posthog
-      return posthog
-    })
+/** Downloads posthog-js once; starting it is applyConsent's job. */
+function downloadSdk(): Promise<PostHog | undefined> {
+  download ??= import("posthog-js")
+    .then(({ default: posthog }) => posthog)
     .catch(() => {
-      loading = undefined
+      download = undefined
       return undefined
     })
-  return loading
+  return download
+}
+
+function start(posthog: PostHog, replay: boolean) {
+  // With replay enabled the SDK starts recording on its own at init, so a
+  // first page that is a password or claim page starts without it;
+  // applyRoute turns it on once the visitor leaves.
+  const startReplay = replay && !isSensitivePath(window.location.pathname)
+  posthog.init(POSTHOG_KEY, posthogConfig({ apiUrl: API_URL, replay: startReplay }))
+  // start() runs only with consent to analytics. An opt-out saved by an
+  // earlier withdrawal would otherwise outlive the visitor's new consent.
+  if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing({ captureEventName: false })
+  recording = startReplay
+  instance = posthog
 }
 
 /** PostHog's own storage, apart from its record of the opt-out itself. */
@@ -70,6 +73,7 @@ function applyIdentity(posthog: PostHog) {
 /** Starts, adjusts or stops PostHog to match the visitor's decision. */
 export async function applyConsent(consent: ConsentRecord | null): Promise<void> {
   if (!posthogConfigured || typeof window === "undefined") return
+  const current = ++decision
   try {
     if (!consent?.analytics) {
       if (instance && active) {
@@ -84,10 +88,12 @@ export async function applyConsent(consent: ConsentRecord | null): Promise<void>
       replayAllowed = false
       return
     }
-    const wasLoaded = Boolean(instance)
-    const posthog = await load(consent.replay)
-    if (!posthog) return
-    if (wasLoaded && !active) {
+    const posthog = instance ?? (await downloadSdk())
+    // A later decision (a withdrawal while the SDK was downloading, or a
+    // changed choice) has replaced this one, and acts for itself.
+    if (!posthog || current !== decision) return
+    if (!instance) start(posthog, consent.replay)
+    else if (!active) {
       // Consent given again after a withdrawal on this page.
       posthog.reset()
       posthog.opt_in_capturing({ captureEventName: false })

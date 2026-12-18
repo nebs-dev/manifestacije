@@ -22,13 +22,20 @@ const OPEN_PREFERENCES = "mf-privacy-consent-open"
 
 let cachedRaw: string | null | undefined
 let cachedRecord: ConsentRecord | null = null
+/**
+ * A decision this page made but could not store (storage full or blocked),
+ * held as a refusal whatever was chosen: nothing loads on a choice that is
+ * not stored. It holds for this page over whatever storage still says, until
+ * a newer decision is stored, from here or from another tab.
+ */
+let unsaved: ConsentRecord | null = null
 
 function storage(): Storage | undefined {
   try {
     return typeof window === "undefined" ? undefined : window.localStorage
   } catch {
-    // Storage blocked by the browser: no decision can be remembered, so
-    // nothing non-essential ever loads.
+    // Storage blocked by the browser: no decision can be stored, so nothing
+    // non-essential ever loads (see saveConsent).
     return undefined
   }
 }
@@ -47,11 +54,15 @@ function parse(raw: string | null): ConsentRecord | null {
 
 /** The stored decision, or null when the visitor has not decided (or must decide again). */
 export function getConsent(): ConsentRecord | null {
-  const raw = storage()?.getItem(CONSENT_STORAGE_KEY) ?? null
+  let raw: string | null = null
+  try {
+    raw = storage()?.getItem(CONSENT_STORAGE_KEY) ?? null
+  } catch { /* unreadable storage: no stored decision */ }
   if (raw !== cachedRaw) {
     cachedRaw = raw
     cachedRecord = parse(raw)
   }
+  if (unsaved && !(cachedRecord && cachedRecord.decidedAt > unsaved.decidedAt)) return unsaved
   return cachedRecord
 }
 
@@ -62,11 +73,23 @@ export function saveConsent(choices: ConsentChoices, now = new Date()): ConsentR
     decidedAt: now.toISOString(),
     version: CONSENT_VERSION,
   }
+  // Only a browser decides; module state on the server is shared by every request.
+  if (typeof window === "undefined") return record
+  const store = storage()
   try {
-    storage()?.setItem(CONSENT_STORAGE_KEY, JSON.stringify(record))
-  } catch { /* storage full or blocked: the choice still applies to this page */ }
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED))
-  return record
+    if (!store) throw new Error("storage blocked")
+    store.setItem(CONSENT_STORAGE_KEY, JSON.stringify(record))
+    unsaved = null
+  } catch {
+    // Storage full or blocked: a failed write leaves the previous decision
+    // in place, and that may be a "yes". This page holds a refusal (the
+    // banner closes, nothing starts), and the old record goes, so the next
+    // page asks again instead of reading it.
+    unsaved = { ...record, analytics: false, replay: false }
+    try { store?.removeItem(CONSENT_STORAGE_KEY) } catch { /* nothing more can be done */ }
+  }
+  window.dispatchEvent(new Event(CHANGED))
+  return unsaved ?? record
 }
 
 /** Calls back when the decision changes in this tab or another. */

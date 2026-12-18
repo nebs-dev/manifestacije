@@ -1,5 +1,6 @@
 import { recordFailedApiCall } from "@/lib/api-error"
 import { setAnalyticsUser } from "@/lib/posthog/client"
+import { resetSessionCheckCache } from "@/lib/session-check"
 
 export const TOKEN_KEY = "adminToken"
 
@@ -25,6 +26,8 @@ export function clearToken() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem("token")
   setAnalyticsUser(null)
+  // A session check still in flight belongs to the session that just ended.
+  resetSessionCheckCache()
 }
 
 export async function authedFetch(path: string, init?: RequestInit): Promise<Response> {
