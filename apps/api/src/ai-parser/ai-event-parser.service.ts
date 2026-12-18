@@ -108,6 +108,26 @@ type Candidate = ParsedEventCandidate & { _status: "pending" };
 /** Images sent to the provider in a single extraction request. */
 export const MAX_PARSE_IMAGES = 6;
 
+/**
+ * Most events the rule-based text parser (`parseBatch`) reads from one source.
+ * Without a ceiling the size of a pasted or submitted text decided how many
+ * candidates followed, and each one is matched against existing events,
+ * stored in parsedJson and shown as a review card. The AI path is bounded by
+ * its own output budget and asks for at most 50; this sits above that so
+ * ordinary listings are untouched. A longer source keeps its first events in
+ * order (see `splitIntoEventBlocks` for upcoming and past) and every kept
+ * candidate says how many were left out, so nothing is dropped unseen.
+ *
+ * JSON-LD extraction is deliberately not capped: its HTML only ever comes from
+ * a fetch (5 MB cap), never from a request body, and monitored sources read it
+ * unattended before past events are filtered, where a cut would silently drop
+ * upcoming ones.
+ */
+export const MAX_RULE_CANDIDATES = 100;
+
+/** Line starts of an event in the month-heading listing format: "4.7.,", "3.-4.7.,", "3.7.-28.8.,", "Do 5.7.,", "6./2026.". */
+const VISIT_SLAVONIA_EVENT_LINE = /^(?:\d{1,2}\.\d{1,2}\.,|\d{1,2}\.-\d{1,2}\.\d{1,2}\.,|\d{1,2}\.\d{1,2}\.-\d{1,2}\.\d{1,2}\.,|[Dd]o\s+\d{1,2}\.\d{1,2}\.,|\d{1,2}\.\/\d{4}\.)/;
+
 @Injectable()
 export class AiEventParserService {
   private readonly logger = new Logger(AiEventParserService.name);
@@ -576,13 +596,25 @@ export class AiEventParserService {
     const sourceUrl = input.sourceUrl ?? "";
 
     if (this.isVisitSlavoniaStyle(text)) {
-      const result = this.parseVisitSlavoniaLines(text, sourceUrl);
-      return { ...result, candidates: result.candidates.map((c) => this.withFallbackImage(c, htmlImageUrl, sourceUrl)) };
+      const { result, found } = this.parseVisitSlavoniaLines(text, sourceUrl, MAX_RULE_CANDIDATES);
+      const kept = result.candidates.map((c) => this.withFallbackImage(c, htmlImageUrl, sourceUrl));
+      return { ...result, candidates: this.noteLeftOut(kept, found) };
     }
 
-    const blocks = this.splitIntoEventBlocks(text);
+    const { blocks, found } = this.splitIntoEventBlocks(text, MAX_RULE_CANDIDATES);
     const candidates = blocks.map((b) => this.withFallbackImage(this.parseBlock(b, sourceUrl, input.organizerName), htmlImageUrl, sourceUrl));
-    return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates };
+    return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates: this.noteLeftOut(candidates, found) };
+  }
+
+  /**
+   * Tells the editor that a source had more events than were read. On every
+   * card, as fetch and sub-page warnings are: past events are filtered out
+   * after parsing on some paths, and a note on one card would go with it.
+   */
+  private noteLeftOut<T extends ParsedEventCandidate>(kept: T[], found: number): T[] {
+    if (found <= kept.length) return kept;
+    const note = `Izvor sadrži ${found} događaja; automatski je pročitano ${kept.length}. Ostale unesite zasebno.`;
+    return kept.map((candidate) => ({ ...candidate, warnings: [...candidate.warnings, note] }));
   }
 
   async parse(input: { rawText?: string; rawHtml?: string; sourceUrl?: string; organizerName?: string }): Promise<ParsedEvent> {
@@ -1328,13 +1360,24 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     return hasMonthHeading && hasInlineDate;
   }
 
-  private parseVisitSlavoniaLines(text: string, sourceUrl: string): ParsedSourceResult {
+  /**
+   * Parses at most `limit` event lines; past that, lines are only counted
+   * (`found`), by the same line-start shapes `isVisitSlavoniaStyle` accepts,
+   * so a long text costs a scan rather than a parse per line. This format is
+   * an upcoming-events listing, so the first `limit` are the nearest ones.
+   */
+  private parseVisitSlavoniaLines(text: string, sourceUrl: string, limit: number): { result: ParsedSourceResult; found: number } {
     const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
     const candidates: Candidate[] = [];
+    let found = 0;
     let currentYear = Number(zagrebDateKey().slice(0, 4));
     let currentMonth = 0;
 
     for (const line of lines) {
+      if (candidates.length >= limit) {
+        if (VISIT_SLAVONIA_EVENT_LINE.test(line)) found += 1;
+        continue;
+      }
       const heading = this.parseMonthHeading(line);
       if (heading) {
         currentMonth = heading.month;
@@ -1342,10 +1385,13 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         continue;
       }
       const c = this.parseVisitSlavoniaLine(line, currentYear, currentMonth, sourceUrl);
-      if (c) candidates.push(c);
+      if (c) {
+        candidates.push(c);
+        found += 1;
+      }
     }
 
-    return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates };
+    return { result: { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates }, found };
   }
 
   private parseMonthHeading(line: string): { month: number; year: number } | null {
@@ -1505,24 +1551,50 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
 
   // ── Block-based parser (fallback for other formats) ───────────────────────────
 
-  private splitIntoEventBlocks(text: string): string[] {
+  /**
+   * Cuts the text at each full date into blocks of more than 20 characters.
+   * Keeps at most `limit` blocks whose date is today or later and at most
+   * `limit` whose date has passed, in source order, and only counts the rest
+   * (`found` is every block, kept or not). Separate allowances so a programme
+   * that lists past events first cannot fill the ceiling with events that the
+   * organizer and parse-URL paths then drop. A block's date is the full date
+   * it starts at; for "12.6.2027. – 15.6.2027." that is usually the end date,
+   * because the short piece before it is not kept as a block of its own.
+   *
+   * One pass over the matches, with no array of positions: the text decides
+   * how many dates there are, so it must not also decide how much is held or
+   * looped over afterwards.
+   */
+  private splitIntoEventBlocks(text: string, limit: number): { blocks: string[]; found: number } {
     const datePattern = /\b(\d{1,2})\.(\d{1,2})\.(20\d{2})\.?\b/g;
-    const positions: number[] = [];
+    const today = zagrebDateKey();
+    const blocks: string[] = [];
+    const kept = { upcoming: 0, past: 0 };
+    let found = 0;
+    let firstDateAt = -1;
+    let blockStart = -1;
+    let blockIsPast = false;
+    const closeBlock = (end: number) => {
+      const block = text.slice(blockStart, end).trim();
+      if (block.length <= 20) return;
+      found += 1;
+      const allowance = blockIsPast ? "past" : "upcoming";
+      if (kept[allowance] >= limit) return;
+      kept[allowance] += 1;
+      blocks.push(block);
+    };
     let match: RegExpExecArray | null;
     while ((match = datePattern.exec(text)) !== null) {
-      positions.push(match.index);
+      if (blockStart < 0) firstDateAt = match.index;
+      else closeBlock(match.index);
+      blockStart = match.index;
+      const [, day, month, year] = match;
+      blockIsPast = `${year}-${month!.padStart(2, "0")}-${day!.padStart(2, "0")}` < today;
     }
-    if (positions.length < 2) return [text];
-    const spread = positions[positions.length - 1] - positions[0];
-    if (spread < 30) return [text];
-    const blocks: string[] = [];
-    for (let i = 0; i < positions.length; i++) {
-      const start = positions[i];
-      const end = i + 1 < positions.length ? positions[i + 1] : text.length;
-      const block = text.slice(start, end).trim();
-      if (block.length > 20) blocks.push(block);
-    }
-    return blocks.length >= 2 ? blocks : [text];
+    // Fewer than two dates, or all within 30 characters: one event.
+    if (blockStart - firstDateAt < 30) return { blocks: [text], found: 1 };
+    closeBlock(text.length);
+    return blocks.length >= 2 ? { blocks, found } : { blocks: [text], found: 1 };
   }
 
   private parseBlock(block: string, sourceUrl: string, organizerName?: string): Candidate {

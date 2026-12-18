@@ -38,8 +38,9 @@ mean.
 Nobody has to name any of these. Every row except the last fires from its own
 description when the work matches; act on that rather than waiting to be
 asked. That is a model's judgement, not a guarantee: no review of this code is
-guaranteed, because nothing on GitHub reviews a pull request. Only the
-deterministic checks are guaranteed, and those are listed below.
+guaranteed. CodeRabbit comments on pull requests, but only after a push, and
+only once its GitHub App is installed. Only the deterministic checks are
+guaranteed, and those are listed below.
 
 `mattpocock-skills:retro` carries `disable-model-invocation: true`, so the
 Skill tool refuses it: "Ask the user to run /mattpocock-skills:retro
@@ -55,16 +56,18 @@ If the only fix on offer is prose, the finding is not yet understood.
 Issue tracker and domain-doc rules the skills read: `docs/agents/issue-tracker.md`,
 `docs/agents/domain.md`.
 
-### Review happens once, and you are the one who runs it
+### Review happens locally first, and you are the one who runs it
 
-**Nothing reviews a pull request on GitHub.** CI runs only the deterministic
-checks. There was a workflow that posted a review comment; it never once
-succeeded and was removed on 2026-11-26 — why, and what it would take to
-bring it back, is in `docs/agents/automated-review.md`. Do not add another
-one without reading that first.
+On GitHub, CI runs only the deterministic checks, and **CodeRabbit**
+(`.coderabbit.yaml`) comments on each pull request as an independent second
+reviewer. It replaced a Claude review workflow that never once succeeded and
+was removed on 2026-11-26; both stories, and how CodeRabbit is set up, are in
+`docs/agents/automated-review.md`. Read it before changing either.
 
-So the review below is not a second opinion on top of a safety net. It is the
-only review this project gets.
+CodeRabbit sees a change only after it is pushed, so it is never the review
+that decides whether a change is ready. The local review below is: it runs
+before anything leaves the machine. CodeRabbit's findings are then handled as
+**Finishing a change** describes.
 
 **Before `gh pr create`, run `mattpocock-skills:code-review` yourself** —
 against `origin/main` using the merge-base (`git diff origin/main...HEAD`).
@@ -88,7 +91,8 @@ and claim to have reviewed what it did not read. ESLint, the three typechecks
 setup, not from a workflow file in this repo.
 
 **This review is local, it runs before the PR exists, and a human triggers
-it.** Nothing else reviews the code.
+it.** CodeRabbit reviews afterwards, on GitHub; it adds a second opinion and
+replaces nothing here.
 
 ### Writing the PR
 
@@ -115,6 +119,9 @@ real damage before:
 - cache invalidation after a public event changes (`docs/agents/domain.md`
   points at the pieces; the webhook is `apps/web/app/api/revalidate/route.ts`)
 - AI call volume and cost
+- what telemetry sends off the machine (Sentry, Langfuse, PostHog) and the
+  consent that gates the browser's share of it (`apps/web/src/lib/consent.ts`);
+  the Croatian privacy and cookie pages must stay true to the code
 
 ### Working without being asked
 
@@ -169,6 +176,50 @@ end of a change, not after every edit.
 The API's Jest output is truncated by the terminal proxy; use
 `--json --outputFile=<path>` and read the file.
 
+## Finishing a change: local gate, then approval
+
+The table above is for the loop while working. Before a change is handed
+over, committed or proposed for a push, it passes the **local gate**: every
+check below that the change can reach, run on this machine. Remote CI and any
+PR bot (CodeRabbit included) re-confirm a green local gate; they never stand
+in for one, and a push is never the way to get one of them to run.
+
+1. **Self-review the whole diff** — `git diff origin/main...HEAD` plus
+   anything uncommitted — line by line, as a hostile reviewer would. Then the
+   two-axis `mattpocock-skills:code-review` described above.
+2. **Run the local gate.** It mirrors `.github/workflows/ci.yml` job for job;
+   read that file for the exact commands and the build's env values:
+   - ESLint (web) and the three typechecks (api, web, e2e)
+   - `pnpm --filter api test` and `pnpm --filter web test`
+   - the opt-in PostgreSQL suites (`*.integration.spec.ts`, skipped unless
+     `REVISION_TEST_DATABASE_URL` names a hand-started `127.0.0.1:5442/revision_qa`)
+     when the change reaches the services or controllers they load
+   - `pnpm e2e` (all projects; it applies every migration to the disposable
+     E2E database, which is the migration check)
+   - a schema change: also `pnpm --filter api exec prisma validate` and
+     `pnpm --filter api exec prisma migrate diff --exit-code --from-migrations
+     prisma/migrations --to-schema-datamodel prisma/schema.prisma
+     --shadow-database-url <url>` exiting 0 (no drift). Prisma wipes the
+     shadow database, so the URL names a scratch database created for it on
+     the E2E container (5443) — never `e2e_qa` mid-run, never a real one
+   - the production builds: `pnpm --filter api build` and
+     `pnpm --filter web build`
+3. **A red check is fixed at its cause**, then the affected checks run again,
+   then the whole gate once more. Tests and checks keep their full strength:
+   a test changes only when the behaviour it pins changed on purpose, and the
+   gate is never shortened with `.skip`/`.only`, a lowered threshold,
+   `--no-verify`, `continue-on-error`, an `eslint-disable` or a `@ts-*`
+   suppression added to get green.
+4. **Commit locally once the gate is green.** Each commit is a verified state.
+5. **Stop at the boundary of the machine.** Pushing, creating or updating a
+   PR, merging and deploying each need the user's explicit approval for that
+   action, in the current turn. Earlier approval does not carry over.
+
+**CodeRabbit findings** are a reviewer's opinion, not orders. Check each one
+against the code and decide it on its merits; batch every finding you accept
+into one fix, put that fix through the whole local gate, and push it only with
+approval. A finding you reject gets a one-line reason in the reply.
+
 ## Browser work: two different tools
 
 - **`e2e/specs/*.spec.ts` — committed, deterministic, and the CI gate.** Every
@@ -189,6 +240,10 @@ run, say which and why — a web change with the Vitest suite unrun is a fact th
 reader needs, not a detail to leave out. Never describe a path as verified
 because its unit tests pass; say which layer was exercised.
 
+Every handover ends with: each check of the local gate and its result, each
+failed or unrun check and why, the remaining blockers, the commit hashes made,
+and the working tree as `git status --short` shows it.
+
 ## Boundaries
 
 - Never point a local or test process at the production database, and never run
@@ -199,4 +254,5 @@ because its unit tests pass; say which layer was exercised.
   variables that are already set, so any test runner must set them explicitly;
   `EMAIL_DELIVERY_MODE` is `resend` there, which means a careless local run
   sends real mail.
-- Commit and push only when asked.
+- Commit locally only after the local gate is green; push, open or update a
+  PR, merge or deploy only on explicit approval — see **Finishing a change**.

@@ -60,6 +60,46 @@ describe("normalizeSafeHttpUrl", () => {
     }
   });
 
+  // CodeQL js/polynomial-redos (alert #1): the mailto pattern backtracked
+  // quadratically, and an organizer's ticketUrl reaches it. A 100 000-character
+  // value took about five seconds of blocked event loop; the 10 MB body limit
+  // allowed hours.
+  it("checks a mailto link in time linear in its length", () => {
+    const hostile = "mailto:!@!." + "!.".repeat(50_000) + "@";
+    const started = performance.now();
+    expect(normalizeSafeHttpUrl(hostile, { allowContactLinks: true })).toBeNull();
+    expect(performance.now() - started).toBeLessThan(500);
+  }, 30_000);
+
+  it("accepts exactly the mailto links the previous pattern accepted", () => {
+    // The pattern as it stood, kept here as the specification: one "@", no
+    // whitespace or <>"'/ anywhere, and a domain with a dot that is neither
+    // its first nor its last character. Only short inputs, where it is fast.
+    const previous = /^mailto:[^\s<>"'@/]+@[^\s<>"'@/]+\.[^\s<>"'@/]+$/i;
+    const alphabet = ["a", ".", "@", "/", " ", "<", "\u00a0", "?", "Ž"];
+    // Every string of up to five characters over that alphabet.
+    let level = [""];
+    const tails = [""];
+    for (let length = 1; length <= 5; length += 1) {
+      level = level.flatMap((tail) => alphabet.map((ch) => tail + ch));
+      tails.push(...level);
+    }
+    const mismatches: string[] = [];
+    let accepted = 0;
+    for (const prefix of ["mailto:", "MAILTO:", "MailTo:"]) {
+      for (const tail of tails) {
+        const value = prefix + tail;
+        const trimmed = value.trim();
+        const expected = previous.test(trimmed) ? trimmed : null;
+        if (expected) accepted += 1;
+        if (normalizeSafeHttpUrl(value, { allowContactLinks: true }) !== expected) mismatches.push(JSON.stringify(value));
+      }
+    }
+    expect(mismatches.slice(0, 10)).toEqual([]);
+    // The comparison covers both sides of the rule, not only rejections.
+    expect(accepted).toBeGreaterThan(100);
+  });
+
   it("leaves blank values alone so they keep their 'clear field' meaning", () => {
     expect(requireSafeHttpUrl("", "ticketUrl")).toBe("");
     expect(requireSafeHttpUrl(null, "sourceUrl")).toBeNull();

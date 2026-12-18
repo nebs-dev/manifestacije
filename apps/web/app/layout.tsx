@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import type { Viewport } from "next";
 import { Suspense } from "react";
-import { PublicAnalytics } from "@/components/auth/public-analytics";
+import { PrivacyTools } from "@/components/privacy/privacy-tools";
 import { RouteProgress } from "@/components/route-progress";
 import "./globals.css";
 import { DEFAULT_OG_IMAGE, DEFAULT_OG_IMAGE_META } from "@/lib/seo-images";
@@ -70,7 +70,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <RouteProgress />
         </Suspense>
         {children}
-        {gaId && <Suspense fallback={null}><PublicAnalytics gaId={gaId} /></Suspense>}
+        <Suspense fallback={null}><PrivacyTools gaId={gaId} /></Suspense>
       </body>
     </html>
   );

@@ -2,7 +2,7 @@ import { propagateAttributes, startObservation } from "@langfuse/tracing";
 import type { LangfuseGeneration } from "@langfuse/tracing";
 import { langfuseCapturesContent, langfuseEnabled } from "./langfuse";
 import { redactDeep, redactString } from "./redact";
-import { currentRequestId, setLangfuseTraceId } from "./request-context";
+import { currentRequestContext, currentRequestId, setLangfuseTraceId } from "./request-context";
 
 /** What a caller of the extractor says about itself, for traces only. */
 export type UsageInfo = {
@@ -111,7 +111,10 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
   try {
     const operation = start.telemetry?.operation ?? `ai.extract.${start.inputKind}`;
     const requestId = currentRequestId();
-    const ids = cleanIds(start.telemetry?.ids);
+    // The browser's PostHog session (present only after analytics consent):
+    // from the trace an engineer can open the editor's session replay.
+    const posthogSessionId = currentRequestContext()?.posthogSessionId;
+    const ids = { ...cleanIds(start.telemetry?.ids), ...(posthogSessionId ? { posthogSessionId } : {}) };
     const capture = langfuseCapturesContent();
     const generation: LangfuseGeneration = propagateAttributes(
       {

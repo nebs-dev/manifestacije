@@ -43,6 +43,7 @@
     "class-validator": "^0.14.1",
     "dotenv": "^17.4.2",
     "express": "4.22.1",
+    "posthog-node": "6.9.0",
     "reflect-metadata": "^0.2.2",
     "resend": "^6.17.2",
     "rxjs": "^7.8.1",

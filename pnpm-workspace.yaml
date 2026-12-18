@@ -17,6 +17,9 @@ allowBuilds:
   "@nestjs/core": true
   "@prisma/client": true
   "@prisma/engines": true
+  # posthog-js depends on core-js, whose postinstall only prints a funding
+  # banner. Nothing to build, so it stays off.
+  "core-js": false
   "esbuild": true
   "prisma": true
   "unrs-resolver": true

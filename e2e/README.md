@@ -1,8 +1,9 @@
 # End-to-end suite
 
 Playwright against the real web app, the real API and a disposable PostgreSQL.
-The only thing stubbed is Anthropic (and the geocoder, at the proxy route that
-is its single caller). Nothing in here can reach production, send an e-mail, or
+The only things stubbed are Anthropic (and the geocoder, at the proxy route that
+is its single caller) and PostHog, answered in the browser at the web app's
+`/ingest` proxy (`answerPosthog` in `support/fixtures.ts`). Nothing in here can reach production, send an e-mail, or
 spend a token.
 
 ## Commands

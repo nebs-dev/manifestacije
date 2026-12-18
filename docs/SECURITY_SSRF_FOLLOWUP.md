@@ -19,6 +19,23 @@ only go to an address the guard already approved. Nothing else about the
 transport changed: it is still `fetch`, still manual redirects with each hop
 re-checked, still the same response cap and time budget.
 
+Until 18 December 2026 that was true of `safeFetch` only. `politeFetch`
+(`monitored-sources/source-fetch.ts`), which every monitored-source check uses
+and which also fetches the sub-page and API URLs those checks find inside the
+pages they read, ran the same check and then a plain `fetch` — so on that path
+the name was still resolved twice. It now goes through `safeFetch`'s transport
+(`safeFetchFollowingRedirects`, which also reports the final URL), and
+`apps/api/test/source-fetch.spec.ts` proves the connection uses the approved
+address: a name that only the guard's resolver can answer still reaches the
+test server. Its timeout is now one 12-second budget for the whole call,
+every redirect hop and the body included, instead of 12 seconds per hop.
+
+`safeFetch` itself used to stop its timer once headers arrived, so a source
+that answered at once and then sent a byte at a time could hold any caller
+open for as long as it kept sending. The timer now runs until the body has
+been read; `source-fetch.spec.ts` covers it with a server that drips a byte
+every half second.
+
 `apps/api/test/ssrf-pinning.spec.ts` proves it against a hostile resolver —
 one that answers with a public address the first time, so the check passes,
 and a loopback address every time after, which is what a rebinding attack
@@ -51,7 +68,11 @@ the point of having it.
 - **Pinning follows the guard, not the other way round.** If
   `assertPublicHttpUrl` ever returns an address it should not have, the
   connection goes there. The address classifier is what keeps that honest, and
-  it has its own tests.
+  it has its own tests. On 18 December 2026 it learned IPv4-translated
+  addresses (`::ffff:0:a.b.c.d`), local-use NAT64 (`64:ff9b:1::/48`), Teredo,
+  site-local, the discard prefix and the IPv4/IPv6 documentation ranges, and
+  stopped refusing all of `192.0.0.0/16` when only `192.0.0.0/24` is reserved
+  — the wider check had been refusing WordPress.com (`192.0.78.0/24`).
 - **A host that is legitimately multi-homed** is pinned to the first validated
   address for the whole call, including across redirects to the same host.
   That is a small availability trade, not a correctness problem: every address

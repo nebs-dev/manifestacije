@@ -5,6 +5,7 @@ import * as Sentry from "@sentry/nestjs";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
 import { initLangfuse, resetLangfuseForTests } from "../src/observability/langfuse";
 import { initSentry } from "../src/observability/sentry";
+import { initPosthog, resetPosthogForTests } from "../src/observability/posthog";
 
 describe("HealthController", () => {
   let controller: HealthController;
@@ -47,12 +48,13 @@ describe("HealthController", () => {
   });
 
   describe("observability", () => {
-    const keys = ["SENTRY_DSN", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL", "LANGFUSE_CAPTURE_CONTENT"] as const;
+    const keys = ["SENTRY_DSN", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL", "LANGFUSE_CAPTURE_CONTENT", "POSTHOG_PROJECT_API_KEY", "POSTHOG_HOST"] as const;
     const saved: Partial<Record<(typeof keys)[number], string | undefined>> = {};
     beforeEach(() => { for (const key of keys) { saved[key] = process.env[key]; delete process.env[key]; } });
     afterEach(async () => {
       jest.restoreAllMocks();
       resetLangfuseForTests();
+      await resetPosthogForTests();
       await Sentry.close(0);
       for (const key of keys) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; }
     });
@@ -60,18 +62,22 @@ describe("HealthController", () => {
     it("reports both integrations off, and content capture off, when nothing is configured", async () => {
       initSentry();
       initLangfuse(new InMemorySpanExporter());
-      expect((await controller.health()).observability).toEqual({ errorTracking: "off", aiTracing: "off", aiContentCapture: false });
+      initPosthog();
+      expect((await controller.health()).observability).toEqual({ errorTracking: "off", aiTracing: "off", aiContentCapture: false, productAnalytics: "off" });
     });
 
     it("reports both integrations on without exposing any key, DSN or host", async () => {
       process.env.SENTRY_DSN = "https://publickey@127.0.0.1:9/1";
       process.env.LANGFUSE_PUBLIC_KEY = "pk-lf-health-test";
       process.env.LANGFUSE_SECRET_KEY = "sk-lf-health-test";
+      process.env.POSTHOG_PROJECT_API_KEY = "phc_health_test";
+      process.env.POSTHOG_HOST = "http://127.0.0.1:9";
       initSentry();
       initLangfuse(new InMemorySpanExporter());
+      initPosthog();
       const result = await controller.health();
-      expect(result.observability).toEqual({ errorTracking: "on", aiTracing: "on", aiContentCapture: false });
-      expect(JSON.stringify(result)).not.toMatch(/publickey|127\.0\.0\.1|pk-lf|sk-lf/);
+      expect(result.observability).toEqual({ errorTracking: "on", aiTracing: "on", aiContentCapture: false, productAnalytics: "on" });
+      expect(JSON.stringify(result)).not.toMatch(/publickey|127\.0\.0\.1|pk-lf|sk-lf|phc_/);
     });
 
     it("reports a Langfuse configured with only one of its two keys as misconfigured, not silently off", async () => {
