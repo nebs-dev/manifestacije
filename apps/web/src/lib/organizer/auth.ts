@@ -1,4 +1,5 @@
 import { resetSessionCheckCache } from "@/lib/session-check"
+import { setAnalyticsUser } from "@/lib/posthog/client"
 
 export const ORG_TOKEN_KEY = "orgToken"
 export const ORG_USER_KEY = "orgUser"
@@ -44,6 +45,7 @@ export function storeOrganizerSession(token: string, user?: OrganizerSessionUser
 export function clearOrganizerSession() {
   localStorage.removeItem(ORG_TOKEN_KEY)
   localStorage.removeItem(ORG_USER_KEY)
+  setAnalyticsUser(null)
   resetSessionCheckCache()
   window.dispatchEvent(new Event(SESSION_CHANGED))
 }

@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { SiteHeader } from "@/components/public/site-header"
 import { SiteFooter } from "@/components/public/site-footer"
 import { WEB_URL } from "@/lib/public-api"
+import { ConsentPreferencesButton } from "@/components/privacy/consent-preferences-button"
 
 export const metadata: Metadata = {
   title: "Politika privatnosti — Manifestacije",
@@ -15,7 +16,7 @@ export default function PravilaPrivatnostiPage() {
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
         <h1 className="font-heading text-3xl font-bold text-foreground">Politika privatnosti</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 1. srpnja 2026.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 18. prosinca 2026.</p>
 
         <div className="prose prose-neutral mt-10 max-w-none dark:prose-invert">
 
@@ -52,6 +53,29 @@ export default function PravilaPrivatnostiPage() {
             eventualno objavljivanje događaja.
           </p>
 
+          <h3>d) Dijagnostika uredničkih alata</h3>
+          <p>
+            Kada urednik ili organizator radi u administraciji (stvara, uređuje, šalje, odobrava ili
+            objavljuje događaj, učitava sliku ili šalje izvor na automatsku obradu), poslužitelj bilježi
+            vrstu radnje, je li uspjela, koliko je trajala, vrstu eventualne greške te interne brojčane
+            oznake (korisnika, uloge, događaja, izvora). Uz same radnje ne bilježimo sadržaj: naslove,
+            opise, poslani tekst, slike, e-mail adrese ni imena. Kad nastane greška, bilježi se i njezina
+            poruka, iz koje prije slanja uklanjamo e-mail adrese, brojeve telefona i pristupne ključeve;
+            poruke grešaka baze podataka ne šaljemo. Takva poruka ipak može sadržavati dio upisanog
+            teksta, primjerice naslov događaja. Ti se zapisi koriste isključivo za pronalaženje i
+            otklanjanje grešaka.
+          </p>
+
+          <h3>e) Analitika i snimanje sesija (samo uz privolu)</h3>
+          <p>
+            Ako na to pristanete, preglednik šalje podatke o korištenju stranice i greškama (PostHog,
+            Google Analytics), a uz zasebnu privolu i snimku kretanja po stranici (PostHog). U snimkama su
+            svi unosi u obrasce prikriveni, a adrese e-pošte i brojevi telefona uklonjeni; stranice za
+            promjenu lozinke i preuzimanje profila ne snimaju se niti se s njih išta šalje. Iz adresa
+            stranica koje šalje PostHog uklanjamo parametre upita, u kojima mogu biti tokeni. Privolu možete povući u bilo
+            kojem trenutku putem „Postavke kolačića”.
+          </p>
+
           <h2>3. Svrha i pravna osnova obrade</h2>
           <table>
             <thead>
@@ -73,6 +97,22 @@ export default function PravilaPrivatnostiPage() {
                 <td>Sigurnost i dijagnostika</td>
                 <td>Legitimni interes (čl. 6. st. 1. f)</td>
               </tr>
+              <tr>
+                <td>Dijagnostika uredničkih alata na poslužitelju i praćenje grešaka (PostHog, Sentry)</td>
+                <td>
+                  Legitimni interes (čl. 6. st. 1. f): da alati za objavu događaja rade ispravno. Bilježe
+                  se interne oznake, vrste radnji i ishodi te poruke grešaka bez e-mail adresa, telefona i
+                  ključeva, bez pristupa vašem uređaju.
+                </td>
+              </tr>
+              <tr>
+                <td>Analitika i dijagnostika u pregledniku (PostHog, Google Analytics)</td>
+                <td>Privola (čl. 6. st. 1. a), koju možete povući u bilo kojem trenutku</td>
+              </tr>
+              <tr>
+                <td>Snimanje sesija (PostHog)</td>
+                <td>Zasebna privola (čl. 6. st. 1. a), koju možete povući u bilo kojem trenutku</td>
+              </tr>
             </tbody>
           </table>
 
@@ -88,14 +128,22 @@ export default function PravilaPrivatnostiPage() {
               vezani su ugovorom o obradi podataka.
             </li>
             <li>
+              <strong>Dijagnostika i praćenje grešaka</strong> — PostHog (podaci se pohranjuju u EU),
+              Sentry te Langfuse (EU) za praćenje automatske obrade izvora događaja.
+            </li>
+            <li>
+              <strong>Analitika uz privolu</strong> — Google Analytics, samo ako ste na to pristali.
+            </li>
+            <li>
               <strong>Nadležna tijela</strong> — jedino ako to zahtijeva zakon ili rješenje suda.
             </li>
           </ul>
 
           <h2>5. Kolačići (cookies)</h2>
           <p>
-            Platforma koristi isključivo tehničke kolačiće nužne za funkcioniranje (npr. sesija
-            prijavljenog organizatora). Trenutno ne koristimo kolačiće za praćenje ni oglašavanje.
+            Nužne kolačiće i lokalnu pohranu (prijava, pamćenje vaše odluke o kolačićima) koristimo
+            uvijek. Analitiku i snimanje sesija uključujemo samo uz vašu privolu, svaku zasebno, i
+            nijedan od tih alata ne učitava se prije vaše odluke. Kolačiće za oglašavanje ne koristimo.
             Više informacija u{" "}
             <a href="/kolacici">Obavijesti o kolačićima</a>.
           </p>
@@ -103,6 +151,8 @@ export default function PravilaPrivatnostiPage() {
           <h2>6. Pohrana i brisanje podataka</h2>
           <ul>
             <li>Tehnički zapisi poslužitelja: 30 dana.</li>
+            <li>Snimke sesija (uz privolu): do 30 dana.</li>
+            <li>Zapisi radnji i grešaka u alatima za dijagnostiku: do 12 mjeseci.</li>
             <li>Podaci računa organizatora: čuvaju se dok je račun aktivan. Na zahtjev brišemo račun i sve vezane osobne podatke u roku od 30 dana.</li>
             <li>Objavljeni događaji mogu ostati vidljivi kao arhiva kulturnih zbivanja i nakon brisanja računa, ali bez osobnih podataka autora.</li>
           </ul>
@@ -115,8 +165,14 @@ export default function PravilaPrivatnostiPage() {
             <li>brisanja podataka („pravo na zaborav”);</li>
             <li>ograničenja obrade;</li>
             <li>prigovora na obradu;</li>
-            <li>prenosivosti podataka.</li>
+            <li>prenosivosti podataka;</li>
+            <li>povlačenja privole u bilo kojem trenutku, bez utjecaja na zakonitost obrade prije povlačenja.</li>
           </ul>
+          <p>
+            Privolu za analitiku i snimanje sesija povlačite sami, bez zahtjeva:{" "}
+            <ConsentPreferencesButton className="underline underline-offset-2" />. Nakon povlačenja alati
+            se zaustavljaju, a njihovi podaci brišu se iz vašeg preglednika.
+          </p>
           <p>
             Zahtjev pošaljite na{" "}
             <a href="mailto:info@manifestacije.hr">info@manifestacije.hr</a>. Odgovaramo u roku od

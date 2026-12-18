@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { LogOut, Bell, Menu } from "lucide-react"
+import { LogOut, Bell, Menu, Cookie } from "lucide-react"
+import { openConsentPreferences } from "@/lib/consent"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 
@@ -72,6 +73,10 @@ export function AdminTopbar({ user, menuOpen, onOpenMenu, menuButtonRef }: { use
             <span className="hidden text-sm font-medium sm:inline">{displayName}</span>
           </div>
         )}
+
+        <Button variant="ghost" size="icon" aria-label="Postavke kolačića" title="Postavke kolačića" onClick={openConsentPreferences}>
+          <Cookie className="size-4" />
+        </Button>
 
         <Button variant="ghost" size="icon" aria-label="Odjava" onClick={logout}>
           <LogOut className="size-4" />

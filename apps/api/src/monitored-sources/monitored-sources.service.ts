@@ -37,6 +37,7 @@ const termIdentity = (scope: string, titleKey: string, city: string | null | und
 };
 import { CreateMonitoredSourceDto, UpdateMonitoredSourceDto } from "./monitored-sources.dto";
 import { isExpectedError, reportError } from "../observability/report";
+import { captureServerEvent } from "../observability/posthog";
 import { runWithRequestContext } from "../observability/request-context";
 import { randomUUID } from "node:crypto";
 
@@ -148,7 +149,7 @@ export class MonitoredSourcesService {
     await this.get(id);
     const claimed = await this.claim(id);
     if (!claimed) throw new NotFoundException("Source is already being checked");
-    return this.checkClaimedSource(claimed);
+    return this.checkClaimedSource(claimed, "manual");
   }
 
   // Cron entrypoint — every 5 minutes, pick up whatever is due. The interval
@@ -213,10 +214,13 @@ export class MonitoredSourcesService {
     return this.prisma.monitoredSource.findUniqueOrThrow({ where: { id } });
   }
 
-  private async checkClaimedSource(source: NonNullable<Awaited<ReturnType<MonitoredSourcesService["claim"]>>>) {
+  private async checkClaimedSource(source: NonNullable<Awaited<ReturnType<MonitoredSourcesService["claim"]>>>, trigger: "cron" | "manual" = "cron") {
     const job = await this.prisma.ingestionJob.create({
       data: { type: "SOURCE_CHECK", status: "RUNNING", payload: { monitoredSourceId: source.id, sourceType: source.sourceType, url: source.url } },
     });
+    const started = Date.now();
+    // One PostHog event per check, whatever its outcome: counts and IDs only.
+    let summary: Record<string, unknown> = { outcome: "failed" };
 
     try {
       const result = await politeFetch(source.url, { etag: source.etag, lastModified: source.lastModified });
@@ -224,12 +228,14 @@ export class MonitoredSourcesService {
       if (result.outcome === "error") {
         await this.recordFailure(source.id, result.error, "httpStatus" in result ? result.httpStatus : undefined);
         await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "FAILED", error: result.error } });
+        summary = { outcome: "fetch_failed", http_status: "httpStatus" in result ? result.httpStatus : undefined };
         return;
       }
 
       if (result.outcome === "not-modified") {
         await this.recordSuccess(source.id, { status: "UNCHANGED", httpStatus: 304 });
         await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "DONE", result: { outcome: "not-modified" } } });
+        summary = { outcome: "not_modified", http_status: 304 };
         return;
       }
 
@@ -251,6 +257,7 @@ export class MonitoredSourcesService {
       if (fingerprint === source.contentFingerprint && !stale) {
         await this.recordSuccess(source.id, { status: "UNCHANGED", httpStatus: result.httpStatus, etag: result.etag, lastModified: result.lastModified, contentHash, fingerprint });
         await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "DONE", result: { outcome: "unchanged", reason: "fingerprint" } } });
+        summary = { outcome: "unchanged", http_status: result.httpStatus };
         return;
       }
 
@@ -260,6 +267,16 @@ export class MonitoredSourcesService {
 
       await this.recordSuccess(source.id, { status: "OK", httpStatus: result.httpStatus, etag: result.etag, lastModified: result.lastModified, contentHash, fingerprint, fullParse: true });
       await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "DONE", result: outcome } });
+      summary = {
+        outcome: "processed",
+        http_status: result.httpStatus,
+        items_found: outcome.itemsFound,
+        items_new: outcome.itemsNew,
+        candidates_found: outcome.candidatesFound,
+        candidates_created: outcome.candidatesCreated,
+        candidates_skipped: outcome.candidatesSkipped,
+        event_source_id: outcome.eventSourceId,
+      };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // First failure of a streak only: a broken source is retried every few
@@ -270,6 +287,15 @@ export class MonitoredSourcesService {
       await this.recordFailure(source.id, message);
       await this.prisma.ingestionJob.update({ where: { id: job.id }, data: { status: "FAILED", error: message } }).catch(() => undefined);
     } finally {
+      captureServerEvent("ingestion_check", {
+        ...summary,
+        trigger,
+        duration_ms: Date.now() - started,
+        monitored_source_id: source.id,
+        ingestion_job_id: job.id,
+        source_type: source.sourceType,
+        failures_before_check: source.consecutiveFailures,
+      });
       await this.prisma.monitoredSource.update({ where: { id: source.id }, data: { checkingSince: null } });
     }
   }

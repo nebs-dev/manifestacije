@@ -7,6 +7,8 @@ import { AuthUser } from "../auth/auth.types";
 import { UploadsService } from "../admin/uploads.service";
 import { OrganizerEventDto, OrganizerProfileDto, SubmitSourceDto } from "./organizer.dto";
 import { OrganizerService } from "./organizer.service";
+import { TrackWorkflow } from "../observability/workflow-events";
+import { imageUpload, organizerChannel, sourceInput, sourceResult } from "../observability/workflow-descriptions";
 
 /** The organizer every request acts for. Never read from the body, and never
  *  null: an ORGANIZER user whose organizer link is missing (e.g. the
@@ -47,26 +49,31 @@ export class OrganizerController {
   }
 
   @Post("events")
+  @TrackWorkflow("event_submitted", { describe: organizerChannel })
   createEvent(@CurrentUser() user: AuthUser, @Body() dto: OrganizerEventDto) {
     return this.organizer.createEvent(requireOrganizerId(user), dto, user.email, user.id);
   }
 
   @Put("events/:id")
+  @TrackWorkflow("event_updated", { describe: organizerChannel })
   updateEvent(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: OrganizerEventDto) {
     return this.organizer.updateEvent(requireOrganizerId(user), Number(id), dto, user.id);
   }
 
   @Delete("events/:id")
+  @TrackWorkflow("event_deleted", { describe: organizerChannel })
   deleteEvent(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.organizer.deleteEvent(requireOrganizerId(user), Number(id), user.id);
   }
 
   @Post("events/submit-url")
+  @TrackWorkflow("source_submitted", { describe: (req) => ({ ...organizerChannel(), ...sourceInput(req) }), describeResult: sourceResult })
   submitSource(@CurrentUser() user: AuthUser, @Body() dto: SubmitSourceDto) {
     return this.organizer.submitSource(requireOrganizerId(user), dto, user.email, user.id);
   }
 
   @Post("uploads/event-image")
+  @TrackWorkflow("image_uploaded", { describe: (req) => ({ ...organizerChannel(), ...imageUpload(req), kind: "event_image" }) })
   @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 5 * 1024 * 1024 } }))
   uploadEventImage(@CurrentUser() user: AuthUser, @UploadedFile() file: unknown) {
     requireOrganizerId(user);

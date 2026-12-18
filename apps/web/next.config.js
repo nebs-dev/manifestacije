@@ -28,6 +28,12 @@ const regionAliasRedirects = Object.entries(REGION_SLUG_ALIASES).flatMap(([alias
 
 const { withSentryConfig } = require("@sentry/nextjs/config");
 
+// PostHog goes through the site's own origin (/ingest), as PostHog
+// recommends: editors' ad blockers would otherwise drop exactly the sessions
+// being diagnosed. Only the browser SDK uses it, and only after consent.
+const POSTHOG_INGEST_HOST = process.env.POSTHOG_PROXY_INGEST_HOST || "https://eu.i.posthog.com";
+const POSTHOG_ASSETS_HOST = process.env.POSTHOG_PROXY_ASSETS_HOST || "https://eu-assets.i.posthog.com";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // Next 14 only runs instrumentation.ts (Sentry's server/edge init) behind this flag.
@@ -37,6 +43,18 @@ const nextConfig = {
   // `.next` and the next `pnpm dev` would rebuild from scratch. Unset
   // everywhere else, which keeps the default.
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  // PostHog's API paths end in a slash, which Next would otherwise redirect
+  // away and break the proxy. The flag is global, so the usual 308 from
+  // "/path/" to "/path" is restored below for everything but /ingest:
+  // without it every page would answer on two URLs.
+  skipTrailingSlashRedirect: true,
+  async rewrites() {
+    return [
+      { source: "/ingest/static/:path*", destination: `${POSTHOG_ASSETS_HOST}/static/:path*` },
+      { source: "/ingest/array/:path*", destination: `${POSTHOG_ASSETS_HOST}/array/:path*` },
+      { source: "/ingest/:path*", destination: `${POSTHOG_INGEST_HOST}/:path*` },
+    ];
+  },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "res.cloudinary.com" },
@@ -61,6 +79,7 @@ const nextConfig = {
       { source: "/index", destination: "/", permanent: true },
       { source: "/index.html", destination: "/", permanent: true },
       { source: "/kamo-za-vikend", destination: "/ovaj-vikend", permanent: true },
+      { source: "/:path((?!ingest/).+)/", destination: "/:path", permanent: true },
       ...regionAliasRedirects,
     ];
   },

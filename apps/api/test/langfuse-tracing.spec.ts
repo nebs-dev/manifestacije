@@ -189,6 +189,21 @@ describe("AI extraction traces sent to Langfuse", () => {
     }
   });
 
+  it("records the editor's PostHog session on the trace, so the AI call links to the session replay", async () => {
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl);
+      const session = "01931c4f-2b6e-7c3a-9f00-0123456789ab";
+      await runWithRequestContext("req-test-2", () => extract(), { posthogSessionId: session });
+      await flushLangfuse();
+      const [span] = spans.getFinishedSpans();
+      expect(JSON.stringify(span.attributes)).toContain(session);
+      expect(exported()).toContain("posthogSessionId");
+    } finally {
+      await langfuse.close();
+    }
+  });
+
   it("marks a call that fell back from structured outputs", async () => {
     const langfuse = await fakeLangfuse();
     try {

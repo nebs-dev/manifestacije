@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation"
 import { useOrganizerAuth } from "@/hooks/use-organizer-auth"
 import { SESSION_UNAVAILABLE_MESSAGE } from "@/lib/session-check"
 import { Button } from "@/components/ui/button"
-import { CalendarPlus, List, LogOut, Link2 } from "lucide-react"
+import { CalendarPlus, List, LogOut, Link2, Cookie } from "lucide-react"
+import { openConsentPreferences } from "@/lib/consent"
 
 const PUBLIC_PATHS = ["/organizer/login", "/organizer/register"]
 
@@ -56,6 +57,9 @@ export function OrganizerShell({ children }: { children: React.ReactNode }) {
           </nav>
           <div className="flex items-center gap-3">
             {user && <span className="hidden text-xs text-muted-foreground sm:block">{user.email}</span>}
+            <Button variant="ghost" size="icon" aria-label="Postavke kolačića" title="Postavke kolačića" onClick={openConsentPreferences}>
+              <Cookie className="size-4" />
+            </Button>
             <Button variant="ghost" size="sm" onClick={logout} className="gap-1.5">
               <LogOut className="size-4" />Odjava
             </Button>

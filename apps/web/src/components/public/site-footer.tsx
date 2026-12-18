@@ -1,6 +1,7 @@
 import Image from "next/image"
 import Link from "next/link"
 import { categories } from "@/lib/data"
+import { ConsentPreferencesButton } from "@/components/privacy/consent-preferences-button"
 
 export function SiteFooter() {
   return (
@@ -111,6 +112,7 @@ export function SiteFooter() {
             <Link href="/pravila-privatnosti" className="hover:text-ink-foreground/80 transition-colors">Privatnost</Link>
             <Link href="/uvjeti-koristenja" className="hover:text-ink-foreground/80 transition-colors">Uvjeti</Link>
             <Link href="/kolacici" className="hover:text-ink-foreground/80 transition-colors">Kolačići</Link>
+            <ConsentPreferencesButton className="hover:text-ink-foreground/80 transition-colors" />
           </div>
         </div>
       </div>

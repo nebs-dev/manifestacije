@@ -344,6 +344,86 @@ Known limits of the comparison:
    source from text in the admin; the trace appearing under Tracing within a
    minute, named `admin.manual_source`, is the proof of delivery.
 
+## Product diagnostics (PostHog)
+
+PostHog is here to answer one question: **what went wrong for an editor?**
+Not marketing. It gets three kinds of record, all in one PostHog project on
+**PostHog Cloud EU**:
+
+- **Editor workflow events from the API**, under legitimate interest
+  (GDPR Art. 6(1)(f)): event created, edited, submitted, approved, rejected,
+  published, archived, deleted; image uploaded; source parsed or re-parsed;
+  candidate turned into an event; revision approved or rejected; each
+  monitored-source check (`ingestion_check`). Each carries the outcome
+  (`success` / `failure`), duration, route, internal IDs (`target_id`,
+  `result_id`, `ingestion_job_id`…), counts, the failing field names of a
+  validation error, the HTTP status and error class — never a title, a
+  description, submitted text, an e-mail address or a file. The person is
+  `user:<internal id>` with only their role as a property.
+- **Server errors** (`$exception`) through the same `reportError` sink that
+  feeds Sentry, rate-limited the same way: class, a redacted message (none for
+  Prisma), a stack of frames only.
+- **Browser analytics, errors and session replay — only after consent**, from
+  the banner (`mf_privacy_consent` in localStorage). Replay is a separate
+  choice. Pageview URLs lose their query string and fragment; nothing at all
+  is sent from password-reset or claim pages; replay masks every input, runs
+  all other text through the same redaction as Sentry, and on pages that list
+  people (users, organizers, claims, e-mail deliveries) masks all text. Withdrawal stops the SDK and deletes what it stored.
+
+**Correlation.** After consent, the browser adds `X-POSTHOG-SESSION-ID` to
+calls to the API (`tracing_headers`). The API validates it as a UUID and puts
+it on that request's PostHog events, on the Sentry tag `posthog_session_id`
+and on the Langfuse trace's metadata; each PostHog event also carries
+`request_id` and, for AI work, `langfuse_trace_id`. So one replay leads to the
+server events, the error and the AI trace of the same moment. A header never
+decides who the user is: `user:<id>` comes from the verified JWT only, and a
+signed-out request is linked to the browser's anonymous ID, nothing more.
+
+**Off unless configured**, and the site works the same without it. If
+PostHog is down, events are dropped after one retry with a 5-second timeout;
+requests are never slowed or failed by it.
+
+| Where | Variable | Value |
+| --- | --- | --- |
+| Railway | `POSTHOG_PROJECT_API_KEY` | the project API key, `phc_…`. A personal API key (`phx_…`) is refused and must never be set anywhere |
+| Railway | `POSTHOG_HOST` | `https://eu.i.posthog.com` (the default when empty) |
+| Railway | `POSTHOG_ENVIRONMENT` | optional, e.g. `production` (defaults to the Railway environment name) |
+| Vercel | `NEXT_PUBLIC_POSTHOG_KEY` | the same `phc_…` key; public by design |
+| Vercel | `POSTHOG_PROXY_INGEST_HOST`, `POSTHOG_PROXY_ASSETS_HOST` | leave unset: the `/ingest` rewrite defaults to the EU hosts |
+
+The browser talks to PostHog through `/ingest` on the site's own origin
+(`apps/web/next.config.js`), so ad blockers do not silently break the
+diagnosis of an editor's problem. `NEXT_PUBLIC_POSTHOG_KEY` is read at build
+time: change it, then redeploy the web app.
+
+### Setup (once)
+
+These settings are what the privacy and cookie pages promise. If one of them
+differs, change the setting or the page — not neither.
+
+1. Sign up at https://eu.posthog.com and create a project **in the EU
+   region**. Copy the project API key (`phc_…`).
+2. Project settings → **IP data capture: discard client IP data** on.
+   The API already sends `disableGeoip`; browser events reach PostHog with an
+   address unless this switch is on.
+3. Project settings → Session replay: **enable recordings**. Leave console
+   log and network capture off (the code also turns them off). Recording
+   starts only for visitors who chose "Snimanje sesija".
+4. **Retention** must be within the policy (`/pravila-privatnosti`, section
+   6): recordings **at most 30 days**, events **at most 12 months**. Check the
+   plan's defaults in the PostHog billing/settings page and lower them if they
+   are longer.
+5. Autocapture, heatmaps, surveys, web experiments: the browser config already
+   masks all text and attributes and turns surveys, tours and experiments off.
+   Nothing to enable.
+6. Railway: set the API variables above, redeploy. Vercel: set
+   `NEXT_PUBLIC_POSTHOG_KEY`, redeploy.
+7. Check: `GET /api/health` shows `"productAnalytics": "on"` (configured, not
+   yet delivered). Approve an event in the admin; an `event_approved` event
+   appearing in Activity within a minute is the proof of delivery. Then, in a
+   private window, accept analytics in the banner and confirm a `$pageview`
+   arrives with no query string.
+
 ## Transactional Email (Resend)
 
 Resend handles outbound transactional email only — organizer welcome, event

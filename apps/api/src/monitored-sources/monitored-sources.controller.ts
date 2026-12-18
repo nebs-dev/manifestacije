@@ -4,6 +4,7 @@ import { Roles } from "../auth/auth.decorators";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { MonitoredSourcesService } from "./monitored-sources.service";
 import { CreateMonitoredSourceDto, UpdateMonitoredSourceDto } from "./monitored-sources.dto";
+import { TrackWorkflow } from "../observability/workflow-events";
 
 @Controller("admin/monitored-sources")
 @UseGuards(JwtAuthGuard)
@@ -17,5 +18,5 @@ export class MonitoredSourcesController {
   @Post() create(@Body() dto: CreateMonitoredSourceDto) { return this.sources.create(dto); }
   @Put(":id") update(@Param("id") id: string, @Body() dto: UpdateMonitoredSourceDto) { return this.sources.update(Number(id), dto); }
   @Delete(":id") delete(@Param("id") id: string) { return this.sources.delete(Number(id)); }
-  @Post(":id/run") runNow(@Param("id") id: string) { return this.sources.runNow(Number(id)); }
+  @Post(":id/run") @TrackWorkflow("monitored_source_run_requested") runNow(@Param("id") id: string) { return this.sources.runNow(Number(id)); }
 }

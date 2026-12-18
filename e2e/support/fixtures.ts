@@ -7,7 +7,8 @@
  * keeps assertions pointed at the test's own rows even though the whole suite
  * shares one database.
  */
-import { test as base, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test as base, expect, type APIRequestContext, type BrowserContext, type Page, type Route } from "@playwright/test";
+import path from "node:path";
 import { readFileSync } from "node:fs";
 import { ACCOUNTS_FILE, API_URL } from "./env";
 import { signSession } from "./jwt";
@@ -41,6 +42,53 @@ const ORG_USER_KEY = "orgUser";
 
 let leaseCursor = 0;
 
+const POSTHOG_DIST = path.resolve(__dirname, "..", "..", "apps", "web", "node_modules", "posthog-js", "dist");
+
+/**
+ * Stands in for PostHog behind the web app's /ingest proxy. The SDK's lazily
+ * loaded extensions (tracing headers, exception capture, the recorder) are
+ * served from the installed posthog-js package, the same files PostHog's CDN
+ * serves for that version; every API call is answered with an empty success.
+ */
+export async function answerPosthog(route: Route) {
+  const asset = /\/ingest\/static\/[^/]+\/([a-z0-9.-]+\.js)$/.exec(new URL(route.request().url()).pathname)?.[1];
+  if (asset) {
+    try {
+      return await route.fulfill({ status: 200, contentType: "application/javascript", body: readFileSync(path.join(POSTHOG_DIST, asset)) });
+    } catch {
+      return route.fulfill({ status: 404, body: "" });
+    }
+  }
+  // Remote config and flags: what a PostHog project with session replay
+  // enabled answers, so the consent choice is what decides whether it runs.
+  if (/\/ingest\/(array\/[^/]+\/config|flags\/?)$/.test(new URL(route.request().url()).pathname)) {
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(POSTHOG_REMOTE_CONFIG) });
+  }
+  return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+}
+
+const POSTHOG_REMOTE_CONFIG = { sessionRecording: { endpoint: "/s/" }, featureFlags: {}, featureFlagPayloads: {} };
+
+/** From apps/web/src/lib/consent.ts. */
+const CONSENT_KEY = "mf_privacy_consent";
+export type PrivacyConsent = "undecided" | "declined" | "accepted";
+
+/**
+ * Every browser context starts with the privacy choice already made
+ * (declined by default), so the consent banner never covers a journey that
+ * is not about it, and no context can reach PostHog: its /ingest proxy is
+ * answered here. A choice the test makes itself is never overwritten.
+ */
+async function preparePrivacy(context: BrowserContext, consent: PrivacyConsent) {
+  await context.route("**/ingest/**", answerPosthog);
+  if (consent === "undecided") return;
+  const record = JSON.stringify({ analytics: consent === "accepted", replay: consent === "accepted", decidedAt: "2026-01-01T00:00:00.000Z", version: 1 });
+  await context.addInitScript(
+    ([key, value]) => { if (!window.localStorage.getItem(key as string)) window.localStorage.setItem(key as string, value as string); },
+    [CONSENT_KEY, record] as const
+  );
+}
+
 /**
  * A label no other test or run can collide with, so a spec can assert on its
  * own rows by name even though the whole suite shares one database.
@@ -50,6 +98,8 @@ export function unique(prefix: string): string {
 }
 
 type Fixtures = {
+  /** The visitor's privacy choice when a context opens. */
+  privacyConsent: PrivacyConsent;
   accounts: Accounts;
   ai: AiStub;
   /** One pool organizer, not shared with any other test in this worker. */
@@ -65,6 +115,13 @@ type Fixtures = {
 };
 
 export const test = base.extend<Fixtures>({
+  privacyConsent: ["declined", { option: true }],
+
+  context: async ({ context, privacyConsent }, use) => {
+    await preparePrivacy(context, privacyConsent);
+    await use(context);
+  },
+
   accounts: async ({}, use) => {
     let raw: string;
     try {
@@ -127,7 +184,7 @@ export const test = base.extend<Fixtures>({
   // one context would hold both tokens at once, which is not a state any real
   // browser is ever in. `contextOptions` carries the project's own settings
   // (viewport, locale, timezone, device), so the phone profiles still apply.
-  adminPage: async ({ browser, contextOptions, accounts }, use) => {
+  adminPage: async ({ browser, contextOptions, accounts, privacyConsent }, use) => {
     const token = signSession({
       id: accounts.admin.userId,
       email: accounts.admin.email,
@@ -136,6 +193,7 @@ export const test = base.extend<Fixtures>({
       authVersion: accounts.admin.authVersion,
     });
     const context = await browser.newContext(contextOptions);
+    await preparePrivacy(context, privacyConsent);
     // addInitScript rather than a one-off evaluate: it re-applies on every
     // navigation, including the redirect a guarded admin page performs.
     await context.addInitScript(
@@ -147,7 +205,7 @@ export const test = base.extend<Fixtures>({
     await context.close();
   },
 
-  organizerPage: async ({ browser, contextOptions, organizer }, use) => {
+  organizerPage: async ({ browser, contextOptions, organizer, privacyConsent }, use) => {
     const token = signSession({
       id: organizer.userId,
       email: organizer.email,
@@ -162,6 +220,7 @@ export const test = base.extend<Fixtures>({
       organizerId: organizer.organizerId,
     });
     const context = await browser.newContext(contextOptions);
+    await preparePrivacy(context, privacyConsent);
     await context.addInitScript(
       ([tokenKey, tokenValue, userKey, userValue]) => {
         window.localStorage.setItem(tokenKey as string, tokenValue as string);

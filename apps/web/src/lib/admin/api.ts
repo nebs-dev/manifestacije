@@ -1,4 +1,5 @@
 import { recordFailedApiCall } from "@/lib/api-error"
+import { setAnalyticsUser } from "@/lib/posthog/client"
 
 export const TOKEN_KEY = "adminToken"
 
@@ -23,6 +24,7 @@ export function clearToken() {
   if (typeof window === "undefined") return
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem("token")
+  setAnalyticsUser(null)
 }
 
 export async function authedFetch(path: string, init?: RequestInit): Promise<Response> {

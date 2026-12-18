@@ -34,6 +34,9 @@ import { NotificationsService } from "./admin/notifications.service";
 import { NotificationsController } from "./admin/notifications.controller";
 import { langfuseCapturesContent, langfuseState } from "./observability/langfuse";
 import { sentryState } from "./observability/sentry";
+import { posthogState } from "./observability/posthog";
+import { WorkflowEventsInterceptor } from "./observability/workflow-events";
+import { APP_INTERCEPTOR } from "@nestjs/core";
 
 const jwtSecret = process.env.JWT_SECRET || "dev-secret-change-me";
 if (process.env.NODE_ENV === "production" && jwtSecret === "dev-secret-change-me") {
@@ -88,12 +91,13 @@ export class HealthController {
       env: process.env.NODE_ENV ?? "development",
       // Whether monitoring is configured and started, readable without
       // access to the variables. States only: never a DSN, key or host.
-      // "on" is not proof of delivery; only an event arriving in Sentry or
-      // Langfuse is.
+      // "on" is not proof of delivery; only an event arriving in Sentry,
+      // Langfuse or PostHog is.
       observability: {
         errorTracking: sentryState(),
         aiTracing: langfuseState(),
         aiContentCapture: langfuseCapturesContent(),
+        productAnalytics: posthogState(),
       },
     };
   }
@@ -114,6 +118,8 @@ export class HealthController {
   ],
   controllers: [EmailTrackingController, NotificationsController, AdminDuplicateCheckController, OrganizerDuplicateCheckController, HealthController, AuthController, PublicFeedController, OrganizerController, AdminController, OrganizerClaimController, ResendWebhookController, MonitoredSourcesController, AdminEventRevisionsController, OrganizerEventRevisionsController],
   providers: [
+    // Editor workflow events (@TrackWorkflow) to PostHog; a no-op without a key.
+    { provide: APP_INTERCEPTOR, useClass: WorkflowEventsInterceptor },
     PrismaService,
     AuthService,
     PublicFeedService,
