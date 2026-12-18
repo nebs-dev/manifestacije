@@ -76,12 +76,21 @@ most 100 already past, in source order, and only counts the rest. Separate
 allowances because the organizer and parse-URL paths drop past events after
 parsing: with one shared ceiling, a programme listing past events first filled
 it, and the editor received nothing at all (reproduced: 0 candidates). The
-month-heading listing format parses at most 100 lines and only counts the
-rest — it had parsed every line first, 3.2 s for 80 000 lines.
+month-heading listing format had parsed every line first, 3.2 s for 80 000
+lines. It now dates every line with the same rule that decides what an event
+line is, so the count and the parse cannot disagree, and builds a candidate
+(title, city, category) for at most 100 upcoming and 100 past lines, with the
+same separate allowances: 80 000 lines take about 0.25 s. (The first version
+of this fix stopped at the first 100 lines and counted the rest with a
+second, looser pattern: a listing with 100 past events first lost every
+upcoming one, and a line without the final dot was left out unannounced.
+CodeRabbit found both on PR #19; both have regression tests.)
 
-Every kept candidate carries a Croatian warning saying how many events the
-source held, how many were read, and that the rest must be entered
-separately — on every card, as fetch and sub-page warnings already are, so
+Every kept candidate carries a Croatian warning saying how many upcoming and
+how many past events were left unread, and that they must be entered
+separately — upcoming and past apart, because most paths drop past events
+after parsing, and a count of everything read would include cards the editor
+never sees. It is on every card, as fetch and sub-page warnings already are, so
 filtering cannot remove it. The AI path was already bounded by its output
 budget and asks for at most 50 per call. Decisions on a source reparsed under
 the cap survive: `retainCandidateDecisions` keeps every earlier candidate.

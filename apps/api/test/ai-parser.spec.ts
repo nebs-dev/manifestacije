@@ -498,8 +498,13 @@ describe("three-state parsed pricing", () => {
 // parsedJson and rendered as a review card. A 10 MB body is ~170 000 of them.
 describe("rule parser: bounded work per source", () => {
   const parser = new AiEventParserService();
-  const LEFT_OUT = /Izvor sadrži (\d+) događaja; automatski je pročitano (\d+)\./;
+  const LEFT_OUT = /^Izvor ima više događaja nego što se automatski čita: nije pročitano (?:(\d+) nadolazećih)?(?: i )?(?:(\d+) prošlih)? događaja\. Unesite ih zasebno\.$/;
   const note = (c: { warnings: string[] }) => c.warnings.find((w) => LEFT_OUT.test(w));
+  /** What a card's note says was left unread, by kind. */
+  const skipped = (c: { warnings: string[] }) => {
+    const m = note(c)?.match(LEFT_OUT);
+    return m ? { upcoming: Number(m[1] ?? 0), past: Number(m[2] ?? 0) } : null;
+  };
 
   it("reads at most 100 events from one text, in source order, and tells every card how many it left out", async () => {
     const text = Array.from({ length: 2000 }, (_, i) => `${(i % 28) + 1}.${(i % 12) + 1}.2099. u 20:00\nKoncert broj ${i} u Osijeku, Trg slobode\n`).join("\n");
@@ -509,7 +514,7 @@ describe("rule parser: bounded work per source", () => {
     expect(result.candidates[99].title).toContain("Koncert broj 99 ");
     // On every card, the way fetch and sub-page warnings are: any one of them
     // may be filtered out before an editor sees it.
-    for (const candidate of result.candidates) expect(note(candidate)).toMatch(/2000 događaja.*pročitano 100\./);
+    for (const candidate of result.candidates) expect(skipped(candidate)).toEqual({ upcoming: 1900, past: 0 });
   });
 
   // A season programme lists what already happened first. Past events are
@@ -522,26 +527,80 @@ describe("rule parser: bounded work per source", () => {
     const result = dropPastCandidates(await parser.parseBatch({ rawText: [...past, ...upcoming].join("\n") }));
     expect(result.candidates).toHaveLength(100);
     expect(result.candidates[0].title).toContain("Novi koncert 0 ");
-    for (const candidate of result.candidates) expect(note(candidate)).toBeDefined();
+    for (const candidate of result.candidates) expect(skipped(candidate)).toEqual({ upcoming: 20, past: 50 });
   });
 
   it("applies the same ceiling to the month-heading listing format", async () => {
     const lines = Array.from({ length: 300 }, (_, i) => `${(i % 28) + 1}.7., Koncert broj ${i} – Osijek`);
     const result = await parser.parseBatch({ rawText: `Događanja koja nam slijede\n\nSRPANJ 2099.\n\n${lines.join("\n")}\n` });
     expect(result.candidates).toHaveLength(100);
-    for (const candidate of result.candidates) expect(note(candidate)).toMatch(/300 događaja.*pročitano 100\./);
+    for (const candidate of result.candidates) expect(skipped(candidate)).toEqual({ upcoming: 200, past: 0 });
+  });
+
+  // The same past-first programme in the month-heading format. Lines past the
+  // first 100 were only counted, never dated, so 100 past events left the
+  // upcoming ones unread and dropPastCandidates then removed every card.
+  it("does not let past month-heading lines use up the ceiling meant for upcoming ones", async () => {
+    const past = Array.from({ length: 150 }, (_, i) => `${(i % 28) + 1}.7., Prošli koncert ${i} – Osijek`);
+    const upcoming = Array.from({ length: 120 }, (_, i) => `${(i % 28) + 1}.7., Novi koncert ${i} – Osijek`);
+    const text = `Događanja\n\nSRPANJ 2020.\n\n${past.join("\n")}\n\nSRPANJ 2099.\n\n${upcoming.join("\n")}\n`;
+    const result = dropPastCandidates(await parser.parseBatch({ rawText: text }));
+    expect(result.candidates).toHaveLength(100);
+    expect(result.candidates[0].title).toBe("Novi koncert 0");
+    expect(result.candidates[99].title).toBe("Novi koncert 99");
+    for (const candidate of result.candidates) expect(skipped(candidate)).toEqual({ upcoming: 20, past: 50 });
+  });
+
+  // Every upcoming event was read; only past ones were left. The note must not
+  // tell the editor that events are missing from the cards they see.
+  it("says only past events were left unread when every upcoming one was read", async () => {
+    const past = Array.from({ length: 150 }, (_, i) => `${(i % 28) + 1}.7., Prošli koncert ${i} – Osijek`);
+    const upcoming = Array.from({ length: 10 }, (_, i) => `${(i % 28) + 1}.7., Novi koncert ${i} – Osijek`);
+    const text = `Događanja\n\nSRPANJ 2020.\n\n${past.join("\n")}\n\nSRPANJ 2099.\n\n${upcoming.join("\n")}\n`;
+    const result = dropPastCandidates(await parser.parseBatch({ rawText: text }));
+    expect(result.candidates).toHaveLength(10);
+    for (const candidate of result.candidates) {
+      expect(skipped(candidate)).toEqual({ upcoming: 0, past: 50 });
+      expect(note(candidate)).not.toMatch(/nadolazećih/);
+    }
+  });
+
+  // Lines past the ceiling must be counted by the same rule that parses the
+  // lines under it, or an event is left out with no note (or a note counts
+  // a line that is not an event). The oracle is the parser itself, under the
+  // ceiling: whatever it accepts there must be counted above it.
+  it("counts lines past the ceiling exactly as it would parse them", async () => {
+    const variants = [
+      "5.7, Bez završne točke – Osijek",
+      "5.7.,",
+      "5.7., ",
+      "3.-4.7, Raspon bez točke – Osijek",
+      "3.7.-28.8, Prekomjesečni raspon – Erdut",
+      "do 5.7, Do bez točke – Osijek",
+      "6./2026, Samo mjesec – Osijek",
+      "6./2026.,",
+      "12.7.2099., Puni datum – Osijek",
+      "Nije događaj, samo tekst",
+    ];
+    const heading = "Događanja\n\nSRPANJ 2099.\n\n";
+    const accepted = (await parser.parseBatch({ rawText: `${heading}1.7., Prvi – Osijek\n${variants.join("\n")}\n` })).candidates.length - 1;
+    const filler = Array.from({ length: 100 }, (_, i) => `${(i % 28) + 1}.7., Koncert broj ${i} – Osijek`);
+    const result = await parser.parseBatch({ rawText: `${heading}${filler.join("\n")}\n${variants.join("\n")}\n` });
+    expect(result.candidates).toHaveLength(100);
+    expect(accepted).toBeGreaterThan(0);
+    expect(skipped(result.candidates[0])).toEqual({ upcoming: accepted, past: 0 });
   });
 
   // The month-heading format used to parse every line and cut afterwards:
   // 80 000 lines took 3.2 s here, so a 10 MB body held the event loop for
-  // about 12 s. Lines past the ceiling are now only counted.
+  // about 12 s. Lines past the ceiling are now only dated and counted.
   it("stops parsing month-heading lines once the ceiling is reached", async () => {
     const lines = Array.from({ length: 80_000 }, (_, i) => `${(i % 28) + 1}.7., Koncert broj ${i} – Osijek`);
     const text = `Događanja koja nam slijede\n\nSRPANJ 2099.\n\n${lines.join("\n")}\n`;
     const started = performance.now();
     const result = await parser.parseBatch({ rawText: text });
     expect(performance.now() - started).toBeLessThan(1_000);
-    expect(note(result.candidates[0])).toMatch(/80000 događaja.*pročitano 100\./);
+    expect(skipped(result.candidates[0])).toEqual({ upcoming: 79_900, past: 0 });
   }, 30_000);
 
   it("leaves a source under the ceiling exactly as before", async () => {

@@ -105,6 +105,12 @@ export type ParsedEvent = ParsedEventCandidate;
 
 type Candidate = ParsedEventCandidate & { _status: "pending" };
 
+/** One event line of the month-heading listing format, dated but not yet read for title, city or category. */
+/** Events a source held beyond the rule parser's ceiling, by whether their date has passed. */
+type SkippedEvents = { upcoming: number; past: number };
+
+type VisitSlavoniaLine = { rest: string; startDay: string; endDay: string; isMonthOnly: boolean; warnings: string[] };
+
 /** Images sent to the provider in a single extraction request. */
 export const MAX_PARSE_IMAGES = 6;
 
@@ -115,8 +121,9 @@ export const MAX_PARSE_IMAGES = 6;
  * stored in parsedJson and shown as a review card. The AI path is bounded by
  * its own output budget and asks for at most 50; this sits above that so
  * ordinary listings are untouched. A longer source keeps its first events in
- * order (see `splitIntoEventBlocks` for upcoming and past) and every kept
- * candidate says how many were left out, so nothing is dropped unseen.
+ * order, upcoming and past each up to the ceiling (see `splitIntoEventBlocks`
+ * and `parseVisitSlavoniaLines`), and every kept candidate says how many
+ * upcoming and past events were left out, so nothing is dropped unseen.
  *
  * JSON-LD extraction is deliberately not capped: its HTML only ever comes from
  * a fetch (5 MB cap), never from a request body, and monitored sources read it
@@ -124,9 +131,6 @@ export const MAX_PARSE_IMAGES = 6;
  * upcoming ones.
  */
 export const MAX_RULE_CANDIDATES = 100;
-
-/** Line starts of an event in the month-heading listing format: "4.7.,", "3.-4.7.,", "3.7.-28.8.,", "Do 5.7.,", "6./2026.". */
-const VISIT_SLAVONIA_EVENT_LINE = /^(?:\d{1,2}\.\d{1,2}\.,|\d{1,2}\.-\d{1,2}\.\d{1,2}\.,|\d{1,2}\.\d{1,2}\.-\d{1,2}\.\d{1,2}\.,|[Dd]o\s+\d{1,2}\.\d{1,2}\.,|\d{1,2}\.\/\d{4}\.)/;
 
 @Injectable()
 export class AiEventParserService {
@@ -596,24 +600,26 @@ export class AiEventParserService {
     const sourceUrl = input.sourceUrl ?? "";
 
     if (this.isVisitSlavoniaStyle(text)) {
-      const { result, found } = this.parseVisitSlavoniaLines(text, sourceUrl, MAX_RULE_CANDIDATES);
+      const { result, skipped } = this.parseVisitSlavoniaLines(text, sourceUrl, MAX_RULE_CANDIDATES);
       const kept = result.candidates.map((c) => this.withFallbackImage(c, htmlImageUrl, sourceUrl));
-      return { ...result, candidates: this.noteLeftOut(kept, found) };
+      return { ...result, candidates: this.noteLeftOut(kept, skipped) };
     }
 
-    const { blocks, found } = this.splitIntoEventBlocks(text, MAX_RULE_CANDIDATES);
+    const { blocks, skipped } = this.splitIntoEventBlocks(text, MAX_RULE_CANDIDATES);
     const candidates = blocks.map((b) => this.withFallbackImage(this.parseBlock(b, sourceUrl, input.organizerName), htmlImageUrl, sourceUrl));
-    return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates: this.noteLeftOut(candidates, found) };
+    return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates: this.noteLeftOut(candidates, skipped) };
   }
 
   /**
-   * Tells the editor that a source had more events than were read. On every
-   * card, as fetch and sub-page warnings are: past events are filtered out
-   * after parsing on some paths, and a note on one card would go with it.
+   * Tells the editor how many events of a source were left unread, upcoming
+   * and past apart: past events are dropped after parsing on most paths, so
+   * "N read" would count cards the editor never sees. On every card, as fetch
+   * and sub-page warnings are, so the filtering cannot take the note with it.
    */
-  private noteLeftOut<T extends ParsedEventCandidate>(kept: T[], found: number): T[] {
-    if (found <= kept.length) return kept;
-    const note = `Izvor sadrži ${found} događaja; automatski je pročitano ${kept.length}. Ostale unesite zasebno.`;
+  private noteLeftOut<T extends ParsedEventCandidate>(kept: T[], skipped: SkippedEvents): T[] {
+    if (!skipped.upcoming && !skipped.past) return kept;
+    const parts = [skipped.upcoming && `${skipped.upcoming} nadolazećih`, skipped.past && `${skipped.past} prošlih`].filter(Boolean);
+    const note = `Izvor ima više događaja nego što se automatski čita: nije pročitano ${parts.join(" i ")} događaja. Unesite ih zasebno.`;
     return kept.map((candidate) => ({ ...candidate, warnings: [...candidate.warnings, note] }));
   }
 
@@ -1361,37 +1367,45 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
   }
 
   /**
-   * Parses at most `limit` event lines; past that, lines are only counted
-   * (`found`), by the same line-start shapes `isVisitSlavoniaStyle` accepts,
-   * so a long text costs a scan rather than a parse per line. This format is
-   * an upcoming-events listing, so the first `limit` are the nearest ones.
+   * Every line is dated by `matchVisitSlavoniaLine`, the one rule that also
+   * decides what a candidate is, so `skipped` counts exactly the lines that
+   * would have been parsed. Only the dating is done for every line; the candidate
+   * itself (title, city, category) is built for at most `limit` lines whose
+   * date is today or later and at most `limit` whose date has passed, in
+   * source order — separate allowances, as in `splitIntoEventBlocks`, so a
+   * listing that starts with past months cannot fill the ceiling with events
+   * that `dropPastCandidates` removes afterwards. A line with no full date
+   * (month only) counts as upcoming, since that filter keeps it.
    */
-  private parseVisitSlavoniaLines(text: string, sourceUrl: string, limit: number): { result: ParsedSourceResult; found: number } {
+  private parseVisitSlavoniaLines(text: string, sourceUrl: string, limit: number): { result: ParsedSourceResult; skipped: SkippedEvents } {
     const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
     const candidates: Candidate[] = [];
-    let found = 0;
-    let currentYear = Number(zagrebDateKey().slice(0, 4));
+    const today = zagrebDateKey();
+    const kept: SkippedEvents = { upcoming: 0, past: 0 };
+    const skipped: SkippedEvents = { upcoming: 0, past: 0 };
+    let currentYear = Number(today.slice(0, 4));
     let currentMonth = 0;
 
     for (const line of lines) {
-      if (candidates.length >= limit) {
-        if (VISIT_SLAVONIA_EVENT_LINE.test(line)) found += 1;
-        continue;
-      }
       const heading = this.parseMonthHeading(line);
       if (heading) {
         currentMonth = heading.month;
         currentYear = heading.year;
         continue;
       }
-      const c = this.parseVisitSlavoniaLine(line, currentYear, currentMonth, sourceUrl);
-      if (c) {
-        candidates.push(c);
-        found += 1;
+      const match = this.matchVisitSlavoniaLine(line, currentYear, currentMonth);
+      if (!match) continue;
+      const lastDay = match.endDay || match.startDay;
+      const allowance = lastDay && lastDay < today ? "past" : "upcoming";
+      if (kept[allowance] >= limit) {
+        skipped[allowance] += 1;
+        continue;
       }
+      kept[allowance] += 1;
+      candidates.push(this.buildVisitSlavoniaCandidate(match, sourceUrl));
     }
 
-    return { result: { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates }, found };
+    return { result: { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates }, skipped };
   }
 
   private parseMonthHeading(line: string): { month: number; year: number } | null {
@@ -1403,15 +1417,11 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     return month > 0 ? { month, year: parseInt(m[2], 10) } : null;
   }
 
-  private parseVisitSlavoniaLine(
-    line: string,
-    year: number,
-    month: number,
-    sourceUrl: string,
-  ): Candidate | null {
+  /** Recognises one event line of the month-heading format and dates it; null when the line is not an event. */
+  private matchVisitSlavoniaLine(line: string, year: number, month: number): VisitSlavoniaLine | null {
     let rest = "";
-    let startsAt = "";
-    let endsAt = "";
+    let startDay = "";
+    let endDay = "";
     let isMonthOnly = false;
     const warnings: string[] = [];
     let m: RegExpMatchArray | null;
@@ -1428,8 +1438,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     if (!rest) {
       m = line.match(/^(\d{1,2})\.(\d{1,2})\.-(\d{1,2})\.(\d{1,2})\.?,\s+(.+)$/);
       if (m) {
-        startsAt = this.buildDate(year, parseInt(m[2], 10), parseInt(m[1], 10));
-        endsAt = this.buildDate(year, parseInt(m[4], 10), parseInt(m[3], 10));
+        startDay = this.dayKey(year, parseInt(m[2], 10), parseInt(m[1], 10));
+        endDay = this.dayKey(year, parseInt(m[4], 10), parseInt(m[3], 10));
         rest = m[5];
       }
     }
@@ -1438,7 +1448,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     if (!rest) {
       m = line.match(/^[Dd]o\s+(\d{1,2})\.(\d{1,2})\.?,\s+(.+)$/);
       if (m) {
-        endsAt = this.buildDate(year, parseInt(m[2], 10), parseInt(m[1], 10));
+        endDay = this.dayKey(year, parseInt(m[2], 10), parseInt(m[1], 10));
         warnings.push("Only end date ('Do') provided; exact start date unknown.");
         rest = m[3];
       }
@@ -1449,8 +1459,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       m = line.match(/^(\d{1,2})\.-(\d{1,2})\.(\d{1,2})\.?,\s+(.+)$/);
       if (m) {
         const mo = parseInt(m[3], 10);
-        startsAt = this.buildDate(year, mo, parseInt(m[1], 10));
-        endsAt = this.buildDate(year, mo, parseInt(m[2], 10));
+        startDay = this.dayKey(year, mo, parseInt(m[1], 10));
+        endDay = this.dayKey(year, mo, parseInt(m[2], 10));
         rest = m[4];
       }
     }
@@ -1459,13 +1469,20 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     if (!rest) {
       m = line.match(/^(\d{1,2})\.(\d{1,2})\.?,\s+(.+)$/);
       if (m) {
-        startsAt = this.buildDate(year, parseInt(m[2], 10), parseInt(m[1], 10));
+        startDay = this.dayKey(year, parseInt(m[2], 10), parseInt(m[1], 10));
         rest = m[3];
       }
     }
 
     if (!rest) return null;
+    return { rest, startDay, endDay, isMonthOnly, warnings };
+  }
 
+  private buildVisitSlavoniaCandidate(match: VisitSlavoniaLine, sourceUrl: string): Candidate {
+    const { rest, isMonthOnly } = match;
+    const startsAt = match.startDay ? parseZagrebWallTime(match.startDay, "00:00") : "";
+    const endsAt = match.endDay ? parseZagrebWallTime(match.endDay, "00:00") : "";
+    const warnings = [...match.warnings];
     const { title, city, description } = this.parseTitleAndLocation(rest);
 
     const categoryGuess = this.guessCategory(`${title} ${description}`);
@@ -1527,12 +1544,17 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     return { title: text.trim(), city: this.findKnownCityNearEnd(text), description: "" };
   }
 
-  private buildDate(year: number, month: number, day: number): string {
-    try {
-      return parseZagrebWallTime(`${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`, "00:00");
-    } catch {
-      return "";
-    }
+  /**
+   * "2026-07-04" when the day exists in the calendar, else "". Every line is
+   * dated, so this stays off the time-zone formatter; midnight in Zagreb is
+   * never inside a DST change, so a calendar day always resolves to exactly
+   * one instant in `buildVisitSlavoniaCandidate`, and its Zagreb date key is
+   * this string, which is what `dropPastCandidates` compares.
+   */
+  private dayKey(year: number, month: number, day: number): string {
+    const key = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const time = Date.parse(`${key}T00:00:00Z`);
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === key ? key : "";
   }
 
   private calcConfidence(missingFields: string[], warnings: string[], monthOnly = false): number {
@@ -1555,7 +1577,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
    * Cuts the text at each full date into blocks of more than 20 characters.
    * Keeps at most `limit` blocks whose date is today or later and at most
    * `limit` whose date has passed, in source order, and only counts the rest
-   * (`found` is every block, kept or not). Separate allowances so a programme
+   * (`skipped`, upcoming and past apart). Separate allowances so a programme
    * that lists past events first cannot fill the ceiling with events that the
    * organizer and parse-URL paths then drop. A block's date is the full date
    * it starts at; for "12.6.2027. – 15.6.2027." that is usually the end date,
@@ -1565,21 +1587,23 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
    * how many dates there are, so it must not also decide how much is held or
    * looped over afterwards.
    */
-  private splitIntoEventBlocks(text: string, limit: number): { blocks: string[]; found: number } {
+  private splitIntoEventBlocks(text: string, limit: number): { blocks: string[]; skipped: SkippedEvents } {
     const datePattern = /\b(\d{1,2})\.(\d{1,2})\.(20\d{2})\.?\b/g;
     const today = zagrebDateKey();
     const blocks: string[] = [];
-    const kept = { upcoming: 0, past: 0 };
-    let found = 0;
+    const kept: SkippedEvents = { upcoming: 0, past: 0 };
+    const skipped: SkippedEvents = { upcoming: 0, past: 0 };
     let firstDateAt = -1;
     let blockStart = -1;
     let blockIsPast = false;
     const closeBlock = (end: number) => {
       const block = text.slice(blockStart, end).trim();
       if (block.length <= 20) return;
-      found += 1;
       const allowance = blockIsPast ? "past" : "upcoming";
-      if (kept[allowance] >= limit) return;
+      if (kept[allowance] >= limit) {
+        skipped[allowance] += 1;
+        return;
+      }
       kept[allowance] += 1;
       blocks.push(block);
     };
@@ -1592,9 +1616,9 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       blockIsPast = `${year}-${month!.padStart(2, "0")}-${day!.padStart(2, "0")}` < today;
     }
     // Fewer than two dates, or all within 30 characters: one event.
-    if (blockStart - firstDateAt < 30) return { blocks: [text], found: 1 };
+    if (blockStart - firstDateAt < 30) return { blocks: [text], skipped: { upcoming: 0, past: 0 } };
     closeBlock(text.length);
-    return blocks.length >= 2 ? { blocks, found } : { blocks: [text], found: 1 };
+    return blocks.length >= 2 ? { blocks, skipped } : { blocks: [text], skipped: { upcoming: 0, past: 0 } };
   }
 
   private parseBlock(block: string, sourceUrl: string, organizerName?: string): Candidate {
