@@ -58,6 +58,39 @@ describe("safeExternalUrl", () => {
     expect(safeExternalUrl("data:text/html,x", { allowContactLinks: true })).toBeUndefined()
   })
 
+  // Same fix as apps/api/src/common/safe-url.ts (CodeQL js/polynomial-redos):
+  // ticket links are checked here on every render of an event page.
+  it("checks a mailto link in time linear in its length", () => {
+    const hostile = "mailto:!@!." + "!.".repeat(50_000) + "@"
+    const started = performance.now()
+    expect(safeExternalUrl(hostile, { allowContactLinks: true })).toBeUndefined()
+    expect(performance.now() - started).toBeLessThan(500)
+  }, 30_000)
+
+  it("accepts exactly the mailto links the previous pattern accepted", () => {
+    const previous = /^mailto:[^\s<>"'@/]+@[^\s<>"'@/]+\.[^\s<>"'@/]+$/i
+    const alphabet = ["a", ".", "@", "/", " ", "<", "\u00a0", "?", "Ž"]
+    let level = [""]
+    const tails = [""]
+    for (let length = 1; length <= 5; length += 1) {
+      level = level.flatMap((tail) => alphabet.map((ch) => tail + ch))
+      tails.push(...level)
+    }
+    const mismatches: string[] = []
+    let accepted = 0
+    for (const prefix of ["mailto:", "MAILTO:", "MailTo:"]) {
+      for (const tail of tails) {
+        const value = prefix + tail
+        const trimmed = value.trim()
+        const expected = previous.test(trimmed) ? trimmed : undefined
+        if (expected) accepted += 1
+        if (safeExternalUrl(value, { allowContactLinks: true }) !== expected) mismatches.push(JSON.stringify(value))
+      }
+    }
+    expect(mismatches.slice(0, 10)).toEqual([])
+    expect(accepted).toBeGreaterThan(100)
+  })
+
   it("rejects non-strings", () => {
     expect(safeExternalUrl(null)).toBeUndefined()
     expect(safeExternalUrl(undefined)).toBeUndefined()
