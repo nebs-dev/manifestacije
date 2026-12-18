@@ -1,4 +1,5 @@
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
+import { dropPastCandidates } from "../src/ai-parser/candidate-filters";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -489,3 +490,63 @@ describe("three-state parsed pricing", () => {
     expect(parsed.isFree).toBe(expected)
   })
 })
+
+// CodeQL js/loop-bound-injection (alert #24): the rule parser made one
+// candidate per date it found, with no ceiling, so the size of a pasted or
+// submitted text decided how much work followed — about 0.13 ms per candidate
+// here, then every candidate matched against existing events, stored in
+// parsedJson and rendered as a review card. A 10 MB body is ~170 000 of them.
+describe("rule parser: bounded work per source", () => {
+  const parser = new AiEventParserService();
+  const LEFT_OUT = /Izvor sadrži (\d+) događaja; automatski je pročitano (\d+)\./;
+  const note = (c: { warnings: string[] }) => c.warnings.find((w) => LEFT_OUT.test(w));
+
+  it("reads at most 100 events from one text, in source order, and tells every card how many it left out", async () => {
+    const text = Array.from({ length: 2000 }, (_, i) => `${(i % 28) + 1}.${(i % 12) + 1}.2099. u 20:00\nKoncert broj ${i} u Osijeku, Trg slobode\n`).join("\n");
+    const result = await parser.parseBatch({ rawText: text });
+    expect(result.candidates).toHaveLength(100);
+    expect(result.candidates[0].title).toContain("Koncert broj 0 ");
+    expect(result.candidates[99].title).toContain("Koncert broj 99 ");
+    // On every card, the way fetch and sub-page warnings are: any one of them
+    // may be filtered out before an editor sees it.
+    for (const candidate of result.candidates) expect(note(candidate)).toMatch(/2000 događaja.*pročitano 100\./);
+  });
+
+  // A season programme lists what already happened first. Past events are
+  // dropped after parsing on the organizer and parse-URL paths, so a ceiling
+  // that past events could fill would leave the editor with nothing — and no
+  // warning, because the warning would be dropped with them.
+  it("does not let past events use up the ceiling meant for upcoming ones", async () => {
+    const past = Array.from({ length: 150 }, (_, i) => `${(i % 28) + 1}.${(i % 12) + 1}.2020. u 20:00\nProšli koncert ${i} u Osijeku, Trg slobode\n`);
+    const upcoming = Array.from({ length: 120 }, (_, i) => `${(i % 28) + 1}.${(i % 12) + 1}.2099. u 20:00\nNovi koncert ${i} u Osijeku, Trg slobode\n`);
+    const result = dropPastCandidates(await parser.parseBatch({ rawText: [...past, ...upcoming].join("\n") }));
+    expect(result.candidates).toHaveLength(100);
+    expect(result.candidates[0].title).toContain("Novi koncert 0 ");
+    for (const candidate of result.candidates) expect(note(candidate)).toBeDefined();
+  });
+
+  it("applies the same ceiling to the month-heading listing format", async () => {
+    const lines = Array.from({ length: 300 }, (_, i) => `${(i % 28) + 1}.7., Koncert broj ${i} – Osijek`);
+    const result = await parser.parseBatch({ rawText: `Događanja koja nam slijede\n\nSRPANJ 2099.\n\n${lines.join("\n")}\n` });
+    expect(result.candidates).toHaveLength(100);
+    for (const candidate of result.candidates) expect(note(candidate)).toMatch(/300 događaja.*pročitano 100\./);
+  });
+
+  // The month-heading format used to parse every line and cut afterwards:
+  // 80 000 lines took 3.2 s here, so a 10 MB body held the event loop for
+  // about 12 s. Lines past the ceiling are now only counted.
+  it("stops parsing month-heading lines once the ceiling is reached", async () => {
+    const lines = Array.from({ length: 80_000 }, (_, i) => `${(i % 28) + 1}.7., Koncert broj ${i} – Osijek`);
+    const text = `Događanja koja nam slijede\n\nSRPANJ 2099.\n\n${lines.join("\n")}\n`;
+    const started = performance.now();
+    const result = await parser.parseBatch({ rawText: text });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(note(result.candidates[0])).toMatch(/80000 događaja.*pročitano 100\./);
+  }, 30_000);
+
+  it("leaves a source under the ceiling exactly as before", async () => {
+    const result = await parser.parseBatch({ rawText: VISIT_SLAVONIA_INLINE_FIXTURE });
+    expect(result.candidates.length).toBeLessThan(100);
+    expect(result.candidates.some(note)).toBe(false);
+  });
+});
