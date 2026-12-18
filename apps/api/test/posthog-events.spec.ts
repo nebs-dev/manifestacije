@@ -65,6 +65,12 @@ class ProbeController {
     throw new Error(`Spremanje nije uspjelo za ${SUBMITTED_TITLE}`);
   }
 
+  @Post("events/:id/unreachable")
+  @TrackWorkflow("event_updated")
+  unreachable(@Param("id") _id: string) {
+    throw Object.assign(new Error(`connect ECONNREFUSED for ${SUBMITTED_TITLE} token=${SECRET_TOKEN}`), { code: "ECONNREFUSED" });
+  }
+
   @Post("untracked")
   untracked() { return { ok: true }; }
 }
@@ -209,10 +215,38 @@ describe("PostHog: editor workflow events", () => {
       expect(exceptions[0].distinct_id).toBe("user:42");
       expect(exceptions[0].session_id).toBe(SESSION_ID);
       expect(exceptions[0].properties).toMatchObject({ request_id: body.requestId, http_status: 500, route: "POST /api/probe/events/:id/crash", param_id: "9" });
+      // The class and the stack frames identify the fault; the message is
+      // withheld, because a message can quote whatever was submitted (here
+      // a title) and no pattern can tell a title from any other text.
+      const [exception] = (exceptions[0].properties.$exception_list as { type: string; value: string; stacktrace?: { frames?: unknown[] } }[]);
+      expect(exception.type).toBe("Error");
+      expect(exception.value).toMatch(/message withheld/);
+      expect(exception.value).not.toContain("Spremanje");
+      expect(exception.stacktrace?.frames?.length).toBeGreaterThan(0);
       const raw = posthog.raw();
-      expect(raw).toContain("Spremanje nije uspjelo");
+      // posthog-node attaches the source lines around each frame; those are
+      // code, which is why the raw body is searched for the value, not the
+      // message's wording.
+      expect(raw).not.toContain("Andrijan");
       expect(raw).not.toContain("091 234 5678");
       expect(raw).not.toContain("andrijana@example.com");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("keeps a system error's code, which names the fault without quoting anything, and nothing of its message", async () => {
+    const app = await boot();
+    try {
+      const res = await post(`${app.base}/probe/events/9/unreachable`, {}, { "x-test-user": "42" });
+      expect(res.status).toBe(500);
+      await flushPosthog();
+      const [exception] = posthog.events().filter((e) => e.event === "$exception");
+      expect(exception.properties).toMatchObject({ error_code: "ECONNREFUSED", http_status: 500 });
+      const raw = posthog.raw();
+      expect(raw).not.toContain("Andrijan");
+      expect(raw).not.toContain(SECRET_TOKEN);
+      expect(raw).not.toContain("synthetic-session-token");
     } finally {
       await app.close();
     }
@@ -337,10 +371,30 @@ describe("PostHog: which editor actions are tracked", () => {
     expect(spec.describe({ body: { candidateIndex: 0 } })).toMatchObject({ undo: false });
   });
 
+  // A refused request still reaches `describe` (the failure is recorded too),
+  // so a describe reads only values it has checked itself: the validation
+  // pipe has not vouched for anything at that point.
+  it("sends a bulk change's target status and day shift only when they are values the endpoint accepts", () => {
+    const spec = (method: string) => Reflect.getMetadata(WORKFLOW_KEY, (AdminController.prototype as unknown as Record<string, object>)[method]) as { describe: (req: object) => Record<string, unknown> };
+    expect(spec("bulkStatus").describe({ body: { eventIds: [1, 2], status: "PUBLISHED" } })).toMatchObject({ event_count: 2, to_status: "PUBLISHED" });
+    for (const status of [SUBMITTED_TITLE, "published", 7, { $ne: 1 }, ["PUBLISHED"]]) {
+      expect(spec("bulkStatus").describe({ body: { eventIds: [1], status } }).to_status).toBeUndefined();
+    }
+    expect(spec("bulkShiftDates").describe({ body: { eventIds: [1], days: -3 } })).toMatchObject({ days: -3 });
+    for (const days of [1.5, "3", Number.POSITIVE_INFINITY, Number.NaN]) {
+      expect(spec("bulkShiftDates").describe({ body: { eventIds: [1], days } }).days).toBeUndefined();
+    }
+  });
+
   it("describes a parse request by its kinds of input and an upload by size and type, never by content", () => {
     expect(sourceInput({ body: { rawText: SUBMITTED_TITLE, sourceUrl: "https://example.org/x?token=1", screenshots: [{ base64: SCREENSHOT }], useLlm: true } }))
       .toEqual({ image_count: 1, has_text: true, has_url: true, has_context_hint: false, use_llm: true });
     expect(sourceResult({ id: 3, confidence: 0.8123, parsedJson: { candidates: [{ title: SUBMITTED_TITLE }, {}] } })).toEqual({ candidates_found: 2, confidence: 0.81 });
     expect(imageUpload({ file: { size: 1234, mimetype: "image/png", originalname: "andrijana.png" } as never })).toEqual({ file_bytes: 1234, file_type: "image/png" });
+    // A refused upload is recorded too: its declared type goes out only when
+    // it is one the upload accepts.
+    for (const mimetype of ["image/svg+xml", "image/x-andrijana-kovac", "image/gif"]) {
+      expect(imageUpload({ file: { size: 10, mimetype } as never }).file_type).toBeUndefined();
+    }
   });
 });

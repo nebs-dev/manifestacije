@@ -1,4 +1,5 @@
 import type { WorkflowRequest } from "./workflow-events";
+import { ALLOWED_IMAGE_TYPES } from "../admin/uploads.service";
 
 /**
  * What @TrackWorkflow handlers record about their input and result: shapes,
@@ -9,11 +10,15 @@ import type { WorkflowRequest } from "./workflow-events";
 export const adminChannel = () => ({ channel: "admin" });
 export const organizerChannel = () => ({ channel: "organizer" });
 
-/** The file's size and type, from multer; not its name, which can be anything. */
+/**
+ * The file's size and type, from multer; not its name, which can be anything.
+ * A refused upload is described too, so the type goes out only when it is one
+ * the upload accepts: the declared type is whatever the client sent.
+ */
 export function imageUpload(req: WorkflowRequest) {
   return {
     file_bytes: typeof req.file?.size === "number" ? req.file.size : undefined,
-    file_type: typeof req.file?.mimetype === "string" && /^image\/[a-z0-9.+-]{1,30}$/.test(req.file.mimetype) ? req.file.mimetype : undefined,
+    file_type: typeof req.file?.mimetype === "string" && ALLOWED_IMAGE_TYPES.has(req.file.mimetype) ? req.file.mimetype : undefined,
   };
 }
 

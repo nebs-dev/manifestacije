@@ -26,8 +26,8 @@ export class AdminController {
 
   @Get("pending-counts") @Header("Cache-Control", "private, no-store") pendingCounts(@CurrentUser() user: AuthUser) { return this.admin.pendingCounts(user.id); }
   @Post("events/bulk-categories") bulkCategories(@Body() body: { eventIds: number[]; categoryId: number; action: "add" | "remove" }) { return this.admin.bulkAssignCategory(body.eventIds, body.categoryId, body.action); }
-  @Post("events/bulk-status") @TrackWorkflow("events_bulk_status_changed", { describe: (req) => ({ ...adminChannel(), event_count: Array.isArray(req.body?.eventIds) ? req.body.eventIds.length : 0, to_status: req.body?.status }) }) bulkStatus(@CurrentUser() user: AuthUser, @Body() dto: BulkStatusDto) { return this.admin.bulkSetStatus(dto.eventIds, dto.status, user.id); }
-  @Post("events/bulk-shift-dates") @TrackWorkflow("events_bulk_dates_shifted", { describe: (req) => ({ ...adminChannel(), event_count: Array.isArray(req.body?.eventIds) ? req.body.eventIds.length : 0, days: typeof req.body?.days === "number" ? req.body.days : undefined }) }) bulkShiftDates(@Body() dto: BulkShiftDatesDto) { return this.admin.bulkShiftDates(dto.eventIds, dto.days); }
+  @Post("events/bulk-status") @TrackWorkflow("events_bulk_status_changed", { describe: (req) => ({ ...adminChannel(), event_count: Array.isArray(req.body?.eventIds) ? req.body.eventIds.length : 0, to_status: Object.values(EventStatus).find((status) => status === req.body?.status) }) }) bulkStatus(@CurrentUser() user: AuthUser, @Body() dto: BulkStatusDto) { return this.admin.bulkSetStatus(dto.eventIds, dto.status, user.id); }
+  @Post("events/bulk-shift-dates") @TrackWorkflow("events_bulk_dates_shifted", { describe: (req) => ({ ...adminChannel(), event_count: Array.isArray(req.body?.eventIds) ? req.body.eventIds.length : 0, days: Number.isInteger(req.body?.days) ? req.body.days : undefined }) }) bulkShiftDates(@Body() dto: BulkShiftDatesDto) { return this.admin.bulkShiftDates(dto.eventIds, dto.days); }
   @Get("events/pending") pendingEvents(
     @Query("sortBy") sortBy?: string,
     @Query("sortDir") sortDir?: string,

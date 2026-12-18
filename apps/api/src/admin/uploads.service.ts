@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, ServiceUnavailableException } from "@n
 import { createHash } from "crypto";
 import { safeFetch } from "../common/ssrf";
 
-const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+export const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
 
 export type UploadedEventImage = {

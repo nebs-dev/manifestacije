@@ -139,16 +139,16 @@ export function captureServerEvent(event: string, properties: Record<string, unk
 }
 
 /**
- * An error as PostHog may see it: the class and stack frames, with the
- * message redacted. Prisma messages quote the arguments of the failed call,
- * i.e. submitted text, so they are dropped entirely.
+ * An error as PostHog may see it: the class and the stack frames, never the
+ * message. A message can quote whatever the failing code was handed — a
+ * title, a pasted listing, Prisma's query arguments, an upstream response —
+ * and no pattern can tell a title from any other text. The message, redacted,
+ * goes to Sentry only; `request_id` links the two.
  */
 function safeError(error: unknown): Error {
-  const original = error instanceof Error ? error : new Error(typeof error === "string" ? error : "Non-Error thrown");
-  const name = original.name || "Error";
-  const message = name.startsWith("PrismaClient")
-    ? `${name} (message removed: it contains query arguments)`
-    : redactString(original.message ?? "", 1000);
+  const original = error instanceof Error ? error : new Error("Non-Error thrown");
+  const name = /^[A-Za-z_$][\w$]{0,80}$/.test(original.name ?? "") ? original.name : "Error";
+  const message = `${name} (message withheld: it can quote submitted text; read it in Sentry by request_id)`;
   const copy = new Error(message);
   copy.name = name;
   const frames = (original.stack ?? "").split("\n").filter((line) => /^\s+at\s/.test(line));
@@ -167,6 +167,19 @@ export type ExceptionContext = {
   prismaCode?: string;
 };
 
+/**
+ * A system or library error code ("ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT",
+ * "P2002"): it names the fault without quoting anything, so it stands in for
+ * the withheld message. Read from the error or, for fetch, from its cause.
+ */
+function errorCode(error: unknown): string | undefined {
+  for (const candidate of [error, (error as { cause?: unknown } | null)?.cause]) {
+    const code = (candidate as { code?: unknown } | null)?.code;
+    if (typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/.test(code)) return code;
+  }
+  return undefined;
+}
+
 /** Called from reportError only, which already rate-limits repeats. */
 export function capturePosthogException(error: unknown, context: ExceptionContext): void {
   if (!client) return;
@@ -181,6 +194,7 @@ export function capturePosthogException(error: unknown, context: ExceptionContex
           route: context.route,
           http_status: context.httpStatus,
           prisma_code: context.prismaCode,
+          error_code: errorCode(error),
           ...ids,
         }),
         ...correlation(),
