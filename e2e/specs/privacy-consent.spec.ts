@@ -1,7 +1,9 @@
 import type { Page, Request } from "@playwright/test";
 import { gunzipSync } from "node:zlib";
 import { API_URL } from "../support/env";
-import { answerPosthog, expect, test } from "../support/fixtures";
+import { answerPosthog, expect, test, unique } from "../support/fixtures";
+import { createPublishedEvent } from "../support/factory";
+import { futureDate } from "../support/dates";
 
 /**
  * Journey: a visitor decides what the site may record, and the decision
@@ -12,9 +14,13 @@ import { answerPosthog, expect, test } from "../support/fixtures";
 
 type Captured = { event: string; properties: Record<string, unknown> };
 
+/** Requests that ask PostHog for settings rather than send it anything recorded. */
+const SETTINGS_PATH = /^\/ingest\/(flags|decide)\//;
+
 function decode(request: Request): Captured[] {
+  if (SETTINGS_PATH.test(new URL(request.url()).pathname)) return [];
   const body = request.postDataBuffer();
-  if (!body) return [];
+  if (!body) throw new Error("a POST without a readable body");
   const compression = new URL(request.url()).searchParams.get("compression");
   let text: string;
   // gzip is sent with or without ?compression=gzip-js: go by its magic bytes.
@@ -26,13 +32,12 @@ function decode(request: Request): Captured[] {
       text = compression === "base64" ? Buffer.from(value, "base64").toString("utf8") : value;
     }
   }
-  try {
-    const parsed = JSON.parse(text) as Captured | Captured[] | { batch?: Captured[] };
-    const events = Array.isArray(parsed) ? parsed : "batch" in parsed && Array.isArray(parsed.batch) ? parsed.batch : "event" in parsed ? [parsed as Captured] : [];
-    return events.map(expandSnapshot);
-  } catch {
-    return [];
-  }
+  // A body that cannot be read throws: returning nothing for it would let
+  // every "was not sent" assertion pass on the events it hid.
+  const parsed = JSON.parse(text) as Captured | Captured[] | { batch?: Captured[] };
+  const events = Array.isArray(parsed) ? parsed : "batch" in parsed && Array.isArray(parsed.batch) ? parsed.batch : "event" in parsed ? [parsed as Captured] : null;
+  if (!events) throw new Error(`a body that is not a list of events: ${text.slice(0, 80)}`);
+  return events.map(expandSnapshot);
 }
 
 /**
@@ -56,15 +61,26 @@ function expandSnapshot(event: Captured): Captured {
  */
 async function watchPosthog(page: Page) {
   const calls: string[] = [];
-  const events: Captured[] = [];
+  const captured: Captured[] = [];
+  const undecodable: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (!url.pathname.startsWith("/ingest/")) return;
     calls.push(url.pathname);
-    if (request.method() === "POST") events.push(...decode(request));
+    if (request.method() !== "POST") return;
+    try {
+      captured.push(...decode(request));
+    } catch (error) {
+      undecodable.push(`${url.pathname}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   });
   await page.route("**/ingest/**", answerPosthog);
-  return { calls, events, named: (name: string) => events.filter((e) => e.event === name) };
+  /** Every event sent so far; fails the test if any body could not be read. */
+  const events = () => {
+    if (undecodable.length) throw new Error(`PostHog bodies the test could not read: ${undecodable.join("; ")}`);
+    return captured;
+  };
+  return { calls, events, named: (name: string) => events().filter((e) => e.event === name) };
 }
 
 test.describe("privacy consent", () => {
@@ -100,7 +116,7 @@ test.describe("privacy consent", () => {
     await page.goto("/kolacici");
     await expect.poll(() => posthog.named("$pageview").some((e) => String(e.properties.$current_url).endsWith("/kolacici"))).toBe(true);
 
-    const sent = JSON.stringify(posthog.events);
+    const sent = JSON.stringify(posthog.events());
     expect(sent).not.toContain("reset-password");
     expect(sent).not.toContain("e2e-secret-reset-token");
     expect(sent).not.toContain("ana@example.com");
@@ -122,11 +138,11 @@ test.describe("privacy consent", () => {
     await expect(dialog).toBeHidden();
 
     await expect.poll(() => page.evaluate(() => Object.keys(window.localStorage).filter((k) => k.startsWith("ph_")))).toEqual([]);
-    const sentBefore = posthog.events.length;
+    const sentBefore = posthog.events().length;
     await page.goto("/kalendar");
     await page.goto("/");
     await expect(page.getByRole("dialog", { name: "Kolačići i privatnost" })).toBeHidden();
-    expect(posthog.events.length).toBe(sentBefore);
+    expect(posthog.events().length).toBe(sentBefore);
     expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem("mf_privacy_consent") ?? "null"))).toMatchObject({ analytics: false, replay: false });
   });
 
@@ -186,11 +202,56 @@ test.describe("session replay", () => {
       return JSON.stringify(snapshots()).includes("*********************");
     }, { timeout: 15_000 }).toBe(true);
 
-    const sent = JSON.stringify(posthog.events);
+    const sent = JSON.stringify(posthog.events());
     expect(sent).not.toContain("reset-password");
     expect(sent).not.toContain("e2e-secret-reset-token");
     expect(sent).not.toContain("E2e-typed-password-1");
     expect(sent).not.toContain("e2e-typed-search-text");
+  });
+});
+
+test.describe("session replay addresses", () => {
+  test.use({ privacyConsent: "accepted" });
+
+  // The recorder writes the page's address into the recording itself (at each
+  // full snapshot and on each navigation), and keeps every attribute of the
+  // page, where links carry the page's query onward (the calendar's returnTo).
+  test("a recording keeps no query string from the page, its links, a navigation or the referrer", async ({ page, adminApi }) => {
+    const date = futureDate(45);
+    const title = unique("E2E snimka kalendar");
+    const event = await createPublishedEvent(adminApi, { title, date });
+    const posthog = await watchPosthog(page);
+    let step = 0;
+    const nudge = async () => {
+      step += 1;
+      await page.mouse.move(100 + (step % 7) * 40, 200 + (step % 5) * 30);
+    };
+    const recorded = () => JSON.stringify(posthog.named("$snapshot"));
+
+    await page.goto("/");
+    const referrer = new URL("/kalendar?probe=e2e-replay-referrer-secret", page.url()).href;
+    await page.goto(`/kalendar?pogled=mjesec&datum=${date.iso}&probe=e2e-replay-initial-secret`, { referer: referrer });
+    // The page itself holds the query in a link: what the recording must not keep.
+    const card = page.getByRole("link").filter({ hasText: title }).first();
+    await expect(card).toHaveAttribute("href", /e2e-replay-initial-secret/);
+    await expect.poll(async () => {
+      await nudge();
+      return recorded().includes(`/eventi/${event.slug}`);
+    }, { timeout: 15_000 }).toBe(true);
+
+    // A navigation inside the app: the recorder notes the new address too.
+    await page.evaluate(() => window.history.pushState(null, "", "/kolacici?probe=e2e-replay-navigation-secret"));
+    await expect.poll(async () => {
+      await nudge();
+      return recorded().includes("/kolacici");
+    }, { timeout: 15_000 }).toBe(true);
+
+    // The referrer did arrive, without its query.
+    expect(posthog.events().some((e) => String(e.properties.$referrer ?? "").endsWith("/kalendar"))).toBe(true);
+    const sent = JSON.stringify(posthog.events());
+    expect(sent).not.toContain("e2e-replay-initial-secret");
+    expect(sent).not.toContain("e2e-replay-navigation-secret");
+    expect(sent).not.toContain("e2e-replay-referrer-secret");
   });
 });
 
@@ -212,10 +273,10 @@ test.describe("privacy consent for editors", () => {
     await expect.poll(() => sessionHeaders.length).toBeGreaterThan(0);
     expect(sessionHeaders[0]).toMatch(/^[0-9a-f-]{36}$/);
     // Identified by internal ID, never by e-mail.
-    await expect.poll(() => posthog.events.some((e) => e.event === "$identify")).toBe(true);
-    const identify = posthog.events.find((e) => e.event === "$identify");
+    await expect.poll(() => posthog.events().some((e) => e.event === "$identify")).toBe(true);
+    const identify = posthog.events().find((e) => e.event === "$identify");
     expect(String(identify?.properties.distinct_id)).toMatch(/^user:\d+$/);
-    expect(JSON.stringify(posthog.events)).not.toContain("e2e-admin@manifestacije.test");
+    expect(JSON.stringify(posthog.events())).not.toContain("e2e-admin@manifestacije.test");
   });
 });
 
