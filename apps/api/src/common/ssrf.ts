@@ -142,7 +142,7 @@ function blockedIPv6Reason(address: string): string | null {
   if (g0 === 0x2001 && g1 === 0x0000) return "Teredo tunnel (2001::/32)";
   if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return "discard-only (100::/64)";
   if (g0 === 0x2001 && g1 === 0x0db8) return "documentation (2001:db8::/32)";
-  if ((g0 & 0xfff0) === 0x3ff0) return "documentation (3fff::/20)";
+  if (g0 === 0x3fff && (g1 & 0xf000) === 0) return "documentation (3fff::/20)";
   if ((g0 & 0xfe00) === 0xfc00) return "unique local (fc00::/7)";
   if ((g0 & 0xff00) === 0xff00) return "multicast (ff00::/8)";
   return null;
