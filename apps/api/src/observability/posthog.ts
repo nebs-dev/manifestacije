@@ -151,9 +151,34 @@ function safeError(error: unknown): Error {
   const message = `${name} (message withheld: it can quote submitted text; read it in Sentry by request_id)`;
   const copy = new Error(message);
   copy.name = name;
-  const frames = (original.stack ?? "").split("\n").filter((line) => /^\s+at\s/.test(line));
-  copy.stack = [`${name}: ${message}`, ...frames].join("\n");
+  copy.stack = [`${name}: ${message}`, ...framesBelowMessage(original)].join("\n");
   return copy;
+}
+
+/**
+ * The stack's frames, read only below its header and only as long as they
+ * run. V8 writes the header (`name: message`, as `String(error)` reads them
+ * when `stack` is first read) above the frames, so a message that spans lines
+ * can hold a line shaped like a frame (`    at Title (/file.js:1:1)`). A stack
+ * that does not start with the error's current header is not read at all:
+ * its message was changed after the stack was written, and there is no
+ * telling where the old one ends. Frames stop at the first line that is not
+ * one, so a section appended below them (`Caused by: <message>`) goes too.
+ */
+function framesBelowMessage(error: Error): string[] {
+  const stack = typeof error.stack === "string" ? error.stack : "";
+  const name = error.name === undefined ? "Error" : String(error.name);
+  const message = error.message === undefined ? "" : String(error.message);
+  const header = !name ? message : !message ? name : `${name}: ${message}`;
+  if (!stack.startsWith(header)) return [];
+  const lines = stack.slice(header.length).split("\n");
+  if (lines.shift() !== "") return [];
+  const frames: string[] = [];
+  for (const line of lines) {
+    if (!/^\s+at\s/.test(line)) break;
+    frames.push(line);
+  }
+  return frames;
 }
 
 export type ExceptionContext = {

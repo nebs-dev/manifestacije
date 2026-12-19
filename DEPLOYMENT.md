@@ -363,7 +363,11 @@ Not marketing. It gets three kinds of record, all in one PostHog project on
 - **Server errors** (`$exception`) through the same `reportError` sink that
   feeds Sentry, rate-limited the same way: class, stack frames, a system error
   code when there is one (`error_code`, e.g. `ECONNREFUSED`) and the request
-  and session IDs — never the message, which can quote submitted text. The
+  and session IDs — never the message, which can quote submitted text. Frames
+  are read only from the run of frames directly below the stack's
+  `name: message` header, so a message line shaped like a frame, or a section
+  appended below the frames, is not sent; an error whose stack no longer
+  starts with its current header is sent without frames. The
   redacted message goes to Sentry only (none for Prisma); `request_id` links
   the two.
 - **Browser analytics, errors and session replay — only after consent**, from

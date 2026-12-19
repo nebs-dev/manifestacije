@@ -26,6 +26,8 @@ import { MonitoredSourcesController } from "../src/monitored-sources/monitored-s
 
 const SECRET_TOKEN = "eyJhbGciOiJIUzI1NiJ9.synthetic-session-token.signature";
 const SUBMITTED_TITLE = "Koncert kod Andrijane, 091 234 5678, andrijana@example.com";
+/** Submitted text that spans lines, two of them shaped like stack frames. */
+const FRAME_SHAPED_MESSAGE = `Uvoz nije uspio:\n    at KoncertKodAndrijane (/srv/andrijana-horvat-${SECRET_TOKEN}.js:1:1)\n    at Object.<anonymous> (/srv/091-234-5678.js:2:2)`;
 const SCREENSHOT = "iVBORw0KGgo" + "A".repeat(4000);
 const SESSION_ID = "01931c4f-2b6e-7c3a-9f00-0123456789ab";
 const ANON_DISTINCT_ID = "01931c4f-2b6e-7c3a-9f00-ba9876543210";
@@ -63,6 +65,31 @@ class ProbeController {
   @TrackWorkflow("event_updated")
   crash(@Param("id") _id: string) {
     throw new Error(`Spremanje nije uspjelo za ${SUBMITTED_TITLE}`);
+  }
+
+  @Post("events/:id/multiline")
+  @TrackWorkflow("event_updated")
+  multiline(@Param("id") _id: string) {
+    throw new Error(FRAME_SHAPED_MESSAGE);
+  }
+
+  @Post("events/:id/reworded")
+  @TrackWorkflow("event_updated")
+  reworded(@Param("id") _id: string) {
+    // The stack is written when first read; a message changed after that no
+    // longer heads it, and the old one, frame-shaped lines and all, still does.
+    const error = new Error(FRAME_SHAPED_MESSAGE);
+    void error.stack;
+    error.message = "Uvoz nije uspio";
+    throw error;
+  }
+
+  @Post("events/:id/caused")
+  @TrackWorkflow("event_updated")
+  caused(@Param("id") _id: string) {
+    const error = new Error("Uvoz nije uspio");
+    error.stack += `\nCaused by: ${FRAME_SHAPED_MESSAGE}`;
+    throw error;
   }
 
   @Post("events/:id/unreachable")
@@ -230,6 +257,48 @@ describe("PostHog: editor workflow events", () => {
       expect(raw).not.toContain("Andrijan");
       expect(raw).not.toContain("091 234 5678");
       expect(raw).not.toContain("andrijana@example.com");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("keeps only the frames under the message: a message line shaped like a frame is not a frame", async () => {
+    const app = await boot();
+    try {
+      const res = await post(`${app.base}/probe/events/9/multiline`, {}, { "x-test-user": "42" });
+      expect(res.status).toBe(500);
+      await flushPosthog();
+      const [exception] = posthog.events().filter((e) => e.event === "$exception");
+      const [entry] = exception.properties.$exception_list as { stacktrace?: { frames?: { function?: string }[] } }[];
+      // The real frames are still there; the quoted ones are not.
+      expect(entry.stacktrace?.frames?.some((frame) => frame.function === "ProbeController.multiline")).toBe(true);
+      const raw = posthog.raw();
+      expect(raw).not.toContain("KoncertKodAndrijane");
+      expect(raw).not.toContain("andrijana-horvat");
+      expect(raw).not.toContain("091-234-5678");
+      expect(raw).not.toContain(SECRET_TOKEN);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("reads no frames from a stack its message no longer heads, and none past the first run of frames", async () => {
+    const app = await boot();
+    try {
+      for (const route of ["reworded", "caused"]) {
+        const res = await post(`${app.base}/probe/events/9/${route}`, {}, { "x-test-user": "42" });
+        expect(res.status).toBe(500);
+      }
+      await flushPosthog();
+      const exceptions = posthog.events().filter((e) => e.event === "$exception");
+      expect(exceptions).toHaveLength(2);
+      // The appended section goes; the error's own frames stay.
+      const [, caused] = exceptions.map((e) => (e.properties.$exception_list as { stacktrace?: { frames?: { function?: string }[] } }[])[0]);
+      expect(caused.stacktrace?.frames?.some((frame) => frame.function === "ProbeController.caused")).toBe(true);
+      const raw = posthog.raw();
+      expect(raw).not.toContain("KoncertKodAndrijane");
+      expect(raw).not.toContain("andrijana-horvat");
+      expect(raw).not.toContain(SECRET_TOKEN);
     } finally {
       await app.close();
     }
