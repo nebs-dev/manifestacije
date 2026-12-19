@@ -372,13 +372,21 @@ Not marketing. It gets three kinds of record, all in one PostHog project on
   the two.
 - **Browser analytics, errors and session replay — only after consent**, from
   the banner (`mf_privacy_consent` in localStorage). Replay is a separate
-  choice. Pageview URLs, and every address a replay holds (the page's, a
-  request's, and each link's and form target's in the recorded page), lose
-  their query string and fragment; browser errors keep their type and frames,
+  choice. Pageview URLs, and the addresses a replay holds (the page's, a
+  request's, and each link's and form target's `href`/`action`/`formaction`
+  and image's `src`/`srcset` in the recorded page), lose their query string
+  and fragment; an image optimizer address (a `/_next/image` path) keeps only
+  its `w` and `q`, and its `url` loses its query too. Addresses in inline
+  styles, iframes and video posters are not rewritten; the site renders none
+  that carry a query. Browser errors keep their type (a class name, else `Error`) and frames,
   not their message; nothing at all
-  is sent from password-reset or claim pages; replay masks every input, runs
-  all other text through the same redaction as Sentry, and on pages that list
-  people (users, organizers, claims, e-mail deliveries) masks all text. Withdrawal stops the SDK and deletes what it stored.
+  is sent from password-reset or claim pages; replay masks every input, leaves
+  out file inputs and local image previews (recorded as empty boxes), runs all
+  other text, text attributes such as `aria-label`, `alt` and `title`
+  included, through the same redaction as Sentry, and masks all of it on pages
+  that list people (users, organizers, claims, e-mail deliveries) and inside
+  anything marked `data-ph-sensitive` (the names of chosen files, which show
+  as asterisks). Withdrawal stops the SDK and deletes what it stored.
 
 **Correlation.** After consent, the browser adds `X-POSTHOG-SESSION-ID` to
 calls to the API (`tracing_headers`). The API validates it as a UUID and puts

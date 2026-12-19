@@ -77,6 +77,21 @@ describe("PostHog privacy: what leaves the browser", () => {
     expect(JSON.stringify(sent)).not.toMatch(/Andrijan|Spremanje|ana@example\.com|eyJhbGciOi/)
   })
 
+  // An error's name is set by whoever made it, and its type is sent as it is
+  // unless replaced: it must pass the same check as the name in the value.
+  it("sends a captured error's type only when it reads as a class name", () => {
+    const sent = beforeSend(event("$exception", {
+      $current_url: "https://manifestacije.hr/admin/events/3",
+      $exception_list: [
+        { type: "Koncert kod Andrijane, 091 234 5678", value: "x", stacktrace: { type: "raw", frames: [] } },
+        { type: "DOMException", value: "y" },
+      ],
+    }))
+    const list = sent?.properties.$exception_list as { type: string; value: string }[]
+    expect(list.map((e) => e.type)).toEqual(["Error", "DOMException"])
+    expect(JSON.stringify(sent)).not.toMatch(/Andrijan|234 5678/)
+  })
+
   it("strips the query from a frame's file, which for an inline script is the page itself", () => {
     const sent = beforeSend(event("$exception", {
       $current_url: "https://manifestacije.hr/kalendar",
@@ -134,9 +149,49 @@ describe("PostHog configuration", () => {
     expect(mask!("href", "/reset-password?token=abc", link)).toBe("/[sensitive]")
     expect(mask!("action", "/admin/search?q=Andrijana", link)).toBe("/admin/search")
     expect(mask!("formaction", "/x?y=1", link)).toBe("/x")
-    // Image addresses carry rendering parameters, not the page's state.
-    expect(mask!("src", "/_next/image?url=%2Fposter.jpg&w=640&q=75", link)).toBe("/_next/image?url=%2Fposter.jpg&w=640&q=75")
     expect(mask!("class", "grid gap-4", link)).toBe("grid gap-4")
+  })
+
+  // An image's address can be any third party's, as a source's images are:
+  // a signed CDN link or a presigned bucket URL carries its token in the
+  // query. The site's own image optimizer keeps its size and quality, which
+  // the recording needs to load the image, and its source loses its query.
+  it("strips the query from image addresses, and keeps only the optimizer's size and quality", () => {
+    const mask = config(true).session_recording?.maskAttributeFn
+    const img = {} as Element
+    expect(mask!("src", "/_next/image?url=%2Fposter.jpg&w=640&q=75", img)).toBe("/_next/image?url=%2Fposter.jpg&w=640&q=75")
+    expect(mask!("src", "https://res.cloudinary.com/demo/image/upload/v1/poster.jpg", img)).toBe("https://res.cloudinary.com/demo/image/upload/v1/poster.jpg")
+    expect(mask!("src", "https://bucket.s3.amazonaws.com/poster.jpg?X-Amz-Signature=e2e-signed-secret&X-Amz-Credential=AKIA", img)).toBe("https://bucket.s3.amazonaws.com/poster.jpg")
+    const optimized = mask!("src", "http://127.0.0.1:3300/_next/image?url=https%3A%2F%2Fscontent.fbcdn.net%2Fv%2Fposter.jpg%3Foh%3De2e-signed-secret%26oe%3D1&w=640&q=75&extra=private-value", img)
+    expect(optimized).toBe("http://127.0.0.1:3300/_next/image?url=https%3A%2F%2Fscontent.fbcdn.net%2Fv%2Fposter.jpg&w=640&q=75")
+    const srcset = mask!("srcset", "/_next/image?url=https%3A%2F%2Fcdn.example%2Fa.jpg%3Ftoken%3Dsecret-1&w=640&q=75 1x, https://cdn.example/a.jpg?token=secret-2 2x", img)
+    expect(srcset).toBe("/_next/image?url=https%3A%2F%2Fcdn.example%2Fa.jpg&w=640&q=75 1x, https://cdn.example/a.jpg 2x")
+    // A comma inside an address is not a candidate's end.
+    expect(mask!("srcset", "https://res.cloudinary.com/demo/image/upload/w_640,h_480/poster.jpg 1x", img)).toBe("https://res.cloudinary.com/demo/image/upload/w_640,h_480/poster.jpg 1x")
+    // A data: URL's own commas make the set unsplittable: kept only without a query.
+    expect(mask!("srcset", "data:image/png;base64,iVBORw0KGgo= 1x", img)).toBe("data:image/png;base64,iVBORw0KGgo= 1x")
+    expect(mask!("srcset", "data:image/png;base64,iVBORw0KGgo= 1x, https://cdn.example/a.jpg?token=secret 2x", img)).toBe("")
+  })
+
+  // Text in attributes is text a visitor reads (a button's label names the
+  // file it removes): it gets the same masking as the text on the page.
+  it("masks text attributes as it masks the page's text, and leaves other attributes alone", () => {
+    const mask = config(true).session_recording?.maskAttributeFn
+    const plain = { closest: () => null } as unknown as Element
+    const marked = { closest: (selector: string) => (selector === "[data-ph-sensitive]" ? {} : null) } as unknown as Element
+    expect(mask!("aria-label", "Ukloni Ana-Horvat-plakat.jpg", marked)).toBe("****************************")
+    expect(mask!("alt", "Slika 1: Ana-Horvat.jpg", marked)).toBe("***********************")
+    expect(mask!("aria-label", "Zatvori", plain)).toBe("Zatvori")
+    expect(mask!("title", "Kontakt: ana@example.com", plain)).not.toContain("ana@example.com")
+    expect(mask!("data-state", "open", marked)).toBe("open")
+  })
+
+  // maskAllInputs leaves a file input's value (C:\fakepath\<file name>) as
+  // it is: the recorder's list of masked input types has no "file".
+  it("blocks file inputs from the recording, with images from local files", () => {
+    const selector = config(true).session_recording?.blockSelector
+    expect(selector).toContain("input[type='file']")
+    expect(selector).toContain("img[src^='blob:']")
   })
 
   it("goes through the site's own /ingest proxy, keeps no cookies, and creates people only on login", () => {

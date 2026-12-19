@@ -260,17 +260,77 @@ test.describe("session replay addresses", () => {
       return recorded().includes("/kolacici");
     }, { timeout: 15_000 }).toBe(true);
 
+    // An image whose address carries a token, as a source's signed CDN image
+    // does: the recording keeps the address and loses the query.
+    await page.evaluate(() => {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = "/e2e-replay-image.png?X-Amz-Signature=e2e-replay-image-secret";
+      img.srcset = "/e2e-replay-image.png?token=e2e-replay-srcset-secret 2x";
+      document.querySelector("main")?.append(img);
+    });
+    await expect.poll(async () => {
+      await nudge();
+      return recorded().includes("/e2e-replay-image.png");
+    }, { timeout: 15_000 }).toBe(true);
+
     // The referrer did arrive, without its query.
     expect(posthog.events().some((e) => String(e.properties.$referrer ?? "").endsWith("/kalendar"))).toBe(true);
     const sent = JSON.stringify(posthog.events());
     expect(sent).not.toContain("e2e-replay-initial-secret");
     expect(sent).not.toContain("e2e-replay-navigation-secret");
     expect(sent).not.toContain("e2e-replay-referrer-secret");
+    expect(sent).not.toContain("e2e-replay-image-secret");
+    expect(sent).not.toContain("e2e-replay-srcset-secret");
   });
 });
 
 test.describe("privacy consent for editors", () => {
   test.use({ privacyConsent: "accepted" });
+
+  // The recorder masks every input type but "file", whose value is
+  // C:\fakepath\<file name>; the bulk upload also shows each chosen file's
+  // name, in its list, in a button's label and in a refusal's toast.
+  test("a recording keeps no name of a file an editor chooses", async ({ adminPage }) => {
+    const posthog = await watchPosthog(adminPage);
+    let step = 0;
+    const nudge = async () => {
+      step += 1;
+      await adminPage.mouse.move(100 + (step % 7) * 40, 200 + (step % 5) * 30);
+    };
+    const recorded = () => JSON.stringify(posthog.named("$snapshot"));
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+
+    await adminPage.goto("/admin/bulk-posters");
+    await expect(adminPage.getByRole("heading", { name: "Masovni unos plakata" })).toBeVisible();
+    await expect.poll(async () => {
+      await nudge();
+      return recorded().includes("Masovni unos plakata");
+    }, { timeout: 15_000 }).toBe(true);
+
+    // Chosen the way an editor chooses: the button opens the file dialog.
+    const choose = async (file: { name: string; mimeType: string; buffer: Buffer }) => {
+      const chooser = adminPage.waitForEvent("filechooser");
+      await adminPage.getByRole("button", { name: "Odaberi plakate" }).click();
+      await (await chooser).setFiles(file);
+    };
+    await choose({ name: "e2e-replay-file-Ana-Horvat.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+    await expect(adminPage.getByText(/e2e-replay-file-Ana-Horvat\.txt: podržani/)).toBeVisible();
+    await choose({ name: "e2e-replay-file-Ana-Horvat.png", mimeType: "image/png", buffer: png });
+    await expect(adminPage.getByRole("status")).toHaveText(/Obrađeno 0 od 1/);
+    await expect(adminPage.getByRole("button", { name: "Ukloni e2e-replay-file-Ana-Horvat.png" })).toBeVisible();
+    // The list arrived in the recording; the names must not have.
+    await expect.poll(async () => {
+      await nudge();
+      // React writes "Obrađeno 0 od 1" as four text nodes.
+      return recorded().includes("Obrađeno");
+    }, { timeout: 15_000 }).toBe(true);
+
+    const sent = JSON.stringify(posthog.events());
+    expect(sent).not.toContain("e2e-replay-file");
+    expect(sent).not.toContain("Ana-Horvat");
+    expect(sent.toLowerCase()).not.toContain("fakepath");
+  });
 
   test("an editor's API calls carry the PostHog session, so server events and errors link to it", async ({ adminPage }) => {
     const posthog = await watchPosthog(adminPage);

@@ -97,7 +97,8 @@ export default function KolaciciPage() {
           <h3>Snimanje sesija (zasebna privola)</h3>
           <p>
             Uz zasebnu privolu PostHog snima kretanje po stranici kako bismo vidjeli što je prethodilo
-            grešci. Svi unosi u obrasce su prikriveni, adrese e-pošte i brojevi telefona uklonjeni, a na
+            grešci. Svi unosi u obrasce i nazivi odabranih datoteka su prikriveni, polja za odabir
+            datoteka izostavljena, adrese e-pošte i brojevi telefona uklonjeni, a na
             stranicama s popisima osoba u administraciji sav je tekst prikriven. Ne snimaju se mrežni
             zahtjevi, njihov sadržaj ni konzola preglednika. Koristi istu lokalnu pohranu kao analitika.
           </p>

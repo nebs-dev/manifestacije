@@ -72,10 +72,11 @@ export default function PravilaPrivatnostiPage() {
             Ako na to pristanete, preglednik šalje podatke o korištenju stranice i greškama (PostHog,
             Google Analytics), a uz zasebnu privolu i snimku kretanja po stranici (PostHog). Za greške
             PostHog prima njihovu vrstu i mjesto u kodu, bez poruke. U snimkama su
-            svi unosi u obrasce prikriveni, a adrese e-pošte i brojevi telefona uklonjeni; stranice za
+            svi unosi u obrasce i nazivi odabranih datoteka prikriveni, polja za odabir datoteka
+            izostavljena, a adrese e-pošte i brojevi telefona uklonjeni; stranice za
             promjenu lozinke i preuzimanje profila ne snimaju se niti se s njih išta šalje. Iz adresa
-            stranica koje šalje PostHog, i iz poveznica u snimkama, uklanjamo parametre upita, u kojima
-            mogu biti tokeni. Privolu možete povući u bilo
+            stranica koje šalje PostHog, i iz poveznica i slika u snimkama, uklanjamo parametre upita u kojima
+            mogu biti tokeni; za slike zadržavamo samo njihovu veličinu i kvalitetu. Privolu možete povući u bilo
             kojem trenutku putem „Postavke kolačića”.
           </p>
 

@@ -10,11 +10,13 @@ import { redactString } from "@/lib/sentry-options"
  * - no query string or fragment on any URL
  * - errors as their type and stack frames, never their message
  * - autocapture without element text or attributes
- * - session replay with every input masked, all other text passed through
- *   the same redaction as Sentry, and fully masked on pages that list people
+ * - session replay with every input masked, file inputs and local images
+ *   left out, all other text (attributes a visitor reads included) passed
+ *   through the same redaction as Sentry, and fully masked on pages that list
+ *   people or inside anything marked `data-ph-sensitive`
  * - no network bodies, headers, timings or console output in replays, and
- *   no query string on any address a replay holds: the page's, a request's,
- *   or a link's in the recorded page
+ *   no query string on the addresses a replay holds: the page's, a
+ *   request's, and a link's, form target's or image's in the recorded page
  */
 
 export const POSTHOG_PROXY_PATH = "/ingest"
@@ -48,6 +50,13 @@ function pathnameOf(properties: Record<string, unknown>): string {
 const URL_KEY = /(url|referrer|href|pathname)$/i
 /** Attributes of a recorded page that hold an address a visitor navigates to. */
 const NAVIGATION_ATTRIBUTE = /^(href|action|formaction|xlink:href)$/i
+/** Attributes of a recorded page that hold an image's address; `srcset` holds several. */
+const IMAGE_ATTRIBUTE = /^src$/i
+const IMAGE_SET_ATTRIBUTE = /^srcset$/i
+/** Attributes of a recorded page that hold text a visitor reads or hears. */
+const TEXT_ATTRIBUTE = /^(aria-label|aria-description|aria-valuetext|alt|title|placeholder)$/i
+/** What the site's image optimizer needs to serve the image: not its source's query. */
+const OPTIMIZER_PARAMS = ["w", "q"]
 const SENSITIVE_PLACEHOLDER = "/[sensitive]"
 
 /**
@@ -65,6 +74,62 @@ function sanitizeLocation(value: string): string {
   } catch {
     return clean
   }
+}
+
+/**
+ * An image address as a recording keeps it. Any third party's image can be
+ * shown (a source's images are), and a signed CDN link or a presigned bucket
+ * URL carries its token in the query, so the query goes. The site's own
+ * optimizer (`/_next/image`) keeps its size and quality, so the recording can
+ * still load the image, and its `url` loses its query the same way. Matched by
+ * path, on any host: another site's optimizer keeps no more than its size
+ * and quality either.
+ */
+function sanitizeImageAddress(value: string): string {
+  if (/^(data|blob):/i.test(value)) return value
+  const base = sanitizeLocation(value)
+  let parsed: URL
+  try {
+    parsed = new URL(value, "https://placeholder.invalid")
+  } catch {
+    return base
+  }
+  if (!parsed.pathname.endsWith("/_next/image")) return base
+  const source = parsed.searchParams.get("url")
+  if (!source) return base
+  const kept = new URLSearchParams({ url: sanitizeLocation(source) })
+  for (const name of OPTIMIZER_PARAMS) {
+    const param = parsed.searchParams.get(name)
+    if (param !== null) kept.set(name, param)
+  }
+  return `${base}?${kept.toString()}`
+}
+
+/**
+ * Each candidate of a `srcset` ("address width, address width…"), its address
+ * as above. Split on a comma and a space: the recorder rewrites every srcset
+ * into that form before this sees it, and a bare comma can sit inside an
+ * address (Cloudinary's "w_640,h_480"). A data: URL has commas of its own, so
+ * a set that holds one is kept only while nothing in it has a query.
+ */
+function sanitizeSrcset(value: string): string {
+  if (/data:/i.test(value)) return value.includes("?") ? "" : value
+  return value
+    .split(/,\s+/)
+    .map((candidate) => {
+      const [address, ...descriptor] = candidate.trim().split(/\s+/)
+      return [sanitizeImageAddress(address ?? ""), ...descriptor].join(" ")
+    })
+    .join(", ")
+}
+
+/** An attribute of the recorded page, as the recording keeps it. */
+export function maskReplayAttribute(name: string, value: string, element?: Element | null): string {
+  if (NAVIGATION_ATTRIBUTE.test(name)) return sanitizeLocation(value)
+  if (IMAGE_SET_ATTRIBUTE.test(name)) return sanitizeSrcset(value)
+  if (IMAGE_ATTRIBUTE.test(name)) return sanitizeImageAddress(value)
+  if (TEXT_ATTRIBUTE.test(name)) return maskReplayText(value, element as HTMLElement | null | undefined)
+  return value
 }
 
 function sanitizeUrlKeys<T extends Record<string, unknown> | undefined>(values: T): T {
@@ -101,7 +166,7 @@ function withoutExceptionMessages(properties: Record<string, unknown>): Record<s
     const frames = Array.isArray(stacktrace?.frames)
       ? stacktrace.frames.map((frame) => (frame !== null && typeof frame === "object" ? sanitizeFrameFiles(frame as Record<string, unknown>) : frame))
       : undefined
-    return { ...entry, value: `${name} (message withheld)`, ...(frames ? { stacktrace: { ...stacktrace, frames } } : {}) }
+    return { ...entry, type: name, value: `${name} (message withheld)`, ...(frames ? { stacktrace: { ...stacktrace, frames } } : {}) }
   })
   return out
 }
@@ -168,7 +233,10 @@ export function posthogConfig({ apiUrl, replay }: { apiUrl: string; replay: bool
       maskTextSelector: "*",
       maskTextFn: (text, element) => maskReplayText(text, element),
       // Local previews of uploaded posters can show phone numbers and faces.
-      blockSelector: "img[src^='data:'], img[src^='blob:'], [data-ph-block]",
+      // A file input's value is C:\fakepath\<file name>, and the recorder
+      // masks every input type but "file": a blocked element is recorded as
+      // an empty box of the same size.
+      blockSelector: "img[src^='data:'], img[src^='blob:'], input[type='file'], [data-ph-block]",
       recordHeaders: false,
       recordBody: false,
       // The recorder writes the page's address into the recording itself, at
@@ -176,10 +244,10 @@ export function posthogConfig({ apiUrl, replay }: { apiUrl: string; replay: bool
       // looks; it passes each of those, and each network request's URL,
       // through this callback (posthog-js 1.458, lazy recorder).
       maskCapturedNetworkRequestFn: (request) => ({ ...request, name: sanitizeLocation(request.name) }),
-      // The recorder keeps every attribute of the page, and links carry the
-      // page's own query onward (the calendar's returnTo). Image addresses
-      // keep theirs: they hold rendering parameters, not the page's state.
-      maskAttributeFn: (name, value) => (NAVIGATION_ATTRIBUTE.test(name) ? sanitizeLocation(value) : value),
+      // The recorder keeps every attribute of the page: links carry the
+      // page's own query onward (the calendar's returnTo), images can carry
+      // a third party's token, and labels are text a visitor reads.
+      maskAttributeFn: (name, value, element) => maskReplayAttribute(name, value, element),
     },
     // X-POSTHOG-SESSION-ID and X-POSTHOG-DISTINCT-ID on calls to the API
     // only, so a server event and a Sentry report link to this session.
