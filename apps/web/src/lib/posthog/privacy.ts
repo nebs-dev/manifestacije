@@ -210,6 +210,11 @@ export function posthogConfig({ apiUrl, replay }: { apiUrl: string; replay: bool
     ui_host: POSTHOG_EU_UI_HOST,
     // localStorage only: no PostHog cookie is set at all.
     persistence: "localStorage",
+    // Opting out also turns the SDK's persistence off: it removes what it
+    // stored and every later save is a no-op. Without this, a withdrawal can
+    // only delete the keys once, and the SDK's own deferred work (a debounced
+    // save, a config change from stopping the recorder) writes them back.
+    opt_out_persistence_by_default: true,
     person_profiles: "identified_only",
     capture_pageview: "history_change",
     capture_pageleave: true,

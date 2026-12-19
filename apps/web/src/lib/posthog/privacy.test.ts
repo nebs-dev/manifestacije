@@ -199,6 +199,9 @@ describe("PostHog configuration", () => {
     expect(c.api_host).toBe("/ingest")
     expect(c.ui_host).toBe("https://eu.posthog.com")
     expect(c.persistence).toBe("localStorage")
+    // Opting out switches the SDK's persistence off, so what it does after a
+    // withdrawal cannot write its storage back (see persistence.test.ts).
+    expect(c.opt_out_persistence_by_default).toBe(true)
     expect(c.person_profiles).toBe("identified_only")
     expect(c.mask_all_text).toBe(true)
     expect(c.mask_all_element_attributes).toBe(true)

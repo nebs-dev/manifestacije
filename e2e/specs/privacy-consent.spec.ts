@@ -137,7 +137,14 @@ test.describe("privacy consent", () => {
     expect(sent).not.toContain("grad=osijek");
   });
 
-  test("withdrawing consent stops PostHog and clears what it stored", async ({ page }) => {
+  /** Every `ph_` key in the page's storage, local and session. */
+  const storedByPosthog = (page: Page) =>
+    page.evaluate(() => [window.localStorage, window.sessionStorage].flatMap((store) => Object.keys(store).filter((key) => key.startsWith("ph_"))));
+
+  test("withdrawing consent stops PostHog and clears what it stored, for good", async ({ page }) => {
+    // The SDK saves and retries on timers. A fake clock lets the test run all
+    // of them on demand, so it does not depend on when they would have fired.
+    await page.clock.install();
     const posthog = await watchPosthog(page);
     await page.goto("/kolacici");
     await page.getByRole("dialog", { name: "Kolačići i privatnost" }).getByRole("button", { name: "Prihvati sve" }).click();
@@ -151,13 +158,51 @@ test.describe("privacy consent", () => {
     await dialog.getByRole("button", { name: "Spremi odabir" }).click();
     await expect(dialog).toBeHidden();
 
-    await expect.poll(() => page.evaluate(() => Object.keys(window.localStorage).filter((k) => k.startsWith("ph_")))).toEqual([]);
+    // Everything the SDK still had scheduled runs now: a deferred save, a
+    // retry, a flush. None of it may bring its storage back.
+    await page.clock.runFor(120_000);
+    expect(await storedByPosthog(page)).toEqual([]);
     const sentBefore = posthog.events().length;
     await page.goto("/kalendar");
     await page.goto("/");
     await expect(page.getByRole("dialog", { name: "Kolačići i privatnost" })).toBeHidden();
+    // A reload starts nothing and stores nothing.
+    await page.reload();
+    await page.clock.runFor(120_000);
+    expect(await storedByPosthog(page)).toEqual([]);
     expect(posthog.events().length).toBe(sentBefore);
     expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem("mf_privacy_consent") ?? "null"))).toMatchObject({ analytics: false, replay: false });
+  });
+
+  // The last decision is the one that holds, however quickly they follow one
+  // another: each save closes the dialog, and the next one opens at once.
+  test("quick changes of mind end in the state of the last one", async ({ page }) => {
+    await page.clock.install();
+    const posthog = await watchPosthog(page);
+    await page.goto("/kolacici");
+    const dialog = page.getByRole("dialog", { name: "Kolačići i privatnost" });
+    await dialog.getByRole("button", { name: "Prihvati sve" }).click();
+    const choose = async (analytics: boolean) => {
+      await page.getByRole("main").getByRole("button", { name: "Postavke kolačića" }).click();
+      const box = dialog.getByRole("checkbox", { name: /Analitika i dijagnostika/ });
+      if (analytics) await box.check();
+      else await box.uncheck();
+      await dialog.getByRole("button", { name: "Spremi odabir" }).click();
+      await expect(dialog).toBeHidden();
+    };
+    for (const analytics of [false, true, false, true, false]) await choose(analytics);
+    await page.clock.runFor(120_000);
+    expect(await storedByPosthog(page)).toEqual([]);
+    const sent = posthog.events().length;
+    await page.reload();
+    await page.clock.runFor(120_000);
+    expect(await storedByPosthog(page)).toEqual([]);
+    expect(posthog.events().length).toBe(sent);
+
+    // And the other way round: ending in consent, PostHog is on again.
+    await choose(true);
+    await expect.poll(() => posthog.events().length).toBeGreaterThan(sent);
+    await expect.poll(async () => (await storedByPosthog(page)).length).toBeGreaterThan(0);
   });
 
   test("consent given again after a withdrawal is honoured, also on a later visit", async ({ page }) => {
