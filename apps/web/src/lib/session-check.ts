@@ -1,4 +1,5 @@
 import { API_URL } from "@/lib/api"
+import { setAnalyticsUser } from "@/lib/posthog/client"
 
 export type SessionUser = { id: number; email: string; name?: string; role: string; organizerId: number | null }
 
@@ -71,8 +72,17 @@ export function checkSession(token: string | null, options: { fetchImpl?: typeof
   const promise = requestSession(token, options.fetchImpl ?? fetch)
   const entry = { token, at: now, promise }
   recent = entry
-  // Only a definitive answer is worth reusing; retry soon after a failure.
-  promise.then((result) => { if (result.kind !== "valid" && recent === entry) recent = null })
+  promise.then((result) => {
+    // Sign-out and sign-in reset `recent`, and a check for another token
+    // replaces it: an answer for a session that has since ended must not
+    // identify its user again, nor sign out the session that replaced it.
+    if (recent !== entry) return
+    // Only a definitive answer is worth reusing; retry soon after a failure.
+    if (result.kind !== "valid") recent = null
+    // Diagnostics know the editor by internal ID and role, never e-mail or name.
+    if (result.kind === "valid") setAnalyticsUser({ id: result.user.id, role: result.user.role })
+    else if (result.kind === "invalid") setAnalyticsUser(null)
+  })
   return promise
 }
 

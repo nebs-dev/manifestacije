@@ -5,6 +5,7 @@ import { AuthUser } from "../auth/auth.types";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { requireOrganizerId } from "../organizers/organizer.controller";
 import { EventRevisionsService } from "./event-revisions.service";
+import { TrackWorkflow } from "../observability/workflow-events";
 
 import { NotificationsService } from "../admin/notifications.service";
 
@@ -28,10 +29,10 @@ export class AdminEventRevisionsController {
     }
     return revision;
   }
-  @Post(":id/approve") approve(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: ReviewEventRevisionDto) {
+  @Post(":id/approve") @TrackWorkflow("revision_approved") approve(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: ReviewEventRevisionDto) {
     return this.revisions.decide(Number(id), user.id, dto.version, "APPROVED");
   }
-  @Post(":id/reject") reject(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: ReviewEventRevisionDto) {
+  @Post(":id/reject") @TrackWorkflow("revision_rejected") reject(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: ReviewEventRevisionDto) {
     return this.revisions.decide(Number(id), user.id, dto.version, "REJECTED", dto.reason);
   }
 }

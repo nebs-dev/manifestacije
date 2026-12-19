@@ -16,9 +16,14 @@ test("@mobile the admin drawer opens, navigates and closes", async ({ adminPage:
   await page.goto("/admin");
 
   const openMenu = page.getByRole("button", { name: "Otvori izbornik" });
+  const sidebar = page.getByRole("navigation", { name: "Administracija" }).first();
+  // The shell renders after its session check: wait for whichever navigation
+  // this viewport has before deciding which one it is. An instant isVisible()
+  // here raced that check on WebKit and took the desktop branch on a phone.
+  await expect(openMenu.or(sidebar)).toBeVisible();
   if (!(await openMenu.isVisible())) {
     // Desktop: the sidebar is permanent, so there is nothing to open.
-    await expect(page.getByRole("navigation", { name: "Administracija" }).first()).toBeVisible();
+    await expect(sidebar).toBeVisible();
     return;
   }
 

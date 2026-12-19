@@ -10,6 +10,8 @@ import { UploadsService } from "./uploads.service";
 import { OrganizerClaimService } from "../organizer-claims/organizer-claim.service";
 import { EventPreviewService } from "../events/event-preview.service";
 import { RejectOrganizerClaimDto, BulkInviteUnclaimedDto } from "../organizer-claims/organizer-claim.dto";
+import { TrackWorkflow } from "../observability/workflow-events";
+import { adminChannel, imageUpload, sourceInput, sourceResult } from "../observability/workflow-descriptions";
 
 @Controller("admin")
 @UseGuards(JwtAuthGuard)
@@ -24,8 +26,8 @@ export class AdminController {
 
   @Get("pending-counts") @Header("Cache-Control", "private, no-store") pendingCounts(@CurrentUser() user: AuthUser) { return this.admin.pendingCounts(user.id); }
   @Post("events/bulk-categories") bulkCategories(@Body() body: { eventIds: number[]; categoryId: number; action: "add" | "remove" }) { return this.admin.bulkAssignCategory(body.eventIds, body.categoryId, body.action); }
-  @Post("events/bulk-status") bulkStatus(@CurrentUser() user: AuthUser, @Body() dto: BulkStatusDto) { return this.admin.bulkSetStatus(dto.eventIds, dto.status, user.id); }
-  @Post("events/bulk-shift-dates") bulkShiftDates(@Body() dto: BulkShiftDatesDto) { return this.admin.bulkShiftDates(dto.eventIds, dto.days); }
+  @Post("events/bulk-status") @TrackWorkflow("events_bulk_status_changed", { describe: (req) => ({ ...adminChannel(), event_count: Array.isArray(req.body?.eventIds) ? req.body.eventIds.length : 0, to_status: Object.values(EventStatus).find((status) => status === req.body?.status) }) }) bulkStatus(@CurrentUser() user: AuthUser, @Body() dto: BulkStatusDto) { return this.admin.bulkSetStatus(dto.eventIds, dto.status, user.id); }
+  @Post("events/bulk-shift-dates") @TrackWorkflow("events_bulk_dates_shifted", { describe: (req) => ({ ...adminChannel(), event_count: Array.isArray(req.body?.eventIds) ? req.body.eventIds.length : 0, days: Number.isInteger(req.body?.days) ? req.body.days : undefined }) }) bulkShiftDates(@Body() dto: BulkShiftDatesDto) { return this.admin.bulkShiftDates(dto.eventIds, dto.days); }
   @Get("events/pending") pendingEvents(
     @Query("sortBy") sortBy?: string,
     @Query("sortDir") sortDir?: string,
@@ -56,7 +58,7 @@ export class AdminController {
     @Query("fieldFilters") fieldFilters?: string,
   ) { return this.admin.allEvents({ sortBy, sortDir, search, status, organizerId, createdByUserId, startsFrom, startsTo, createdFrom, createdTo, page, pageSize, fieldFilters }); }
   @Get("events/creator-report") eventCreatorReport(@Query() params: AdminEventListParams) { return this.admin.eventCreatorReport(params); }
-  @Post("events") createAdminEvent(@CurrentUser() user: AuthUser, @Body() dto: AdminEventDto) { return this.admin.createEvent(dto, user.id); }
+  @Post("events") @TrackWorkflow("event_created", { describe: adminChannel }) createAdminEvent(@CurrentUser() user: AuthUser, @Body() dto: AdminEventDto) { return this.admin.createEvent(dto, user.id); }
   @Get("events/:id") @Header("Cache-Control", "private, no-store") async event(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     const event = await this.admin.event(Number(id));
     if (event) await this.admin.markItemViewed(user.id, "event", Number(id));
@@ -68,14 +70,14 @@ export class AdminController {
     if (!event) throw new NotFoundException("Događaj nije pronađen");
     return { slug: event.slug, token: this.preview.sign(event), expiresInMinutes: this.preview.expiresInMinutes };
   }
-  @Put("events/:id") updateEvent(@Param("id") id: string, @Body() dto: AdminEventDto) { return this.admin.updateEvent(Number(id), dto); }
-  @Post("events/:id/approve") approve(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.setEventStatus(Number(id), EventStatus.PUBLISHED, user.id); }
-  @Post("events/:id/reject") reject(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.setEventStatus(Number(id), EventStatus.REJECTED, user.id); }
-  @Post("events/:id/publish") publish(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.setEventStatus(Number(id), EventStatus.PUBLISHED, user.id); }
-  @Post("events/:id/archive") archive(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.setEventStatus(Number(id), EventStatus.ARCHIVED, user.id); }
-  @Post("events/:id/duplicate") duplicateEvent(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.duplicateEvent(Number(id), user.id); }
-  @Post("events/:id/split-weekly") splitWeekly(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: SplitWeeklySeriesDto) { return this.admin.splitIntoWeeklySeries(Number(id), dto, user.id); }
-  @Delete("events/:id") deleteEvent(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.deleteEvent(Number(id), user.id); }
+  @Put("events/:id") @TrackWorkflow("event_updated", { describe: adminChannel }) updateEvent(@Param("id") id: string, @Body() dto: AdminEventDto) { return this.admin.updateEvent(Number(id), dto); }
+  @Post("events/:id/approve") @TrackWorkflow("event_approved", { describe: adminChannel }) approve(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.setEventStatus(Number(id), EventStatus.PUBLISHED, user.id); }
+  @Post("events/:id/reject") @TrackWorkflow("event_rejected", { describe: adminChannel }) reject(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.setEventStatus(Number(id), EventStatus.REJECTED, user.id); }
+  @Post("events/:id/publish") @TrackWorkflow("event_published", { describe: adminChannel }) publish(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.setEventStatus(Number(id), EventStatus.PUBLISHED, user.id); }
+  @Post("events/:id/archive") @TrackWorkflow("event_archived", { describe: adminChannel }) archive(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.setEventStatus(Number(id), EventStatus.ARCHIVED, user.id); }
+  @Post("events/:id/duplicate") @TrackWorkflow("event_duplicated", { describe: adminChannel }) duplicateEvent(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.duplicateEvent(Number(id), user.id); }
+  @Post("events/:id/split-weekly") @TrackWorkflow("event_series_split", { describe: adminChannel }) splitWeekly(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: SplitWeeklySeriesDto) { return this.admin.splitIntoWeeklySeries(Number(id), dto, user.id); }
+  @Delete("events/:id") @TrackWorkflow("event_deleted", { describe: adminChannel }) deleteEvent(@CurrentUser() user: AuthUser, @Param("id") id: string) { return this.admin.deleteEvent(Number(id), user.id); }
 
   @Get("organizers") @Header("Cache-Control", "private, no-store") organizers(@CurrentUser() user: AuthUser) { return this.admin.organizers(user.id); }
   @Get("organizers/:id") @Header("Cache-Control", "private, no-store") async organizer(@CurrentUser() user: AuthUser, @Param("id") id: string) {
@@ -100,12 +102,14 @@ export class AdminController {
   @Post("organizer-claims/:id/reject") rejectClaim(@Param("id") id: string, @Body() dto: RejectOrganizerClaimDto) { return this.claims.rejectClaim(Number(id), dto.internalReason); }
 
   @Post("uploads/event-image")
+  @TrackWorkflow("image_uploaded", { describe: (req) => ({ ...adminChannel(), ...imageUpload(req), kind: "event_image" }) })
   @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 5 * 1024 * 1024 } }))
   uploadEventImage(@UploadedFile() file: unknown) {
     return this.uploads.uploadEventImage(file as never);
   }
 
   @Post("uploads/partner-logo")
+  @TrackWorkflow("image_uploaded", { describe: (req) => ({ ...adminChannel(), ...imageUpload(req), kind: "partner_logo" }) })
   @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 5 * 1024 * 1024 } }))
   uploadPartnerLogo(@UploadedFile() file: unknown) {
     return this.uploads.uploadPartnerLogo(file as never);
@@ -127,31 +131,31 @@ export class AdminController {
       user.id,
     );
   }
-  @Post("event-sources/manual-email") manualEmail(@Body() dto: ManualEmailDto) { return this.admin.createManualEmail(dto); }
-  @Post("event-sources/parse-url") parseUrl(@Body() dto: ParseUrlDto) { return this.admin.parseUrl(dto); }
+  @Post("event-sources/manual-email") @TrackWorkflow("source_parsed", { describe: (req) => ({ ...adminChannel(), ...sourceInput(req), input: "manual" }), describeResult: sourceResult }) manualEmail(@Body() dto: ManualEmailDto) { return this.admin.createManualEmail(dto); }
+  @Post("event-sources/parse-url") @TrackWorkflow("source_parsed", { describe: (req) => ({ ...adminChannel(), ...sourceInput(req), input: "url" }), describeResult: sourceResult }) parseUrl(@Body() dto: ParseUrlDto) { return this.admin.parseUrl(dto); }
   @Get("event-sources/:id") @Header("Cache-Control", "private, no-store") async getEventSource(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     const source = await this.admin.getSource(Number(id));
     if (source) await this.admin.markItemViewed(user.id, "source", Number(id));
     return source;
   }
-  @Put("event-sources/:id") updateEventSource(@Param("id") id: string, @Body() dto: UpdateEventSourceDto) { return this.admin.updateEventSource(Number(id), dto); }
-  @Post("event-sources/:id/reparse") reparse(@Param("id") id: string) { return this.admin.reparseSource(Number(id)); }
-  @Post("event-sources/:id/supplement") supplementSource(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: SupplementDto) {
+  @Put("event-sources/:id") @TrackWorkflow("source_updated", { describe: adminChannel }) updateEventSource(@Param("id") id: string, @Body() dto: UpdateEventSourceDto) { return this.admin.updateEventSource(Number(id), dto); }
+  @Post("event-sources/:id/reparse") @TrackWorkflow("source_reparsed", { describe: adminChannel, describeResult: sourceResult }) reparse(@Param("id") id: string) { return this.admin.reparseSource(Number(id)); }
+  @Post("event-sources/:id/supplement") @TrackWorkflow("source_supplemented", { describe: (req) => ({ ...adminChannel(), ...sourceInput(req) }), describeResult: sourceResult }) supplementSource(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: SupplementDto) {
     return this.admin.supplementSource(id, dto, user.id);
   }
-  @Post("events/:id/supplement-parse") supplementEvent(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: SupplementDto) {
+  @Post("events/:id/supplement-parse") @TrackWorkflow("event_supplement_parsed", { describe: (req) => ({ ...adminChannel(), ...sourceInput(req) }) }) supplementEvent(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: SupplementDto) {
     return this.admin.supplementEvent(id, dto, user.id);
   }
-  @Post("event-sources/:id/create-event") createEvent(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: CreateEventFromCandidateDto) {
+  @Post("event-sources/:id/create-event") @TrackWorkflow("event_created_from_candidate", { describe: adminChannel }) createEvent(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() dto: CreateEventFromCandidateDto) {
     return this.admin.createEventFromSource(Number(id), dto.candidateIndex ?? 0, dto.candidate, dto.publish ?? false, user.id);
   }
-  @Post("event-sources/:id/ignore-candidates") ignoreCandidates(@Param("id") id: string, @Body() dto: IgnoreCandidatesDto) {
+  @Post("event-sources/:id/ignore-candidates") @TrackWorkflow("candidates_ignored", { describe: adminChannel }) ignoreCandidates(@Param("id") id: string, @Body() dto: IgnoreCandidatesDto) {
     return this.admin.ignoreCandidates(Number(id), dto.candidateIndexes);
   }
-  @Post("event-sources/:id/ignore-candidate") ignoreCandidate(@Param("id") id: string, @Body() dto: IgnoreCandidateDto) {
+  @Post("event-sources/:id/ignore-candidate") @TrackWorkflow("candidates_ignored", { describe: (req) => ({ ...adminChannel(), undo: req.body?.undo === true || req.body?.undo === "true" }) }) ignoreCandidate(@Param("id") id: string, @Body() dto: IgnoreCandidateDto) {
     return this.admin.ignoreCandidate(Number(id), dto.candidateIndex, dto.undo ?? false);
   }
-  @Delete("event-sources/:id") deleteEventSource(@Param("id") id: string) { return this.admin.deleteEventSource(Number(id)); }
+  @Delete("event-sources/:id") @TrackWorkflow("source_deleted", { describe: adminChannel }) deleteEventSource(@Param("id") id: string) { return this.admin.deleteEventSource(Number(id)); }
 
   @Get("duplicates") duplicates() { return this.admin.duplicatesList(); }
   @Post("duplicates/:id/merge") mergeDuplicate(@Param("id") id: string) { return this.admin.mergeDuplicate(Number(id)); }

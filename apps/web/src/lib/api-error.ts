@@ -1,4 +1,6 @@
 import { addBreadcrumb } from "@sentry/nextjs"
+import { captureAnalytics } from "@/lib/posthog/client"
+import { sanitizeUrl } from "@/lib/posthog/privacy"
 
 /**
  * Turns an API error response into text an editor can act on.
@@ -44,15 +46,19 @@ export async function readApiError(res: Response): Promise<ApiError> {
 }
 
 /** Ties a later browser error to the API call that failed before it. The API
- *  reports its own 5xx; this only leaves a breadcrumb, never a second incident. */
+ *  reports its own 5xx; this only leaves a breadcrumb, never a second incident.
+ *  With analytics consent, the failure is also a PostHog event carrying the
+ *  request ID, so a session replay leads straight to the server's side. */
 export function recordFailedApiCall(method: string | undefined, path: string, res: Response) {
   if (res.ok) return
+  const requestId = res.headers?.get?.("x-request-id") ?? undefined
   addBreadcrumb({
     category: "api",
     level: res.status >= 500 ? "error" : "warning",
     message: `${method ?? "GET"} ${path.split("?")[0]} → ${res.status}`,
-    data: { requestId: res.headers?.get?.("x-request-id") ?? undefined },
+    data: { requestId },
   })
+  captureAnalytics("api_request_failed", { method: method ?? "GET", path: sanitizeUrl(path), status: res.status, request_id: requestId })
 }
 
 /** One line for a toast or an inline error. */

@@ -100,8 +100,11 @@ branches that were opened before the workflow existed.
 
 ## What is deliberately not here
 
-- **No paid tools.** No CodeRabbit, no third-party scanners, no extra services.
-  CodeQL default setup and Rulesets are both free on a public repository.
+- **No third-party scanners and no paid CI services.** CodeQL default setup
+  and Rulesets are both free on a public repository. The one outside reviewer
+  is CodeRabbit (`.coderabbit.yaml`), and it comments only: it is not a
+  required check, approves nothing and holds no secret here. Why, and how it
+  is set up: `docs/agents/automated-review.md`.
 - **No `pull_request_target`.** The workflow uses `pull_request`, so a fork's
   pull request runs with a read-only token and no access to secrets.
 - **No secrets in CI at all.** The suite stubs the AI provider locally, logs

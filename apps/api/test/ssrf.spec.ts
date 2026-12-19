@@ -70,6 +70,40 @@ describe("blockedAddressReason", () => {
     expect(blockedAddressReason(address)).toContain(expected);
   });
 
+  /**
+   * Reserved ranges the classification did not know (CodeQL alert #25
+   * review). None is a public web server's address; several reach an IPv4
+   * destination through a translator or tunnel the network may run, which is
+   * the same class of gap the IPv4-in-IPv6 cases above closed.
+   */
+  it.each([
+    ["::ffff:0:127.0.0.1", "loopback"], // IPv4-translated (SIIT, RFC 2765)
+    ["::ffff:0:a9fe:a9fe", "cloud metadata"],
+    ["64:ff9b:1::a00:1", "local-use NAT64"], // RFC 8215: translates to private IPv4 by design
+    ["2001::7f00:1", "Teredo"], // RFC 4380: tunnels to an IPv4 address it carries
+    ["2001:0:4136:e378:8000:63bf:3fff:fdd2", "Teredo"],
+    ["fec0::1", "site-local"], // RFC 3879: deprecated, still routed inside some networks
+    ["feff::1", "site-local"],
+    ["100::1", "discard"], // RFC 6666
+    ["2001:db8::1", "documentation"], // RFC 3849
+    ["3fff::1", "documentation"], // RFC 9637: 3fff::/20
+    ["3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff", "documentation"], // last address of 3fff::/20
+    ["192.0.2.1", "documentation"], // RFC 5737
+    ["198.51.100.7", "documentation"],
+    ["203.0.113.200", "documentation"],
+    ["192.88.99.1", "6to4 relay"], // RFC 7526
+  ])("blocks the reserved address %s (%s)", (address, expected) => {
+    expect(blockedAddressReason(address)).toContain(expected);
+  });
+
+  // The new ranges sit beside public space; their neighbours stay reachable.
+  it.each([["192.0.3.1"], ["192.0.78.9"], ["198.51.101.1"], ["203.0.114.1"], ["192.88.100.1"], ["2001:4860:4860::8888"], ["2001:db9::1"], ["64:ff9b:2::1"], ["100:0:0:1::1"], ["3fff:1000::1"], ["3ffe::1"], ["3ff0::1"]])(
+    "keeps the neighbouring public address %s reachable",
+    (address) => {
+      expect(blockedAddressReason(address)).toBeNull();
+    },
+  );
+
   it.each([["8.8.8.8"], ["1.1.1.1"], ["93.184.216.34"], ["2606:2800:220:1:248:1893:25c8:1946"], ["2a00:1450:4001::1"]])(
     "allows the public address %s",
     (address) => {

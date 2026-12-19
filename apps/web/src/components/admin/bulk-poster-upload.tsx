@@ -67,7 +67,8 @@ export function BulkPosterUpload() {
     const accepted: Item[] = []
     for (const file of Array.from(files)) {
       if (!ACCEPTED.includes(file.type)) {
-        toast.error(`${file.name}: podržani su JPEG, PNG, WebP i GIF.`)
+        // A file's name can name a person; data-ph-sensitive keeps it out of session replay.
+        toast.error(<span data-ph-sensitive>{`${file.name}: podržani su JPEG, PNG, WebP i GIF.`}</span>)
         continue
       }
       accepted.push({ id: `${file.name}-${file.size}-${file.lastModified}`, name: file.name, file, previewUrl: URL.createObjectURL(file), status: "pending" })
@@ -177,7 +178,7 @@ export function BulkPosterUpload() {
             {/* eslint-disable-next-line @next/next/no-img-element -- local object URL, never a remote asset */}
             <img src={item.previewUrl} alt="" className="size-12 rounded object-cover" />
             <div className="flex min-w-0 flex-col">
-              <span className="truncate text-sm font-medium">{item.name}</span>
+              <span data-ph-sensitive className="truncate text-sm font-medium">{item.name}</span>
               <span className="text-xs text-muted-foreground">
                 {STATUS_LABEL[item.status]}
                 {item.status === "done" && item.candidates !== undefined && ` · ${item.candidates} prepoznatih događaja`}
@@ -192,7 +193,7 @@ export function BulkPosterUpload() {
                 <Link href={`/admin/sources/${item.sourceId}`} className="text-sm text-primary hover:underline">Pregledaj</Link>
               )}
               {!running && item.status !== "done" && (
-                <button type="button" aria-label={`Ukloni ${item.name}`} className="cursor-pointer text-muted-foreground hover:text-foreground"
+                <button type="button" data-ph-sensitive aria-label={`Ukloni ${item.name}`} className="cursor-pointer text-muted-foreground hover:text-foreground"
                   onClick={() => setItems(current => {
                     URL.revokeObjectURL(item.previewUrl)
                     return current.filter(other => other.id !== item.id)

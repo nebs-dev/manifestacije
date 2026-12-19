@@ -65,6 +65,7 @@ export const ADMIN = {
 export const ORGANIZER_PASSWORD = "e2e-only-organizer-pw";
 
 export const JWT_SECRET = "e2e-only-jwt-secret-not-used-anywhere-else";
+export const POSTHOG_E2E_KEY = "phc_e2e_synthetic_project_key";
 const REVALIDATE_SECRET = "e2e-only-revalidate-secret";
 
 /** Where seed-accounts.ts writes the account pool the tests lease from. */
@@ -113,6 +114,7 @@ export const apiServerEnv: Record<string, string> = {
   SENTRY_DSN: "",
   LANGFUSE_PUBLIC_KEY: "",
   LANGFUSE_SECRET_KEY: "",
+  POSTHOG_PROJECT_API_KEY: "",
 
   PUBLIC_WEB_URL: WEB_URL,
   WEB_URL,
@@ -144,6 +146,13 @@ export const webServerEnv: Record<string, string> = {
   NEXT_PUBLIC_CARTO_BASEMAP_KEY: "",
   // Monitoring off, and no source-map upload from a test build.
   NEXT_PUBLIC_SENTRY_DSN: "",
+  // A synthetic project key, so the consent banner and the browser SDK are
+  // exercised. The browser's /ingest calls are answered by the fixtures
+  // (support/fixtures.ts); should one ever slip past them, the proxy points
+  // at a closed local port instead of PostHog.
+  NEXT_PUBLIC_POSTHOG_KEY: POSTHOG_E2E_KEY,
+  POSTHOG_PROXY_INGEST_HOST: "http://127.0.0.1:9",
+  POSTHOG_PROXY_ASSETS_HOST: "http://127.0.0.1:9",
   SENTRY_DSN: "",
   SENTRY_AUTH_TOKEN: "",
   REVALIDATE_SECRET,

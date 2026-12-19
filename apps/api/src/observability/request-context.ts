@@ -5,10 +5,27 @@ import { randomUUID } from "node:crypto";
 export type HttpRequest = { header(name: string): string | undefined; requestId?: string };
 type HttpResponse = { setHeader(name: string, value: string): unknown };
 
-export type RequestContext = { requestId: string; phase?: string; langfuseTraceId?: string };
+export type RequestContext = {
+  requestId: string;
+  phase?: string;
+  langfuseTraceId?: string;
+  /** The browser's PostHog session (sent only after analytics consent), so a
+   *  server event and a Sentry report land next to the session replay. */
+  posthogSessionId?: string;
+  /** An anonymous browser's PostHog ID. Never a user ID: a header cannot
+   *  prove who is asking, so authenticated events use req.user instead. */
+  posthogAnonymousId?: string;
+};
 
 const storage = new AsyncLocalStorage<RequestContext>();
 const VALID_ID = /^[A-Za-z0-9._:-]{6,128}$/;
+/** PostHog session and anonymous IDs are UUIDs (v7 today). Anything else is
+ *  dropped rather than forwarded, so a header cannot inject arbitrary text. */
+const POSTHOG_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function posthogUuid(value: string | undefined): string | undefined {
+  return value && POSTHOG_UUID.test(value) ? value.toLowerCase() : undefined;
+}
 
 /** The correlation ID of the request being served, if any. */
 export function currentRequestId(): string | undefined {
@@ -39,13 +56,17 @@ export function requestContextMiddleware(req: HttpRequest, res: HttpResponse, ne
   const requestId = incoming ?? randomUUID();
   req.requestId = requestId;
   res.setHeader("X-Request-Id", requestId);
-  storage.run({ requestId }, () => next());
+  storage.run({
+    requestId,
+    posthogSessionId: posthogUuid(req.header("x-posthog-session-id")),
+    posthogAnonymousId: posthogUuid(req.header("x-posthog-distinct-id")),
+  }, () => next());
 }
 
 /** Gives background work (cron ticks, scripts) the same context a request has,
  *  so its reports carry an ID and a pipeline phase. */
-export function runWithRequestContext<T>(requestId: string, fn: () => T): T {
-  return storage.run({ requestId }, fn);
+export function runWithRequestContext<T>(requestId: string, fn: () => T, extra: Omit<Partial<RequestContext>, "requestId"> = {}): T {
+  return storage.run({ ...extra, requestId }, fn);
 }
 
 export function requestIdOf(req: unknown): string | undefined {
@@ -60,4 +81,9 @@ export function setLangfuseTraceId(traceId: string): void {
 
 export function currentLangfuseTraceId(): string | undefined {
   return storage.getStore()?.langfuseTraceId;
+}
+
+/** The whole context of the current request, for telemetry. */
+export function currentRequestContext(): Readonly<RequestContext> | undefined {
+  return storage.getStore();
 }
