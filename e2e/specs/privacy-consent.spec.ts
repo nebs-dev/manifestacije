@@ -40,16 +40,30 @@ function decode(request: Request): Captured[] {
   return events.map(expandSnapshot);
 }
 
+/** The fields of a DOM change that the SDK compresses one by one. */
+const COMPRESSED_FIELDS = ["texts", "attributes", "removes", "adds"] as const;
+
+function gunzipJson(value: string): unknown {
+  return JSON.parse(gunzipSync(Buffer.from(value, "latin1")).toString("utf8"));
+}
+
 /**
  * Replay data arrives compressed item by item (`cv`: a gzip stream carried as
- * a latin1 string). Expanded here, so what the recording contains can be read.
+ * a latin1 string): a full snapshot as a whole, and a DOM change field by
+ * field (its added nodes, attributes and texts). Expanded here, so what the
+ * recording contains can be read; a field left compressed would hide what it
+ * holds from every "was not sent" assertion.
  */
 function expandSnapshot(event: Captured): Captured {
   const items = event.properties.$snapshot_data;
   if (event.event !== "$snapshot" || !Array.isArray(items)) return event;
   const expanded = items.map((item: { cv?: string; data?: unknown }) => {
-    if (!item?.cv || typeof item.data !== "string") return item;
-    return { ...item, data: JSON.parse(gunzipSync(Buffer.from(item.data, "latin1")).toString("utf8")) };
+    if (!item?.cv) return item;
+    if (typeof item.data === "string") return { ...item, data: gunzipJson(item.data) };
+    if (item.data === null || typeof item.data !== "object") return item;
+    const data = { ...(item.data as Record<string, unknown>) };
+    for (const field of COMPRESSED_FIELDS) if (typeof data[field] === "string") data[field] = gunzipJson(data[field] as string);
+    return { ...item, data };
   });
   return { ...event, properties: { ...event.properties, $snapshot_data: expanded } };
 }
