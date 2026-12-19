@@ -100,7 +100,9 @@ export default function KolaciciPage() {
             grešci. Svi unosi u obrasce i nazivi odabranih datoteka su prikriveni, polja za odabir
             datoteka izostavljena, adrese e-pošte i brojevi telefona uklonjeni, a na
             stranicama s popisima osoba u administraciji sav je tekst prikriven. Ne snimaju se mrežni
-            zahtjevi, njihov sadržaj ni konzola preglednika. Koristi istu lokalnu pohranu kao analitika.
+            zahtjevi, njihov sadržaj ni konzola preglednika. Iz adresa poveznica i slika u snimci uklanjamo
+            parametre upita; slike koje prikazuje naš optimizator slika zadržavaju adresu izvorne slike (bez
+            parametara upita), širinu i kvalitetu. Koristi istu lokalnu pohranu kao analitika.
           </p>
 
           <h3>Povlačenje privole</h3>

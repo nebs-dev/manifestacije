@@ -164,6 +164,12 @@ function safeError(error: unknown): Error {
  * its message was changed after the stack was written, and there is no
  * telling where the old one ends. Frames stop at the first line that is not
  * one, so a section appended below them (`Caused by: <message>`) goes too.
+ *
+ * Known limit: a message cut short at a line break after the stack was
+ * written still heads the stack, and what was cut off then reads as frames.
+ * Nothing on the Error tells the two apart, and no code in this API assigns
+ * to `error.message`; closing it would take a global `Error.prepareStackTrace`
+ * hook, which is a larger risk than the case.
  */
 function framesBelowMessage(error: Error): string[] {
   const stack = typeof error.stack === "string" ? error.stack : "";

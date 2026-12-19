@@ -367,7 +367,9 @@ Not marketing. It gets three kinds of record, all in one PostHog project on
   are read only from the run of frames directly below the stack's
   `name: message` header, so a message line shaped like a frame, or a section
   appended below the frames, is not sent; an error whose stack no longer
-  starts with its current header is sent without frames. The
+  starts with its current header is sent without frames. Not covered: a
+  message cut short at a line break after the stack was written, whose cut-off
+  part then reads as frames (nothing in the API rewrites a message). The
   redacted message goes to Sentry only (none for Prisma); `request_id` links
   the two.
 - **Browser analytics, errors and session replay — only after consent**, from
@@ -375,8 +377,10 @@ Not marketing. It gets three kinds of record, all in one PostHog project on
   choice. Pageview URLs, and the addresses a replay holds (the page's, a
   request's, and each link's and form target's `href`/`action`/`formaction`
   and image's `src`/`srcset` in the recorded page), lose their query string
-  and fragment; an image optimizer address (a `/_next/image` path) keeps only
-  its `w` and `q`, and its `url` loses its query too. Addresses in inline
+  and fragment; an image optimizer address (a `/_next/image` path) keeps its
+  `w` and `q` and its source address without the source's query, so the
+  recorded image can load (the source's path, a file name in it included,
+  stays). Addresses in inline
   styles, iframes and video posters are not rewritten; the site renders none
   that carry a query. Browser errors keep their type (a class name, else `Error`) and frames,
   not their message; nothing at all
@@ -386,7 +390,9 @@ Not marketing. It gets three kinds of record, all in one PostHog project on
   included, through the same redaction as Sentry, and masks all of it on pages
   that list people (users, organizers, claims, e-mail deliveries) and inside
   anything marked `data-ph-sensitive` (the names of chosen files, which show
-  as asterisks). Withdrawal stops the SDK and deletes what it stored.
+  as asterisks). Withdrawal stops the SDK, turns its persistence off
+  (`opt_out_persistence_by_default`: whatever it does afterwards is not stored)
+  and deletes what it stored.
 
 **Correlation.** After consent, the browser adds `X-POSTHOG-SESSION-ID` to
 calls to the API (`tracing_headers`). The API validates it as a UUID and puts
