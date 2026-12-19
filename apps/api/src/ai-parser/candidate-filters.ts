@@ -13,17 +13,24 @@ import { zagrebDateKey } from "../common/zagreb-time";
  *  nothing to judge them against. */
 export function dropPastCandidates(parsed: ParsedSourceResult): ParsedSourceResult {
   const now = Date.now();
-  const candidates = parsed.candidates.filter((c) => {
-    const relevantDate = c.occurrences?.reduce<string | undefined>((latest, occurrence) => {
-      const endpoint = occurrence.endsAt || occurrence.startsAt;
-      return !latest || new Date(endpoint) > new Date(latest) ? endpoint : latest;
-    }, undefined) || c.endsAt || c.startsAt;
-    if (!relevantDate) return true;
-    const t = new Date(relevantDate).getTime();
-    if (c.isAllDay && Number.isFinite(t)) return zagrebDateKey(new Date(t)) >= zagrebDateKey(new Date(now));
-    return Number.isNaN(t) || t >= now;
-  });
+  const candidates = parsed.candidates.filter((c) => !isOver(c, now));
   return { ...parsed, candidates };
+}
+
+/** The rule `dropPastCandidates` applies to one candidate. The rule parser
+ *  uses it too, to tell which events of a long source count as past. */
+export function isOver(
+  c: Pick<ParsedSourceResult["candidates"][number], "startsAt" | "endsAt" | "isAllDay" | "occurrences">,
+  now: number,
+): boolean {
+  const relevantDate = c.occurrences?.reduce<string | undefined>((latest, occurrence) => {
+    const endpoint = occurrence.endsAt || occurrence.startsAt;
+    return !latest || new Date(endpoint) > new Date(latest) ? endpoint : latest;
+  }, undefined) || c.endsAt || c.startsAt;
+  if (!relevantDate) return false;
+  const t = new Date(relevantDate).getTime();
+  if (c.isAllDay && Number.isFinite(t)) return zagrebDateKey(new Date(t)) < zagrebDateKey(new Date(now));
+  return !(Number.isNaN(t) || t >= now);
 }
 
 /** Shared deterministic matching for public already-imported hints. Existing

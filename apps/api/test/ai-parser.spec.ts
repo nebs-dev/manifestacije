@@ -530,6 +530,67 @@ describe("rule parser: bounded work per source", () => {
     for (const candidate of result.candidates) expect(skipped(candidate)).toEqual({ upcoming: 20, past: 50 });
   });
 
+  // A block dated today whose time has passed is dropped after parsing, like
+  // any past event; counted as upcoming, it filled the ceiling and left later
+  // events unread, and the note went with the cards that were dropped.
+  describe("at a fixed moment: 12:00 in Zagreb on 19 December 2026", () => {
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date("2026-12-19T11:00:00Z"), doNotFake: ["nextTick", "setImmediate", "setTimeout", "setInterval", "queueMicrotask", "performance"] });
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("does not let today's events that have already started use up the ceiling meant for upcoming ones", async () => {
+      const earlier = Array.from({ length: 100 }, (_, i) => `19.12.2026. u 08:00\nJutarnji koncert ${i} u Osijeku, Trg slobode\n`);
+      const later = Array.from({ length: 120 }, (_, i) => `20.12.2026. u 20:00\nVečernji koncert ${i} u Osijeku, Trg slobode\n`);
+      const result = dropPastCandidates(await parser.parseBatch({ rawText: [...earlier, ...later].join("\n") }));
+      expect(result.candidates).toHaveLength(100);
+      expect(result.candidates[0].title).toContain("Večernji koncert 0 ");
+      expect(result.candidates[99].title).toContain("Večernji koncert 99 ");
+      for (const candidate of result.candidates) expect(skipped(candidate)).toEqual({ upcoming: 20, past: 0 });
+    });
+
+    // The oracle is dropPastCandidates itself: a block dated today past the
+    // ceiling is counted as upcoming exactly when its card would survive.
+    it("counts a block dated today as past exactly when its card would be dropped", async () => {
+      const variants = [
+        "19.12.2026. u 08:00\nVečer koja je počela u Osijeku, Trg slobode",
+        "19.12.2026. u 20:00\nVečer koja tek dolazi u Osijeku, Trg slobode",
+        "19.12.2026. cijeli dan\nSajam cijeli dan u Osijeku, Trg slobode",
+        "19.12.2026.\nDanas, bez navedenog sata, u Osijeku",
+        "19.12.2026. u 11:59\nPočelo minutu prije podneva u Osijeku",
+        "19.12.2026. u 12:00\nPočinje točno u podne u Osijeku",
+        // Two dates: the card has no start to judge, so it is kept.
+        "19.12.2026. u 08:00, ponovno 20. prosinca 2026.\nDva dana u Osijeku, Trg slobode",
+      ];
+      const filler = Array.from({ length: 100 }, (_, i) => `22.12.2026. u 20:00\nKoncert broj ${i} u Osijeku, Trg slobode\n`);
+      const pastFiller = Array.from({ length: 100 }, (_, i) => `1.12.2026. u 20:00\nProšli koncert ${i} u Osijeku, Trg slobode\n`);
+      const kinds = new Set<string>();
+      // One variant at a time: two miscounted variants could otherwise cancel out.
+      for (const variant of variants) {
+        const alone = await parser.parseBatch({ rawText: variant });
+        expect(alone.candidates).toHaveLength(1);
+        const kind = dropPastCandidates(alone).candidates.length ? "upcoming" : "past";
+        kinds.add(kind);
+        const result = await parser.parseBatch({ rawText: [...filler, ...pastFiller, variant].join("\n") });
+        expect({ variant, skipped: skipped(result.candidates[0]) }).toEqual({ variant, skipped: { upcoming: kind === "upcoming" ? 1 : 0, past: kind === "past" ? 1 : 0 } });
+      }
+      expect([...kinds].sort()).toEqual(["past", "upcoming"]);
+    });
+
+    // A block dated today is read for its dates and times, which costs about
+    // ten times a date comparison; a text of nothing but today's events must
+    // not buy that reading for every block.
+    it("reads only a bounded number of today's blocks closely", async () => {
+      const blocks = Array.from({ length: 80_000 }, (_, i) => `19.12.2026. u ${String(i % 12).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}\nKoncert broj ${i} u Osijeku, Trg slobode\n`);
+      const started = performance.now();
+      const result = await parser.parseBatch({ rawText: blocks.join("\n") });
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(result.candidates).toHaveLength(200);
+    }, 30_000);
+  });
+
   it("applies the same ceiling to the month-heading listing format", async () => {
     const lines = Array.from({ length: 300 }, (_, i) => `${(i % 28) + 1}.7., Koncert broj ${i} – Osijek`);
     const result = await parser.parseBatch({ rawText: `Događanja koja nam slijede\n\nSRPANJ 2099.\n\n${lines.join("\n")}\n` });

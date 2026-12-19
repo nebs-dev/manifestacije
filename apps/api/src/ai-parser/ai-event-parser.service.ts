@@ -2,6 +2,7 @@ import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUn
 import Anthropic from "@anthropic-ai/sdk";
 import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
 import { isTimeRange, sourceDates, sourceTimes } from "./date-evidence";
+import { isOver } from "./candidate-filters";
 import { safeFetch } from "../common/ssrf";
 import { setPipelinePhase } from "../observability/request-context";
 import { startExtractionTrace, type AiTelemetry } from "../observability/ai-trace";
@@ -1575,13 +1576,28 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
 
   /**
    * Cuts the text at each full date into blocks of more than 20 characters.
-   * Keeps at most `limit` blocks whose date is today or later and at most
-   * `limit` whose date has passed, in source order, and only counts the rest
-   * (`skipped`, upcoming and past apart). Separate allowances so a programme
-   * that lists past events first cannot fill the ceiling with events that the
-   * organizer and parse-URL paths then drop. A block's date is the full date
-   * it starts at; for "12.6.2027. – 15.6.2027." that is usually the end date,
-   * because the short piece before it is not kept as a block of its own.
+   * Keeps at most `limit` blocks that are still to come and at most `limit`
+   * that are over, in source order, and only counts the rest (`skipped`,
+   * upcoming and past apart). Separate allowances so a programme that lists
+   * past events first cannot fill the ceiling with events that the organizer
+   * and parse-URL paths then drop. A block's date is the full date it starts
+   * at; for "12.6.2027. – 15.6.2027." that is usually the end date, because
+   * the short piece before it is not kept as a block of its own. A block
+   * dated after today is upcoming, and one dated before today is past. A
+   * block dated today counts as past exactly when `dropPastCandidates` would
+   * drop the card `parseBlock` makes of it: the same date and time are read
+   * (`blockTiming`) and the same rule (`isOver`) judges them, so an event
+   * earlier today cannot fill the upcoming allowance and leave later events
+   * unread. Reading a block's dates and times costs about ten times a date
+   * comparison, so at most `4 × limit` of today's blocks are read that
+   * closely; later ones count as upcoming, as every block dated today did
+   * before. Those reads are spent only on blocks dated today, so the
+   * fallback can fill the upcoming allowance with an event that is over only
+   * after hundreds of today's events, most of them already over.
+   *
+   * A block dated before today with no time to judge survives that filter
+   * but still counts as past. It can use up only the past allowance, never
+   * hide an upcoming event.
    *
    * One pass over the matches, with no array of positions: the text decides
    * how many dates there are, so it must not also decide how much is held or
@@ -1589,17 +1605,29 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
    */
   private splitIntoEventBlocks(text: string, limit: number): { blocks: string[]; skipped: SkippedEvents } {
     const datePattern = /\b(\d{1,2})\.(\d{1,2})\.(20\d{2})\.?\b/g;
-    const today = zagrebDateKey();
     const blocks: string[] = [];
     const kept: SkippedEvents = { upcoming: 0, past: 0 };
     const skipped: SkippedEvents = { upcoming: 0, past: 0 };
+    const now = Date.now();
+    const today = zagrebDateKey(new Date(now));
+    // Wall time to instant, by "date time": the formatter is the costly step,
+    // and a block dated today has at most one entry per minute of the day.
+    const instants = new Map<string, string>();
+    let closeReadsLeft = 4 * limit;
     let firstDateAt = -1;
     let blockStart = -1;
-    let blockIsPast = false;
+    let blockDate = "";
+    const isPast = (block: string) => {
+      if (blockDate !== today) return blockDate < today;
+      if (closeReadsLeft <= 0) return false;
+      closeReadsLeft -= 1;
+      const { startsAt, isAllDay } = this.blockTiming(block, instants);
+      return isOver({ startsAt, endsAt: "", isAllDay, occurrences: undefined }, now);
+    };
     const closeBlock = (end: number) => {
       const block = text.slice(blockStart, end).trim();
       if (block.length <= 20) return;
-      const allowance = blockIsPast ? "past" : "upcoming";
+      const allowance = isPast(block) ? "past" : "upcoming";
       if (kept[allowance] >= limit) {
         skipped[allowance] += 1;
         return;
@@ -1613,7 +1641,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       else closeBlock(match.index);
       blockStart = match.index;
       const [, day, month, year] = match;
-      blockIsPast = `${year}-${month!.padStart(2, "0")}-${day!.padStart(2, "0")}` < today;
+      blockDate = `${year}-${month!.padStart(2, "0")}-${day!.padStart(2, "0")}`;
     }
     // Fewer than two dates, or all within 30 characters: one event.
     if (blockStart - firstDateAt < 30) return { blocks: [text], skipped: { upcoming: 0, past: 0 } };
@@ -1621,11 +1649,22 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     return blocks.length >= 2 ? { blocks, skipped } : { blocks: [text], skipped: { upcoming: 0, past: 0 } };
   }
 
-  private parseBlock(block: string, sourceUrl: string, organizerName?: string): Candidate {
+  /** The date, time and all-day flag of a block, as its candidate carries them. */
+  private blockTiming(block: string, instants?: Map<string, string>): { date: string; time: string; isAllDay: boolean; startsAt: string } {
     const date = this.matchDate(block);
     const time = this.matchTime(block);
-    const explicitAllDay = /cijeli dan|cjelodnev|all.day/i.test(block);
-    const startsAt = date && (time || explicitAllDay) ? this.buildDateTime(date, time || "00:00") : "";
+    const isAllDay = /cijeli dan|cjelodnev|all.day/i.test(block);
+    let startsAt = "";
+    if (date && (time || isAllDay)) {
+      const key = `${date} ${time || "00:00"}`;
+      startsAt = instants?.get(key) ?? this.buildDateTime(date, time || "00:00");
+      instants?.set(key, startsAt);
+    }
+    return { date, time, isAllDay, startsAt };
+  }
+
+  private parseBlock(block: string, sourceUrl: string, organizerName?: string): Candidate {
+    const { date, time, isAllDay: explicitAllDay, startsAt } = this.blockTiming(block);
 
     const rawLines = block.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trim());
     const lines = rawLines.filter(Boolean);
