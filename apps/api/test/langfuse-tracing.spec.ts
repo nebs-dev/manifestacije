@@ -133,6 +133,31 @@ describe("AI extraction traces sent to Langfuse", () => {
     }
   });
 
+  it("records whether the model quoted its date, and when the evidence check threw the model's date out", async () => {
+    // The quotes are read off the model's own reply: the normalised candidate
+    // no longer carries them, and production traces said "no quote" for every
+    // candidate. A start the model gave and the check rejected is the signal
+    // that exposed misread Croatian dates; it was not recorded at all.
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl);
+      create.mockResolvedValue({ content: [{ type: "text", text: JSON.stringify({ candidates: [
+        { title: "Koncert", startsAt: "2026-12-20T19:00:00", dateText: "20.12.", timeText: "u 19h", city: "Osijek", category: "glazba", confidence: 0.9, missingFields: [], warnings: [] },
+        { title: "Predstava", startsAt: "2026-12-21T19:00:00", dateText: "", timeText: "", city: "Osijek", category: "predstava", confidence: 0.9, missingFields: [], warnings: [] },
+      ] }) }], usage: { input_tokens: 1200, output_tokens: 300 }, stop_reason: "end_turn" });
+      await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert 20.12. u 19h, Osijek. Predstava, Osijek.", telemetry: { operation: "admin.manual_source" } });
+      await flushLangfuse();
+
+      const attributes = spans.getFinishedSpans()[0].attributes;
+      const output = JSON.parse(String(attributes["langfuse.observation.output"]));
+      expect(output.candidates[0]).toMatchObject({ hasDateQuote: true, hasTimeQuote: true, startRejected: false });
+      expect(output.candidates[1]).toMatchObject({ hasDateQuote: false, startRejected: true, startsAt: "" });
+      expect(JSON.parse(String(attributes["langfuse.observation.metadata.validation"]))).toMatchObject({ startsRejected: 1 });
+    } finally {
+      await langfuse.close();
+    }
+  });
+
   it("with content capture on, still records no text from an organizer's submission", async () => {
     // Capture is for the operators' own parsing (admin.*, monitored_source.*).
     // An organizer is an outside user: their submission stays structure only,

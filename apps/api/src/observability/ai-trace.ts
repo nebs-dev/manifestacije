@@ -70,6 +70,9 @@ export type ExtractionTraceEnd = {
   usage?: ProviderUsage;
   parseMode: "strict" | "repaired" | "salvaged";
   candidates: Record<string, unknown>[];
+  /** The model's own candidates, same order: their quotes (dateText,
+   *  timeText) and the start the model gave, before the evidence check. */
+  modelCandidates?: Record<string, unknown>[];
 };
 
 export type ExtractionTrace = {
@@ -167,7 +170,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
           generation.update({
             output: capture
               ? { raw: redactString(result.rawOutput, 20_000), candidates: redactDeep(result.candidates.map(trackedFields)) }
-              : { rawChars: result.rawOutput.length, candidates: result.candidates.map(structuredFields) },
+              : { rawChars: result.rawOutput.length, candidates: result.candidates.map((c, i) => structuredFields(c, result.modelCandidates?.[i])) },
             usageDetails: usageDetails(result.usage),
             costDetails: cost(result.usage),
             level: result.parseMode === "strict" && !result.structuredOutputFallback ? "DEFAULT" : "WARNING",
@@ -182,6 +185,8 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
                 warnings: warnings.length,
                 missingFields: missing,
                 candidatesNeedingReview: result.candidates.filter((c) => Array.isArray(c.warnings) && (c.warnings as unknown[]).length > 0).length,
+                // The model gave a start and the evidence check threw it out.
+                startsRejected: result.candidates.filter((c, i) => startRejected(c, result.modelCandidates?.[i])).length,
               },
             },
           });
@@ -214,9 +219,17 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
  * with a fixed shape (ISO times, flags, numbers, the category slug, the city
  * name) and counts, never the candidate's own wording.
  */
-export function structuredFields(c: Record<string, unknown>) {
+const filled = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+
+/** The model gave a start and the candidate left the evidence check without one. */
+function startRejected(c: Record<string, unknown>, model: Record<string, unknown> | undefined) {
+  return Boolean(model) && filled(model!.startsAt) && !filled(c.startsAt);
+}
+
+/** `model`: the model's own candidate, for its quotes and its proposed start. */
+export function structuredFields(c: Record<string, unknown>, model?: Record<string, unknown>) {
   const occurrences = Array.isArray(c.occurrences) ? c.occurrences as Record<string, unknown>[] : [];
-  const filled = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  const quotes = model ?? c;
   return {
     startsAt: c.startsAt,
     endsAt: c.endsAt,
@@ -230,8 +243,9 @@ export function structuredFields(c: Record<string, unknown>) {
     hasTitle: filled(c.title),
     hasVenue: filled(c.venueName),
     hasAddress: filled(c.address),
-    hasDateQuote: filled(c.dateText),
-    hasTimeQuote: filled(c.timeText),
+    hasDateQuote: filled(quotes.dateText),
+    hasTimeQuote: filled(quotes.timeText),
+    startRejected: startRejected(c, model),
   };
 }
 

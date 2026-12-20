@@ -271,7 +271,8 @@ the source's site (origin only, no path), the image type and approximate
 size, and of each candidate only values with a fixed shape: start and end
 times, all-day flag, occurrences, city, category slug, confidence, missing
 fields, and counts (warnings; whether a title, venue, address and date quote
-were found). Not sent: the submitted text, the model's raw reply, and the
+were found; whether the evidence check threw out a start the model gave,
+also counted per call as `validation.startsRejected`). Not sent: the submitted text, the model's raw reply, and the
 candidate's title, description, venue, address, quotes and warning texts.
 
 `LANGFUSE_CAPTURE_CONTENT=true` adds that free text, redacted. The redaction
