@@ -60,7 +60,6 @@ export class AppExceptionFilter implements ExceptionFilter {
   }
 }
 
-/** Request ID middleware and the error filter, in the order main.ts needs. */
 /**
  * Names the request's trace by its route template ("GET /api/public/events/:slug"),
  * recorded as `http.route`. The trace then needs no raw path, which can carry
@@ -85,6 +84,7 @@ export class RouteTemplateInterceptor implements NestInterceptor {
   }
 }
 
+/** Request ID middleware, the error filter and the route naming, in the order main.ts needs. */
 export function configureObservability(app: INestApplication) {
   app.use(requestContextMiddleware);
   app.useGlobalFilters(new AppExceptionFilter());

@@ -126,7 +126,6 @@ export function langfuseClient(): LangfuseClient | undefined {
   return client;
 }
 
-/** For scripts and tests. Never awaited on a request path. */
 /** Requests sent fire and forget (dataset examples), so a flush can wait for them. */
 const inFlight = new Set<Promise<unknown>>();
 
@@ -136,6 +135,7 @@ export function trackLangfuseRequest(request: Promise<unknown>): void {
   inFlight.add(settled);
 }
 
+/** For scripts and tests. Never awaited on a request path. */
 export async function flushLangfuse(): Promise<void> {
   await Promise.allSettled([processor?.forceFlush(), client?.flush(), ...inFlight]);
 }
