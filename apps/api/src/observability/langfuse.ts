@@ -151,6 +151,11 @@ export const CONTENT_PURGE_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 let lastContentPurge: Date | undefined;
 
 /** A deletion run cleared every content trace that was due. */
+/** A failed or overdue run: capture stops at once, not when the last good run ages out. */
+export function recordContentPurgeFailure(): void {
+  lastContentPurge = undefined;
+}
+
 export function recordContentPurge(at: Date): void {
   lastContentPurge = at;
 }

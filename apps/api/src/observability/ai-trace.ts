@@ -82,10 +82,13 @@ export type ExtractionTraceEnd = {
 export type ExtractionTrace = {
   traceId?: string;
   observationId?: string;
-  /** Whether this call's free text was captured, in the content trace below. */
-  contentCaptured?: boolean;
-  /** The separate trace holding that text, deleted after the retention period. */
-  contentTraceId?: string;
+  /**
+   * The separate trace holding this call's free text (deleted after the
+   * retention period), once the ledger has recorded it; undefined when no
+   * text was captured. Recording starts with the call, so this has settled
+   * by the time the model has answered.
+   */
+  capturedContentTraceId(): Promise<string | undefined>;
   succeeded(result: ExtractionTraceEnd): void;
   failed(reason: string, details?: { rawOutput?: string; usage?: ProviderUsage; providerStatus?: number }): void;
 };
@@ -117,7 +120,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     try { start.telemetry?.onUsage?.({ usage, model: start.model, promptVersion: start.promptVersion, ...reply }); } catch { /* caller's problem, not the extraction's */ }
   };
   const replyOf = (r: ExtractionTraceEnd) => ({ stopReason: r.stopReason, structuredOutput: !r.structuredOutputFallback });
-  const untraced: ExtractionTrace = { succeeded: (r) => reportUsage(r.usage, replyOf(r)), failed: (_reason, details) => reportUsage(details?.usage) };
+  const untraced: ExtractionTrace = { capturedContentTraceId: async () => undefined, succeeded: (r) => reportUsage(r.usage, replyOf(r)), failed: (_reason, details) => reportUsage(details?.usage) };
   if (!langfuseEnabled()) return untraced;
   try {
     const operation = start.telemetry?.operation ?? `ai.extract.${start.inputKind}`;
@@ -190,8 +193,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     return {
       traceId: generation.traceId,
       observationId: generation.id,
-      contentCaptured: capture,
-      ...(content ? { contentTraceId: content.traceId } : {}),
+      capturedContentTraceId: async () => (content && recorded && (await recorded) ? content.traceId : undefined),
       succeeded(result) {
         reportUsage(result.usage, replyOf(result));
         try {

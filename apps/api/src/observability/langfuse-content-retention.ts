@@ -8,6 +8,7 @@ import {
   langfuseCapturesContent,
   langfuseClient,
   recordContentPurge,
+  recordContentPurgeFailure,
   setContentLedger,
   type ContentLedger,
 } from "./langfuse";
@@ -111,7 +112,7 @@ export async function purgeExpiredContent(now: Date = new Date()): Promise<Purge
     for (const row of rows) {
       const created = row.createdAt.getTime();
       const sentLongEnough = row.deleteSentAt !== null && now.getTime() - row.deleteSentAt.getTime() >= CONFIRM_AFTER_MS;
-      if (sentLongEnough && !listed.has(row.traceId) && created >= listingReach) {
+      if (listComplete && sentLongEnough && !listed.has(row.traceId) && created >= listingReach) {
         confirmed.push(row.traceId);
         continue;
       }
@@ -127,6 +128,11 @@ export async function purgeExpiredContent(now: Date = new Date()): Promise<Purge
       if (started < overdueBefore) overdue = true;
     }
 
+    // Never sent first, then the least recently sent, so rows the listing
+    // can no longer confirm are retried in turn without holding back newer
+    // ones. A trace the ledger lacks counts as never sent.
+    const sentAt = new Map(rows.map((row) => [row.traceId, row.deleteSentAt?.getTime() ?? -1]));
+    toSend.sort((a, b) => (sentAt.get(a) ?? -1) - (sentAt.get(b) ?? -1));
     const batches = Math.ceil(toSend.length / DELETE_BATCH);
     for (let i = 0; i < Math.min(batches, MAX_DELETES_PER_RUN); i++) {
       const batch = toSend.slice(i * DELETE_BATCH, (i + 1) * DELETE_BATCH);
@@ -143,12 +149,14 @@ export async function purgeExpiredContent(now: Date = new Date()): Promise<Purge
       await client.api.trace.deleteMultiple({ traceIds: [randomBytes(16).toString("hex")] }, REQUEST_OPTIONS);
     }
     if (overdue || batches > MAX_DELETES_PER_RUN) {
+      recordContentPurgeFailure();
       reportError(new Error("Langfuse content deletion is behind: captured text is past its retention period"), { operation: "langfuse.content_purge" });
       return { ok: false, deleted };
     }
     recordContentPurge(now);
     return { ok: true, deleted };
   } catch (error) {
+    recordContentPurgeFailure();
     reportError(error, { operation: "langfuse.content_purge" });
     return { ok: false, deleted };
   }

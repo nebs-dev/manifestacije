@@ -1058,7 +1058,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     setPipelinePhase("after_ai_extraction");
     // `_ai` ties each candidate to its trace, so an editor's later decision
     // can be scored against what the model actually returned.
-    const ai = trace.traceId ? { traceId: trace.traceId, observationId: trace.observationId, model, contentCaptured: trace.contentCaptured === true, ...(trace.contentTraceId ? { contentTraceId: trace.contentTraceId } : {}) } : undefined;
+    const contentTraceId = await trace.capturedContentTraceId();
+    const ai = trace.traceId ? { traceId: trace.traceId, observationId: trace.observationId, model, contentCaptured: contentTraceId !== undefined, ...(contentTraceId ? { contentTraceId } : {}) } : undefined;
     // Each candidate keeps its place in the reply: feedback is keyed by it,
     // and past candidates are dropped from the stored list later.
     const candidates = raw.map((c, index) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const, ...(ai ? { _ai: { ...ai, candidateIndex: index } } : {}) }));

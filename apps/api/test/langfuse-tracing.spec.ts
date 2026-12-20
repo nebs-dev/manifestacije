@@ -261,11 +261,14 @@ describe("AI extraction traces sent to Langfuse", () => {
       configure(langfuse.baseUrl, true, CAPTURE_FOR_OPERATOR);
       expect((await purgeExpiredContent()).ok).toBe(true);
       setContentLedger(ledger(async () => { throw new Error("database unavailable"); }));
-      await extractAs(OPERATOR);
+      const result = await extractAs(OPERATOR);
       await flushLangfuse();
 
       expect(exported()).not.toContain("Queen & ABBA");
       expect(exported()).not.toContain("Koncert 20.12.");
+      // Nor may a correction point at it as where the source text is.
+      expect(result.candidates[0]._ai).toMatchObject({ contentCaptured: false });
+      expect(result.candidates[0]._ai).not.toHaveProperty("contentTraceId");
     } finally {
       await langfuse.close();
     }

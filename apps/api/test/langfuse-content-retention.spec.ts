@@ -172,6 +172,73 @@ describe("captured text in Langfuse is deleted after the retention period", () =
     }
   });
 
+  it("forgets nothing when the listing was cut short, since a trace on an unread page may still be there", async () => {
+    const pages = (req: Request) => (req.path.startsWith("/api/public/v2/observations")
+      ? { body: { data: [{ id: "o", traceId: "some-other-trace", startTime: ago(7 * DAY + 10 * MINUTE).toISOString() }], meta: { cursor: "more" } } }
+      : undefined);
+    const langfuse = await fakeLangfuse(pages);
+    const ledger = memoryLedger([{ traceId: "maybe-gone", createdAt: ago(7 * DAY + 70 * MINUTE), deleteSentAt: ago(60 * MINUTE) }]);
+    try {
+      configure(langfuse.baseUrl, {}, ledger);
+      const result = await purgeExpiredContent(NOW);
+
+      expect(ledger.rows.map((r) => r.traceId)).toEqual(["maybe-gone"]);
+      expect(langfuse.deletes().flat()).toContain("maybe-gone");
+      expect(result.ok).toBe(false);
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("stops capture at once when a run finds deletion behind, even right after a successful run", async () => {
+    const langfuse = await fakeLangfuse();
+    const ledger = memoryLedger();
+    try {
+      configure(langfuse.baseUrl, {}, ledger);
+      expect((await purgeExpiredContent(NOW)).ok).toBe(true);
+      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(true);
+
+      ledger.rows.push({ traceId: "stuck", createdAt: ago(7 * DAY + 3 * HOUR), deleteSentAt: ago(60 * MINUTE) });
+      langfuse.list([{ id: "o1", traceId: "stuck", startTime: ago(7 * DAY + 3 * HOUR).toISOString() }]);
+      expect((await purgeExpiredContent(NOW)).ok).toBe(false);
+      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+      expect(contentPurgeState(NOW)).toBe("stale");
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("stops capture at once when a run fails, even right after a successful run", async () => {
+    let failing = false;
+    const langfuse = await fakeLangfuse((req) => (failing && req.method === "DELETE" ? { status: 403, body: { message: "forbidden" } } : undefined));
+    try {
+      configure(langfuse.baseUrl);
+      expect((await purgeExpiredContent(NOW)).ok).toBe(true);
+      failing = true;
+      expect((await purgeExpiredContent(NOW)).ok).toBe(false);
+      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("still reaches a newly due trace behind a backlog it cannot confirm, by sending the least recently sent first", async () => {
+    const langfuse = await fakeLangfuse();
+    const stuck = Array.from({ length: 2000 }, (_, i) => ({ traceId: `old${i}`, createdAt: ago(40 * DAY + i), deleteSentAt: ago(60 * MINUTE) as Date | null }));
+    const ledger = memoryLedger([...stuck, { traceId: "new-due", createdAt: ago(7 * DAY + 10 * MINUTE), deleteSentAt: null }]);
+    try {
+      configure(langfuse.baseUrl, {}, ledger);
+      await purgeExpiredContent(NOW);
+      expect(langfuse.deletes().flat()).toContain("new-due");
+
+      // And over later runs every row is sent again in turn, none left behind.
+      await purgeExpiredContent(later(HOUR));
+      expect(new Set(langfuse.deletes().flat()).size).toBe(2001);
+    } finally {
+      await langfuse.close();
+    }
+  });
+
   it("keeps capture off until a run has succeeded, and stops it when runs stop succeeding", async () => {
     const langfuse = await fakeLangfuse();
     try {
