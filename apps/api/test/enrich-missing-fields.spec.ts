@@ -133,6 +133,28 @@ describe("missing fields after enrichment", () => {
     expect(film.missingFields).toEqual(["city"]);
   });
 
+  it("keeps a flag on a field the merge did not fill, even when the field holds a fallback value", async () => {
+    // Normalisation writes "ostalo" into an unknown category, so the value is
+    // never empty: only the flag says the category was not actually found.
+    const { byTitle, stored } = await checkListing(
+      [candidate({ title: "Nepoznata Kategorija Film", category: "ostalo", missingFields: ["category"] })],
+      filmPage,
+    );
+
+    expect(byTitle("Nepoznata Kategorija Film")!.missingFields).toEqual(["category"]);
+    expect(stored[0].status).toBe("NEEDS_REVIEW");
+  });
+
+  it("flags a required field that is still empty after the merge, even if neither page flagged it", async () => {
+    const { byTitle, stored } = await checkListing(
+      [candidate({ title: "Grad Nije Naveden", city: "", missingFields: [] })],
+      (title) => ({ ...filmPage(title), city: "Osijek", missingFields: [] }),
+    );
+
+    expect(byTitle("Grad Nije Naveden")!.missingFields).toEqual(["city"]);
+    expect(stored[0].status).toBe("NEEDS_REVIEW");
+  });
+
   it("clears a start the detail page supplied, and keeps flags for what is still empty", async () => {
     const { byTitle } = await checkListing(
       [candidate({ title: "Zimska Bajka Premijera", startsAt: "", city: "", missingFields: ["startsAt", "city"] })],

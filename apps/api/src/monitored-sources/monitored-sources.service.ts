@@ -948,8 +948,14 @@ export class MonitoredSourcesService {
       // detail page: a film page with no screening times reports `startsAt`
       // missing even though the listing supplied them, and the merge never
       // copies the city, so the detail page's list cannot stand in for it.
-      // Keep the listing's own flags, minus whatever the merge has now filled.
-      merged.missingFields = candidate.missingFields.filter((field) => !merged[field as keyof ParsedEventCandidate]);
+      // Keep the listing's own flags, minus those the merge has filled (a value
+      // that was empty and no longer is; a fallback such as category "ostalo"
+      // was never empty, so its flag stays), and flag any required field the
+      // merge left empty.
+      const value = (c: ParsedEventCandidate, field: string) => c[field as keyof ParsedEventCandidate];
+      const filledByMerge = (field: string) => !value(candidate, field) && Boolean(value(merged, field));
+      const stillEmpty = (["title", "startsAt", "city"] as const).filter((field) => !merged[field]);
+      merged.missingFields = [...new Set([...candidate.missingFields.filter((field) => !filledByMerge(field)), ...stillEmpty])];
       candidates[i] = merged;
     }
 
