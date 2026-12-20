@@ -930,7 +930,7 @@ export class MonitoredSourcesService {
       const enrichedFields = (["startsAt", "endsAt", "venueName", "address"] as const).filter((k) => !candidate[k] && detail[k]);
       if (!candidate.occurrences?.length && detail.occurrences?.length) (enrichedFields as string[]).push("occurrences");
       const detailAi = (detail as { _ai?: ParsedSourceResult["candidates"][number]["_ai"] })._ai;
-      candidates[i] = {
+      const merged: ParsedEventCandidate = {
         ...candidate,
         ...(enrichedFields.length ? { _enrichedFields: enrichedFields as string[], ...(detailAi ? { _aiEnrich: detailAi } : {}) } : {}),
         description: detail.description || candidate.description,
@@ -942,9 +942,15 @@ export class MonitoredSourcesService {
         address: candidate.address || detail.address,
         ticketUrl: candidate.ticketUrl || detail.ticketUrl,
         sourceUrl: match,
-        missingFields: detail.missingFields.length ? detail.missingFields : candidate.missingFields,
         confidence: Math.max(candidate.confidence, detail.confidence),
       };
+      // What is missing is a fact about the merged candidate, not about the
+      // detail page: a film page with no screening times reports `startsAt`
+      // missing even though the listing supplied them, and the merge never
+      // copies the city, so the detail page's list cannot stand in for it.
+      // Keep the listing's own flags, minus whatever the merge has now filled.
+      merged.missingFields = candidate.missingFields.filter((field) => !merged[field as keyof ParsedEventCandidate]);
+      candidates[i] = merged;
     }
 
     return { ...parsed, candidates };
