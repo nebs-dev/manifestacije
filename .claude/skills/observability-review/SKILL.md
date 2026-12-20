@@ -76,8 +76,12 @@ organizer who retries.
   traces predate that field.
 - A field that is `uncertain` for nearly every candidate is a measurement
   gap, not a model problem: say what would make it decidable.
-- Undecided candidates after 72 hours are unfinished editor work or
-  abandoned submissions; name the operation, not the person.
+- Undecided candidates after 72 hours may be unfinished editor work or
+  abandoned submissions, but the count also includes candidates the API
+  dropped as past after the trace was written (organizer submissions, URL
+  parses, re-parses) and reopened ones. Check what happened to them (the
+  source's stored candidates, by `event_source_id`) before naming a cause;
+  name the operation, not the person.
 - Recommend a prompt, schema or normalisation change only with the evidence
   that points at it (a field, a verdict count, a rejected-start count), and
   say it must pass `pnpm --filter api eval:extraction -- --compare` against

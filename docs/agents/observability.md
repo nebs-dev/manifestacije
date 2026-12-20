@@ -66,9 +66,22 @@ an error only for the confirmed verdicts (`missing`, `extraction_error`,
 `fabricated`); `editorial` and `uncertain` are reported apart. Its aggregation
 is checked offline by `python3 -I scripts/observability/test_obs.py`.
 
-Each prints `{"status": …, "body": …}` and exits non-zero on a non-200. Pipe
-into `python3 -c` or `jq` to keep only the fields you need: a full Sentry
-event is tens of kilobytes.
+The service commands (`posthog …`, `sentry get`, `langfuse get`) print
+`{"status": …, "body": …}` and exit non-zero on a non-200. The others print
+their own JSON with no envelope:
+
+- `check` prints one line per probe and exits 1 if any probe failed. A missing
+  credential or a network error fails only that probe, so the report still
+  shows which sources work.
+- `parser-quality` prints the metrics at the top level (`.operations`,
+  `.field_groups`, `.undecided_candidates`).
+- `parser-trace` prints the call, its candidates and its scores.
+
+Both parser commands exit non-zero, printing the failed request's status and
+body, if Langfuse refuses a request. They also exit if a list runs past their
+page limit, rather than report a partial window. Pipe into `python3 -c` or
+`jq` to keep only the fields you need: a full Sentry event is tens of
+kilobytes.
 
 ### Setting up a new machine
 
