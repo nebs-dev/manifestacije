@@ -92,6 +92,29 @@ type PlacesTextSearchResponse = {
   }[];
 };
 
+/**
+ * Upper bound for one geocoding call. Every lookup here runs inside an event
+ * save, and fetch has no deadline of its own: a provider that accepts the
+ * connection and never answers (Nominatim throttling a shared cloud IP) held
+ * the organizer's request open for as long as undici allows. A slow lookup
+ * now costs a missing pin, never a stuck save.
+ */
+export const GEO_LOOKUP_TIMEOUT_MS = 3000;
+
+async function geoFetch(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEO_LOOKUP_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    // The body is read after the headers arrive, so it needs the same deadline.
+    const body = await response.text();
+    // A 204 or 304 may not carry a body, and the Response constructor throws if given one.
+    return new Response([204, 304].includes(response.status) ? null : body, { status: response.status, headers: response.headers });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Resolves a free-text city name to its real Croatian county + coordinates via
 // Google Places. Falls back to free Nominatim if no API key is configured.
 export async function lookupCityGeo(cityName: string): Promise<GeoLookupResult | null> {
@@ -163,7 +186,7 @@ async function lookupPointGeo(query: string): Promise<PointGeo | null> {
 }
 
 async function lookupPointViaGooglePlaces(query: string, apiKey: string): Promise<PointGeo | null> {
-  const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+  const res = await geoFetch("https://places.googleapis.com/v1/places:searchText", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -194,7 +217,7 @@ async function lookupPointViaNominatim(query: string): Promise<PointGeo | null> 
   url.searchParams.set("limit", "1");
   url.searchParams.set("accept-language", "hr");
 
-  const res = await fetch(url.toString(), {
+  const res = await geoFetch(url.toString(), {
     headers: { "User-Agent": "Manifestacije/1.0 (contact@manifestacije.hr)" },
   });
   if (!res.ok) return null;
@@ -244,7 +267,7 @@ export function normalizeCountyName(countyName: string): string {
 }
 
 async function lookupViaGooglePlaces(cityName: string, apiKey: string): Promise<GeoLookupResult | null> {
-  const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+  const res = await geoFetch("https://places.googleapis.com/v1/places:searchText", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -281,7 +304,7 @@ async function lookupViaNominatim(cityName: string): Promise<GeoLookupResult | n
   url.searchParams.set("limit", "1");
   url.searchParams.set("accept-language", "hr");
 
-  const res = await fetch(url.toString(), {
+  const res = await geoFetch(url.toString(), {
     headers: { "User-Agent": "Manifestacije/1.0 (contact@manifestacije.hr)" },
   });
   if (!res.ok) return null;

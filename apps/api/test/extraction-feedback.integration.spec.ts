@@ -84,7 +84,9 @@ integration("editor feedback on parsed candidates, in PostgreSQL", () => {
 
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toMatchObject({ ai: traced(1), ids: { eventSourceId: row.id, candidateIndex: 0, eventId: event.id } });
-    expect(send.mock.calls[0][0].sourceText).toContain("Božićni koncert");
+    // The source text is compared here, in the API, and never handed to
+    // Langfuse: a dataset item would outlive the captured-text deletion.
+    expect(send.mock.calls[0][0]).not.toHaveProperty("sourceText");
   });
 
   it("records a screenshot source the same way, without sending its text", async () => {
@@ -101,7 +103,7 @@ integration("editor feedback on parsed candidates, in PostgreSQL", () => {
     const feedback = candidates[1]._feedback as feedbackModule.ExtractionFeedback;
     expect(feedback.fields.date?.verdict).toBe("uncertain");
     expect(feedback.confirmedErrors).toEqual([]);
-    expect(send.mock.calls[0][0].sourceText).toBeUndefined();
+    expect(send.mock.calls[0][0]).not.toHaveProperty("sourceText");
     expect(send.mock.calls[0][0].ids).toMatchObject({ eventSourceId: row.id, candidateIndex: 1, eventId: event.id });
   });
 
@@ -118,7 +120,7 @@ integration("editor feedback on parsed candidates, in PostgreSQL", () => {
     const feedback = saved._feedback as feedbackModule.ExtractionFeedback;
     expect(feedback.fields.venue?.verdict).not.toBe("fabricated");
     expect(feedback.confirmedErrors).toEqual([]);
-    expect(send.mock.calls[0][0].sourceText).toContain("Kino Urania");
+    expect(send.mock.calls[0][0]).not.toHaveProperty("sourceText");
   });
 
   it("treats a source with a supplement image like a screenshot", async () => {
@@ -131,7 +133,7 @@ integration("editor feedback on parsed candidates, in PostgreSQL", () => {
     const [saved] = await stored(row.id);
     const feedback = saved._feedback as feedbackModule.ExtractionFeedback;
     expect(feedback.fields.venue?.verdict).not.toBe("fabricated");
-    expect(send.mock.calls[0][0].sourceText).toBeUndefined();
+    expect(send.mock.calls[0][0]).not.toHaveProperty("sourceText");
   });
 
   it("stores a rejection, clears it on undo, and hands both off after commit", async () => {

@@ -15,6 +15,10 @@ export type RequestContext = {
   /** An anonymous browser's PostHog ID. Never a user ID: a header cannot
    *  prove who is asking, so authenticated events use req.user instead. */
   posthogAnonymousId?: string;
+  /** The signed-in user, recorded by JwtAuthGuard from the user row it loaded
+   *  once the request passed its role check. Absent for anonymous requests
+   *  and background work. AI tracing reads it to decide content capture. */
+  actor?: { userId: number; role: string };
 };
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -61,6 +65,12 @@ export function requestContextMiddleware(req: HttpRequest, res: HttpResponse, ne
     posthogSessionId: posthogUuid(req.header("x-posthog-session-id")),
     posthogAnonymousId: posthogUuid(req.header("x-posthog-distinct-id")),
   }, () => next());
+}
+
+/** Records the signed-in user on the current request. A no-op outside a request. */
+export function setRequestActor(actor: { userId: number; role: string }): void {
+  const store = storage.getStore();
+  if (store) store.actor = actor;
 }
 
 /** Gives background work (cron ticks, scripts) the same context a request has,

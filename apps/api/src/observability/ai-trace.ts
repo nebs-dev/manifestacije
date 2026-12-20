@@ -1,6 +1,8 @@
+import { ROOT_CONTEXT, context } from "@opentelemetry/api";
 import { propagateAttributes, startObservation } from "@langfuse/tracing";
-import type { LangfuseGeneration } from "@langfuse/tracing";
-import { langfuseCapturesContent, langfuseEnabled } from "./langfuse";
+import type { LangfuseGeneration, LangfuseSpan } from "@langfuse/tracing";
+import { capturesContentFor, langfuseEnabled, recordContentTrace, trackLangfuseRequest } from "./langfuse";
+import { CONTENT_OBSERVATION_NAME } from "./langfuse-content-retention";
 import { redactDeep, redactString } from "./redact";
 import { currentRequestContext, currentRequestId, setLangfuseTraceId } from "./request-context";
 
@@ -22,6 +24,8 @@ export type AiTelemetry = {
   ids?: Record<string, string | number | undefined | null>;
   /** Called once per model call with its token usage, traced or not (the live eval's cost guard). */
   onUsage?: (info: UsageInfo) => void;
+  /** The text came from an organizer (e.g. an admin re-parsing their submission): never captured. */
+  organizerContent?: boolean;
 };
 
 /**
@@ -70,11 +74,21 @@ export type ExtractionTraceEnd = {
   usage?: ProviderUsage;
   parseMode: "strict" | "repaired" | "salvaged";
   candidates: Record<string, unknown>[];
+  /** The model's own candidates, same order: their quotes (dateText,
+   *  timeText) and the start the model gave, before the evidence check. */
+  modelCandidates?: Record<string, unknown>[];
 };
 
 export type ExtractionTrace = {
   traceId?: string;
   observationId?: string;
+  /**
+   * The separate trace holding this call's free text (deleted after the
+   * retention period), once the ledger has recorded it; undefined when no
+   * text was captured. Recording starts with the call, so this has settled
+   * by the time the model has answered.
+   */
+  capturedContentTraceId(): Promise<string | undefined>;
   succeeded(result: ExtractionTraceEnd): void;
   failed(reason: string, details?: { rawOutput?: string; usage?: ProviderUsage; providerStatus?: number }): void;
 };
@@ -106,7 +120,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     try { start.telemetry?.onUsage?.({ usage, model: start.model, promptVersion: start.promptVersion, ...reply }); } catch { /* caller's problem, not the extraction's */ }
   };
   const replyOf = (r: ExtractionTraceEnd) => ({ stopReason: r.stopReason, structuredOutput: !r.structuredOutputFallback });
-  const untraced: ExtractionTrace = { succeeded: (r) => reportUsage(r.usage, replyOf(r)), failed: (_reason, details) => reportUsage(details?.usage) };
+  const untraced: ExtractionTrace = { capturedContentTraceId: async () => undefined, succeeded: (r) => reportUsage(r.usage, replyOf(r)), failed: (_reason, details) => reportUsage(details?.usage) };
   if (!langfuseEnabled()) return untraced;
   try {
     const operation = start.telemetry?.operation ?? `ai.extract.${start.inputKind}`;
@@ -115,7 +129,30 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     // from the trace an engineer can open the editor's session replay.
     const posthogSessionId = currentRequestContext()?.posthogSessionId;
     const ids = { ...cleanIds(start.telemetry?.ids), ...(posthogSessionId ? { posthogSessionId } : {}) };
-    const capture = langfuseCapturesContent();
+    const capture = capturesContentFor(currentRequestContext()?.actor, start.telemetry?.organizerContent === true);
+    // Captured text goes into a trace of its own, started from the root
+    // context so it is not part of this request's trace. The API deletes it
+    // after the retention period; the model call's trace below stays
+    // structure only, and keeps the editors' scores after the text is gone.
+    // The trace is recorded in the ledger first, and text is put on it only
+    // once that succeeded: nothing is sent that could not be found to delete.
+    const content: LangfuseSpan | undefined = capture
+      ? context.with(ROOT_CONTEXT, () => propagateAttributes(
+        { traceName: `${operation}.content`, tags: ["event-extraction-content", operation] },
+        () => startObservation(CONTENT_OBSERVATION_NAME, { metadata: { operation, inputKind: start.inputKind, requestId } }),
+      ))
+      : undefined;
+    const recorded = content ? recordContentTrace(content.traceId) : undefined;
+    const contentInput = content ? { text: redactString(start.promptText, 12_000), sourceUrl: bareUrl(start.sourceUrl) } : undefined;
+    const finishContent = (attributes: { output?: unknown; level?: "ERROR"; statusMessage?: string }) => {
+      if (!content || !recorded) return;
+      trackLangfuseRequest(recorded.then((ok) => {
+        try {
+          if (ok) content.update({ input: contentInput, ...attributes });
+          content.end();
+        } catch { /* tracing never fails the extraction */ }
+      }));
+    };
     const generation: LangfuseGeneration = propagateAttributes(
       {
         traceName: operation,
@@ -133,16 +170,16 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
           input: {
             // Images are described, never sent: no screenshot or base64 leaves for monitoring.
             images: start.images.map((image) => ({ mediaType: image.mediaType, approxBytes: Math.round((image.base64.length * 3) / 4) })),
-            ...(capture
-              ? { text: redactString(start.promptText, 12_000), sourceUrl: bareUrl(start.sourceUrl) }
-              : { textChars: start.promptText.length, sourceOrigin: urlOrigin(start.sourceUrl) }),
+            textChars: start.promptText.length,
+            sourceOrigin: urlOrigin(start.sourceUrl),
           },
-          metadata: { operation, inputKind: start.inputKind, provider: "anthropic", promptVersion: start.promptVersion, requestId, contentCaptured: capture, ...ids },
+          metadata: { operation, inputKind: start.inputKind, provider: "anthropic", promptVersion: start.promptVersion, requestId, contentCaptured: capture, ...(content ? { contentTraceId: content.traceId } : {}), ...ids },
         },
         { asType: "generation" },
       ),
     );
     setLangfuseTraceId(generation.traceId);
+    content?.update({ metadata: { extractionTraceId: generation.traceId, extractionObservationId: generation.id } });
     const usageDetails = (usage?: ProviderUsage) => usage ? {
       input: usage.input_tokens ?? 0,
       output: usage.output_tokens ?? 0,
@@ -156,15 +193,14 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     return {
       traceId: generation.traceId,
       observationId: generation.id,
+      capturedContentTraceId: async () => (content && recorded && (await recorded) ? content.traceId : undefined),
       succeeded(result) {
         reportUsage(result.usage, replyOf(result));
         try {
           const warnings = result.candidates.flatMap((c) => (Array.isArray(c.warnings) ? c.warnings as string[] : []));
           const missing = result.candidates.flatMap((c) => (Array.isArray(c.missingFields) ? c.missingFields as string[] : []));
           generation.update({
-            output: capture
-              ? { raw: redactString(result.rawOutput, 20_000), candidates: redactDeep(result.candidates.map(trackedFields)) }
-              : { rawChars: result.rawOutput.length, candidates: result.candidates.map(structuredFields) },
+            output: { rawChars: result.rawOutput.length, candidates: result.candidates.map((c, i) => structuredFields(c, result.modelCandidates?.[i])) },
             usageDetails: usageDetails(result.usage),
             costDetails: cost(result.usage),
             level: result.parseMode === "strict" && !result.structuredOutputFallback ? "DEFAULT" : "WARNING",
@@ -179,10 +215,13 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
                 warnings: warnings.length,
                 missingFields: missing,
                 candidatesNeedingReview: result.candidates.filter((c) => Array.isArray(c.warnings) && (c.warnings as unknown[]).length > 0).length,
+                // The model gave a start and the evidence check threw it out.
+                startsRejected: result.candidates.filter((c, i) => startRejected(c, result.modelCandidates?.[i])).length,
               },
             },
           });
           generation.end();
+          finishContent({ output: { raw: redactString(result.rawOutput, 20_000), candidates: redactDeep(result.candidates.map(trackedFields)) } });
         } catch { /* tracing never fails the extraction */ }
       },
       failed(reason, details) {
@@ -190,7 +229,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
         try {
           generation.update({
             output: details?.rawOutput === undefined ? undefined
-              : capture ? { raw: redactString(details.rawOutput, 20_000) } : { rawChars: details.rawOutput.length },
+              : { rawChars: details.rawOutput.length },
             usageDetails: usageDetails(details?.usage),
             costDetails: cost(details?.usage),
             level: "ERROR",
@@ -198,6 +237,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
             metadata: { providerStatus: details?.providerStatus },
           });
           generation.end();
+          finishContent({ output: details?.rawOutput === undefined ? undefined : { raw: redactString(details.rawOutput, 20_000) }, level: "ERROR", statusMessage: reason });
         } catch { /* tracing never fails the extraction */ }
       },
     };
@@ -211,9 +251,17 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
  * with a fixed shape (ISO times, flags, numbers, the category slug, the city
  * name) and counts, never the candidate's own wording.
  */
-export function structuredFields(c: Record<string, unknown>) {
+const filled = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+
+/** The model gave a start and the candidate left the evidence check without one. */
+function startRejected(c: Record<string, unknown>, model: Record<string, unknown> | undefined) {
+  return Boolean(model) && filled(model!.startsAt) && !filled(c.startsAt);
+}
+
+/** `model`: the model's own candidate, for its quotes and its proposed start. */
+export function structuredFields(c: Record<string, unknown>, model?: Record<string, unknown>) {
   const occurrences = Array.isArray(c.occurrences) ? c.occurrences as Record<string, unknown>[] : [];
-  const filled = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  const quotes = model ?? c;
   return {
     startsAt: c.startsAt,
     endsAt: c.endsAt,
@@ -227,8 +275,9 @@ export function structuredFields(c: Record<string, unknown>) {
     hasTitle: filled(c.title),
     hasVenue: filled(c.venueName),
     hasAddress: filled(c.address),
-    hasDateQuote: filled(c.dateText),
-    hasTimeQuote: filled(c.timeText),
+    hasDateQuote: filled(quotes.dateText),
+    hasTimeQuote: filled(quotes.timeText),
+    startRejected: startRejected(c, model),
   };
 }
 

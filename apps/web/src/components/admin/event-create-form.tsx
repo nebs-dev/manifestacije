@@ -127,6 +127,10 @@ export function EventCreateForm() {
   return (
     <form id="admin-event-create-form" onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} onSubmit={(e) => { e.preventDefault(); void save() }} className="grid grid-cols-1 gap-6 lg:grid-cols-3">
       <div className="lg:col-span-3">{duplicates.warning}</div>
+      {/* Locked from submit until the server answers, so nothing typed during
+          a save is dropped. The duplicate warning stays outside: its buttons
+          must work while the save waits on them. */}
+      <fieldset disabled={saving} aria-busy={saving} className="contents">
       <div className="flex flex-col gap-6 lg:col-span-2">
         <Card>
           <CardHeader>
@@ -224,6 +228,7 @@ export function EventCreateForm() {
           </CardContent>
         </Card>
       </div>
+      </fieldset>
     </form>
   )
 }

@@ -29,6 +29,8 @@ const fold = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toL
 const monthNames = Object.keys(months).join("|");
 const shortNames = Object.keys(shortMonths).join("|");
 const DASH = "[-–—]";
+/** A range is a dash or the Croatian "od 27. do 30.": the same span in words. */
+const RANGE = `(?:${DASH}|do\\b)`;
 
 const written = new RegExp(`\\b(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
 const writtenShort = new RegExp(`\\b(\\d{1,2})\\.?\\s*(${shortNames})(?:\\.(?:\\s*(20\\d{2})\\.?)?|\\s+(20\\d{2})\\.?)`, "gi");
@@ -41,8 +43,8 @@ const iso = /\b(20\d{2})-(\d{2})-(\d{2})\b/g;
  *  this the opening day carries no month of its own and looks unsupported. */
 // The lookbehind keeps the day of an earlier full date ("12.10.-13.10.2026")
 // from being read as the start of a range.
-const writtenRange = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s*${DASH}\\s*(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
-const numericRange = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s*${DASH}\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.(?:\\s*(20\\d{2})\\.?)?`, "g");
+const writtenRange = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s*${RANGE}\\s*(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
+const numericRange = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s*${RANGE}\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.(?:\\s*(20\\d{2})\\.?)?`, "g");
 /** "12.10.-13.10.2027." — the year at the end also dates the opening day. */
 const numericSpan = new RegExp(`(?<![\\d.])(\\d{1,2})\\.\\s*(\\d{1,2})\\.\\s*${DASH}\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.\\s*(20\\d{2})\\.?`, "g");
 
@@ -67,6 +69,11 @@ const datePatterns = [iso, numericSpan, numericRange, numeric, slashed, dashed, 
  *  months keeps every ordinary "last month" reading in the current year. */
 const ROLLOVER_MONTHS = 6;
 
+/** Every day of a range is stated ("13.–15." states the 14th), up to this
+ *  many days; a longer or reversed span keeps its two ends only. */
+const MAX_RANGE_DAYS = 62;
+const DAY_MS = 86_400_000;
+
 function assumedYear(currentYear: string, month: number, day: number, now: Date): string {
   const candidate = `${currentYear}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   const today = zagrebDateKey(now);
@@ -83,29 +90,29 @@ export function sourceDates(text: string, now = new Date()): string[] {
   // the same day dated elsewhere in the text wins over that assumption.
   const dated = new Set<string>();
   const assumed = new Set<string>();
-  const add = (y: string | undefined, m: number, d: number) => {
-    if (!m || !d) return;
+  const add = (y: string | undefined, m: number, d: number): string | undefined => {
+    if (!m || !d) return undefined;
     const key = `${y || assumedYear(year, m, d, now)}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
     const date = new Date(`${key}T12:00:00Z`);
-    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== key) return;
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== key) return undefined;
     (y ? dated : assumed).add(key);
+    return key;
+  };
+  const addRange = (y: string | undefined, from: [number, number], to: [number, number]) => {
+    const first = add(y, from[0], from[1]);
+    const last = add(y, to[0], to[1]);
+    if (!first || !last || first >= last) return;
+    const end = Date.parse(`${last}T12:00:00Z`);
+    if ((end - Date.parse(`${first}T12:00:00Z`)) / DAY_MS > MAX_RANGE_DAYS) return;
+    for (let t = Date.parse(`${first}T12:00:00Z`) + DAY_MS; t < end; t += DAY_MS) (y ? dated : assumed).add(new Date(t).toISOString().slice(0, 10));
   };
   for (const match of normalized.matchAll(iso)) add(match[1], +match[2], +match[3]);
-  for (const match of normalized.matchAll(numericSpan)) {
-    add(match[5], +match[2], +match[1]);
-    add(match[5], +match[4], +match[3]);
-  }
-  for (const match of normalized.matchAll(numericRange)) {
-    add(match[4], +match[3], +match[1]);
-    add(match[4], +match[3], +match[2]);
-  }
+  for (const match of normalized.matchAll(numericSpan)) addRange(match[5], [+match[2], +match[1]], [+match[4], +match[3]]);
+  for (const match of normalized.matchAll(numericRange)) addRange(match[4], [+match[3], +match[1]], [+match[3], +match[2]]);
   for (const match of normalized.matchAll(numeric)) add(match[3], +match[2], +match[1]);
   for (const match of normalized.matchAll(slashed)) add(match[3], +match[2], +match[1]);
   for (const match of normalized.matchAll(dashed)) add(match[3], +match[2], +match[1]);
-  for (const match of normalized.matchAll(writtenRange)) {
-    add(match[4], months[match[3]], +match[1]);
-    add(match[4], months[match[3]], +match[2]);
-  }
+  for (const match of normalized.matchAll(writtenRange)) addRange(match[4], [months[match[3]], +match[1]], [months[match[3]], +match[2]]);
   for (const match of normalized.matchAll(written)) add(match[3], months[match[2]], +match[1]);
   for (const match of normalized.matchAll(writtenShort)) add(match[3] || match[4], shortMonths[match[2]], +match[1]);
   for (const match of normalized.matchAll(englishDayFirst)) add(match[3], englishMonths[match[2]], +match[1]);
@@ -128,8 +135,22 @@ export function sourceTimes(text: string): string[] {
     times.push(`${String(hour).padStart(2, "0")}:${match[2] || "00"}`);
   }
   const masked = dateless.replace(meridiem, " ");
-  const pattern = /\b([01]?\d|2[0-3])(?:(:|\.)([0-5]\d)(\s*(?:h|sati|sat))?|\s*(h|sati|sat))\b/gi;
+  // "od 10 do 18 sati", "10-18 h": the hour word belongs to both numbers.
+  // Read first, so the opening hour comes before the closing one.
+  // Not after ":", "." or ",": the minutes of "10:00 do 18 sati" are not an hour.
+  const hourRange = new RegExp(`(?<![\\w:.,])([01]?\\d|2[0-3])\\s*${RANGE}\\s*([01]?\\d|2[0-3])\\s*(?:h|sati|sat)\\b`, "gi");
+  for (const match of masked.matchAll(hourRange)) times.push(`${match[1].padStart(2, "0")}:00`);
+  const pattern = /\b([01]?\d|2[0-3])(?:(:|\.|,)([0-5]\d)(\s*(?:h|sati|sat))?|\s*(h|sati|sat))\b/gi;
   for (const match of masked.matchAll(pattern)) {
+    // "19,30 h" is a clock; "12,50" alone is as likely a price. A comma needs
+    // the hour word after it or "u/od/do" before it.
+    if (match[2] === "," && !match[4]) {
+      const before = masked.slice(Math.max(0, match.index! - 15), match.index);
+      const after = masked.slice(match.index! + match[0].length);
+      if (!/(?:\bu|\bod|\bdo|pocetkom|vrijeme\s*:)\s*$/.test(before)) continue;
+      // "od 12,50 EUR", "od 10,00 do 15,00 kn": prices read the same way.
+      if (/^\s*(?:(?:do|[-–—])\s*\d{1,4}(?:,\d{1,2})?\s*)?(?:eur(?:a|o|i)?\b|€|kn\b|kun[aeiu]?\b|hrk\b)/.test(after)) continue;
+    }
     if (match[2] === "." && !match[4] && +match[1] <= 31 && +match[3] >= 1 && +match[3] <= 12) {
       const before = masked.slice(Math.max(0, match.index! - 15), match.index);
       const after = masked.slice(match.index! + match[0].length);
@@ -144,7 +165,7 @@ export function sourceTimes(text: string): string[] {
  *  candidate starts. Only the first kind lets the opening time be taken
  *  without asking the model which one it meant. */
 export function isTimeRange(text: string): boolean {
-  return new RegExp(`\\d\\s*(?::|\\.)?\\s*\\d*\\s*${DASH}\\s*\\d`).test(fold(text));
+  return new RegExp(`\\d\\s*(?::|\\.)?\\s*\\d*\\s*${RANGE}\\s*\\d`).test(fold(text));
 }
 
 /** Date-only listings and assumed years need attention even when required

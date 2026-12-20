@@ -123,8 +123,36 @@ pnpm build
 
 ## Error Monitoring (Sentry)
 
-Errors only, on the free Developer plan: tracing, profiling and session replay
-are off. With no DSN set, nothing is initialised and nothing is sent.
+Errors on both apps, plus sampled performance tracing on the API only, on the
+free Developer plan. Profiling and session replay are off, and the web app does
+not trace. With no DSN set, nothing is initialised and nothing is sent.
+
+API tracing (`sampleTrace` in `apps/api/src/observability/sentry.ts`):
+- **Traced in full:** every editor's write, meaning POST, PUT, PATCH and
+  DELETE under `/api/admin/` and `/api/organizer/`, when the request carries a
+  session token this API signed. The duplicate check that fires while a form
+  is edited is excluded.
+- **Sampled** at `SENTRY_TRACES_SAMPLE_RATE` (default `0.05`): every other
+  request, including such a write without a valid token. The sampler runs
+  before the guard, so an unauthenticated write cannot spend the span quota.
+- **Never traced:** `/api/health`, `/api/auth/*`, preflights, and outgoing
+  calls made outside a request.
+
+The sampler draws its own random number and hands the SDK a decided 0 or 1.
+A caller's `sentry-trace` header and `baggage` (`sentry-sample_rand`) are
+therefore ignored, and no client can raise the rate.
+
+Each trace shows where a request spent its time: the handler, each Prisma
+query, and each outgoing call (Resend, geocoding, cache revalidation). An
+incoming request is named by its route template (`GET /api/public/events/:slug`,
+set by `RouteTemplateInterceptor`), never by its raw path, because an event's
+slug can carry a name.
+
+`scrubSpan`:
+- drops every raw URL path (`url.path`, `url.full`, `http.target`, `http.url`): an incoming request keeps its route template, an outgoing call its host;
+- cuts every query string;
+- drops SQL text, headers, bodies, the user agent and the client address;
+- redacts every remaining string, as error events are.
 
 What is reported:
 
@@ -146,6 +174,7 @@ API service (Railway):
 ```text
 SENTRY_DSN=<DSN of the Sentry project "manifestacije-api">
 SENTRY_ENVIRONMENT=production
+SENTRY_TRACES_SAMPLE_RATE=0.05   # optional: share of reads and non-editor writes traced, 0 to 1
 ```
 
 Web service (Vercel, Production and Preview):
@@ -199,7 +228,7 @@ runs after an event is saved.
 or host:
 
 ```json
-"observability": { "errorTracking": "on", "aiTracing": "on", "aiContentCapture": false }
+"observability": { "errorTracking": "on", "aiTracing": "on", "aiContentCapture": false, "aiContentPurge": "ok" }
 ```
 
 - `on` means the SDK started with a usable configuration. It is **not** proof
@@ -208,7 +237,26 @@ or host:
 - `misconfigured`: `SENTRY_DSN` is set but the SDK rejected it, or only one
   of the two Langfuse keys is set, or Langfuse refused its keys or
   `LANGFUSE_BASE_URL` (the API logs which, by variable name only).
-- `aiContentCapture` must stay `false` in production.
+- `aiContentCapture` is the `LANGFUSE_CAPTURE_CONTENT` flag. It stays
+  `false` in production until content capture is approved.
+- `aiContentPurge`: `ok` when an hourly deletion run of old captured text
+  found nothing overdue within the last three hours; `stale` holds capture
+  back (even with the flag on) until one does; `off` without Langfuse.
+
+The same response carries the monitored-source scheduler, aggregates only:
+
+```json
+"scheduler": { "monitoredSources": { "lastTickAt": "2026-12-21T07:05:00.012Z", "active": 1, "nextCheckAt": "2026-12-21T15:50:00.000Z" } }
+```
+
+`lastTickAt` is when the five-minute cron last fired in this process (`null`
+until the first tick after a start). The cron logs only when a source is due,
+so a `lastTickAt` more than five minutes old is the only sign of a stopped
+scheduler. A `nextCheckAt` in the past only means work is due: the next tick
+(within five minutes) picks it up, and a check already running keeps its
+source's `nextCheckAt` until it finishes. Only when `nextCheckAt` is still in
+the past after a later tick, more than ten minutes on, was a due source
+missed.
 
 Delivery is proven only by an event arriving:
 
@@ -240,21 +288,84 @@ Off unless both keys are set. Set them on **Railway only**:
 | `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` (EU; the default when empty) |
 | `LANGFUSE_TRACING_ENVIRONMENT` | optional, e.g. `production` (defaults to the Railway environment name) |
 | `LANGFUSE_CAPTURE_CONTENT` | leave unset. `true` adds free text, see below |
+| `LANGFUSE_CAPTURE_CONTENT_USER_IDS` | leave unset. The admins whose parsing may carry text, as user IDs (`12,15`) |
+| `LANGFUSE_CONTENT_RETENTION_DAYS` | optional. Days captured text is kept before the API deletes it: 1 to 14, default 7 |
 
 **By default no free text is sent.** A trace carries the input's length and
 the source's site (origin only, no path), the image type and approximate
 size, and of each candidate only values with a fixed shape: start and end
 times, all-day flag, occurrences, city, category slug, confidence, missing
 fields, and counts (warnings; whether a title, venue, address and date quote
-were found). Not sent: the submitted text, the model's raw reply, and the
+were found; whether the evidence check threw out a start the model gave,
+also counted per call as `validation.startsRejected`). Not sent: the submitted text, the model's raw reply, and the
 candidate's title, description, venue, address, quotes and warning texts.
 
 `LANGFUSE_CAPTURE_CONTENT=true` adds that free text, redacted. The redaction
 removes API keys, authorization headers, cookies, e-mail addresses, phone
 numbers, contact lines such as `Kontakt osoba: …` and URL query strings, but
 **a person's name elsewhere in the text is not detected** (it cannot be told
-from a performer's name). Turn it on only for a debugging window you accept
-that for.
+from a performer's name).
+
+**Where the text goes, and when it is deleted.** The text is never put on the
+model call's own trace. It goes into a separate *content trace* (one
+`event-extraction-content` observation, named `<operation>.content`), linked
+both ways by ID (`contentTraceId` on the call, `extractionTraceId` on the
+content). The call's own trace, with the editors' scores and the quality
+metrics, is never deleted.
+
+Langfuse's free plan has no retention setting (its 30-day window hides older
+data, it does not delete it), so the API deletes content traces itself:
+
+- **Ledger first.** Each content trace is recorded in the `LangfuseContentTrace`
+  table (ID and time only) before any text is put on it; if that write fails,
+  the trace carries no text and nothing (a correction included) refers to it. What to delete therefore never depends on what
+  Langfuse still lists (on Hobby the API may only reach the last 30 days).
+- **Hourly runs** (`LangfuseContentRetentionService`, also at start-up) send
+  deletion for every ledger row older than `LANGFUSE_CONTENT_RETENTION_DAYS`,
+  plus any content trace Langfuse lists that the ledger lacks
+  (`DELETE /api/public/traces`, at most two batches of 1000 a run: 48 a day
+  against Hobby's 50).
+- **Confirmed, not assumed.** Langfuse accepts a deletion and completes it
+  later (usually within 15 minutes), without confirmation. A row is removed
+  only when a run at least 30 minutes after its deletion was sent read the
+  whole listing and no longer found the trace; until then it is sent again
+  each run, the never-sent first and then the least recently sent, so rows
+  that can no longer be confirmed never hold newer ones back.
+- **Timing, while runs and deletions succeed:** text lives at most the
+  retention period plus about two and a half hours. During a failure (no
+  delete permission, Langfuse down, a backlog) it can stay longer: capture
+  stops, but text already sent stays until deletion works again.
+
+Capture fails closed: with the flag on, text is sent only while a ledger is
+registered and a run found nothing overdue within the last three hours.
+Overdue means a trace still not confirmed deleted 150 minutes after it fell
+due, a run that could not send everything due, or a trace too old for the
+listing to confirm (29 days). A failed or overdue run stops capture at once
+and is reported to Sentry as `langfuse.content_purge`. With capture on and nothing due, a run deletes an ID
+no trace has, which proves the key may still delete. Runs continue with the
+flag off, so text captured before it was turned off is still deleted.
+`LANGFUSE_SECRET_KEY` must therefore belong to a key that may delete traces
+("Full access"). The key on Railway on 2026-12-20 could list but not delete
+(`403 traces:delete`); with it, capture would never start.
+
+Even with the flag on, a model call carries text only when all of these hold:
+- the signed-in user is an `ADMIN`. `JwtAuthGuard` records the user's ID and
+  role from the database row it loads, once the request passed its role
+  check; no header can set it.
+- their user ID is on `LANGFUSE_CAPTURE_CONTENT_USER_IDS`. Anything that is not
+  a positive whole number is ignored, so a typo narrows the list.
+- the text is not an organizer's. An organizer's submission stays
+  structure-only, and so does an admin's re-parse of one (`organizerContent`
+  on the call's telemetry), even if an organizer's ID were listed by mistake.
+
+What the operation is called plays no part, so a renamed or new operation
+cannot widen capture. A scheduled monitored-source run has no user behind it
+and is never captured; an admin's own "check now" of a monitored source is.
+To revoke one person, remove their ID and redeploy. Each candidate remembers
+whether its call was captured (`_ai.contentCaptured`, `_ai.contentTraceId`).
+The corrections dataset never holds free text, captured or not, because
+deleting a trace does not delete dataset items: an example from a captured call
+points at its content trace, readable until it is deleted.
 
 Never sent, whatever the setting: screenshots and their base64 (media upload
 is off), API keys, authorization headers and cookies.
@@ -294,7 +405,7 @@ A candidate with a confirmed error (`extraction_error`, `missing`,
 `fabricated`) is filed in the dataset `manifestacije-extraction-corrections`
 with the editor's values as the expected output, ready for evaluations.
 The example holds the structured values and verdicts; the title and venue
-wording and the source text only with `LANGFUSE_CAPTURE_CONTENT=true`.
+wording and the source text only from a trace that captured content (above).
 Otherwise read the source locally by the `eventSourceId` it carries.
 Screenshot sources never yield a confirmed error (see above).
 Nothing here changes a prompt: that stays a human decision.
@@ -319,12 +430,12 @@ Known limits of the comparison:
   scores them deterministically. Catches regressions in parsing and
   normalisation, not prompt quality.
 - **Live (costs money, run by hand only):**
-  `pnpm --filter api eval:extraction -- --live --max-usd 0.10 --out a.json`
+  `pnpm --filter api eval:extraction -- --live --max-usd 0.20 --out a.json`
   refuses to start without both flags, stops before any call that could pass
   the limit, and sends no telemetry. It asks for 2048 output tokens (the
   synthetic cases need at most two events), not production's 16384, through
-  an eval-only option; production `max_tokens` is unchanged, and all five
-  cases fit under $0.10 at the worst case. Each case logs its stop reason and
+  an eval-only option; production `max_tokens` is unchanged, and all nine
+  cases fit under $0.20 at the worst case. Each case logs its stop reason and
   whether structured outputs were used; a case that ran without the schema,
   or hit the 2048 limit, counts as not passed. It needs a valid
   `ANTHROPIC_API_KEY` in the local `.env`. Run it on two prompt versions and

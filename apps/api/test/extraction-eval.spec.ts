@@ -4,6 +4,7 @@ import { Logger } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { compareRuns, scoreCase, summarize, type EvalCandidate, type EvalCase } from "../src/evals/extraction-eval";
+import type { TrackedField } from "../src/observability/extraction-feedback";
 import { withRunChecks, worstCaseCallUsd } from "../src/scripts/extraction-eval";
 
 jest.mock("@anthropic-ai/sdk", () => ({ __esModule: true, default: jest.fn() }));
@@ -68,6 +69,50 @@ describe("scoring", () => {
       passedCases: { before: 0, after: 1, of: 1 },
       newlyPassing: ["x"],
       newlyFailing: [],
+      regressed: false,
+    });
+  });
+
+  it("calls a run regressed when a passing case fails, or any field or event count gets worse", () => {
+    const right = { title: "Koncert", startsAt: "2026-12-05T20:00:00+01:00", venueName: "Kino Urania", city: "Osijek" };
+    const good = summarize([scoreCase(testCase, [right])]);
+    const wrongYear = summarize([scoreCase(testCase, [{ ...right, startsAt: "2027-12-05T20:00:00+01:00" }])]);
+    const other = { ...testCase, id: "y" };
+    // Case y already failed on its date; it now also gets the year wrong.
+    const before = summarize([scoreCase(testCase, [right]), scoreCase(other, [{ ...right, startsAt: "2026-12-06T20:00:00+01:00" }])]);
+    const after = summarize([scoreCase(testCase, [right]), scoreCase(other, [{ ...right, startsAt: "2027-12-06T20:00:00+01:00" }])]);
+    const extra = summarize([scoreCase(testCase, [right, { title: "After party", city: "Osijek" }])]);
+
+    expect(compareRuns(good, wrongYear)).toMatchObject({ newlyFailing: ["x"], regressed: true });
+    expect(compareRuns(before, after)).toMatchObject({ newlyFailing: [], regressed: true });
+    expect(compareRuns(good, extra).regressed).toBe(true);
+    expect(compareRuns(wrongYear, good).regressed).toBe(false);
+    expect(compareRuns(good, good).regressed).toBe(false);
+  });
+
+  it("calls a run regressed when it covered fewer cases, such as one stopped early by its budget", () => {
+    const right = { title: "Koncert", startsAt: "2026-12-05T20:00:00+01:00", venueName: "Kino Urania", city: "Osijek" };
+    const other = { ...testCase, id: "y" };
+    const full = summarize([scoreCase(testCase, [right]), scoreCase(other, [right])]);
+    const stoppedEarly = summarize([scoreCase(testCase, [right])]);
+    expect(compareRuns(full, stoppedEarly)).toMatchObject({ missingCases: ["y"], regressed: true });
+  });
+
+  it("calls a run regressed when one failing case got worse, even if another failing case got better", () => {
+    // Totals hide it: A loses its year error, B gains one, and the sums stay the same.
+    const result = (id: string, fields: TrackedField[]) => ({ id, missedEvents: [], extraEvents: [], errors: [{ title: "Koncert", fields }], passed: false });
+    const run = (a: TrackedField[], b: TrackedField[]) => summarize([result("a", a), result("b", b)]);
+    const comparison = compareRuns(run(["date", "year"], ["date"]), run(["date"], ["date", "year"]));
+    expect(comparison).toMatchObject({ worseCases: ["b"], regressed: true });
+  });
+
+  it("shows latency, tokens and cost side by side without gating on them", () => {
+    const right = { title: "Koncert", startsAt: "2026-12-05T20:00:00+01:00", venueName: "Kino Urania", city: "Osijek" };
+    const before = { ...summarize([scoreCase(testCase, [right])]), latencyMs: { p50: 900, max: 1200 }, tokens: { input: 5000, output: 400 }, spentUsdEstimate: 0.01 };
+    const after = { ...summarize([scoreCase(testCase, [right])]), latencyMs: { p50: 1800, max: 2500 }, tokens: { input: 9000, output: 800 }, spentUsdEstimate: 0.02 };
+    expect(compareRuns(before, after)).toMatchObject({
+      latencyP50Ms: { before: 900, after: 1800 }, tokens: { before: { input: 5000, output: 400 }, after: { input: 9000, output: 800 } },
+      spentUsdEstimate: { before: 0.01, after: 0.02 }, regressed: false,
     });
   });
 });
@@ -115,9 +160,10 @@ describe("live eval guard", () => {
     expect(withRunChecks(passed, { structuredOutput: true, stopReason: "max_tokens" })).toMatchObject({ passed: false, runIssue: "output_budget_too_small" });
   });
 
-  it("fits all five synthetic cases inside $0.10 at the worst case", () => {
+  it("fits all nine synthetic cases inside $0.20 at the worst case", () => {
     const bounds = fixtures.cases.map((c) => worstCaseCallUsd(c.input.rawText.length));
-    expect(bounds.reduce((a, b) => a + b, 0)).toBeLessThan(0.10);
+    expect(bounds).toHaveLength(9);
+    expect(bounds.reduce((a, b) => a + b, 0)).toBeLessThan(0.20);
     // Never below what the output budget alone can cost: 2048 tokens at $5 per million.
     for (const bound of bounds) expect(bound).toBeGreaterThan(2048 * 5 / 1e6);
   });

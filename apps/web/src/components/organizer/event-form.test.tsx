@@ -110,3 +110,26 @@ describe("organizer event form (EVT-06)", () => {
     }))
   })
 })
+
+describe("organizer event form while saving", () => {
+  const fields = () => [...container.querySelectorAll("input, select, textarea")] as HTMLElement[]
+
+  it("locks every field until the server answers, so nothing typed meanwhile is silently dropped", async () => {
+    // Production: an organizer changed a select 8 s into a 14.5 s save; that
+    // change never reached the server and the page then navigated away.
+    let answer!: (response: unknown) => void
+    orgFetch.mockReset().mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    await render()
+    expect(fields().length).toBeGreaterThan(3)
+    expect(fields().every((field) => !field.matches(":disabled"))).toBe(true)
+
+    await submit()
+    expect(fields().every((field) => field.matches(":disabled"))).toBe(true)
+    expect(buttonByText("Slanje")).not.toBeNull()
+
+    await act(async () => { answer({ ok: false, status: 500, text: async () => "Greška poslužitelja" }) })
+    expect(fields().every((field) => !field.matches(":disabled"))).toBe(true)
+    expect((container.querySelector('input[name="title"]') as HTMLInputElement).value).toBe("Podunavlje Trail")
+  })
+})
+

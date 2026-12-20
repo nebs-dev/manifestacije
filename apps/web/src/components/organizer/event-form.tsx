@@ -187,6 +187,11 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   return (
     <form id="event-form" onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} onSubmit={submit} className="flex flex-col gap-6">
       {duplicates.warning}
+      {/* Locked from submit until the server answers: a change made during a
+          save never reached the server and was then lost when the page moved
+          on. display:contents keeps the layout; the duplicate warning stays
+          outside so its Continue/Cancel buttons remain usable. */}
+      <fieldset disabled={loading} aria-busy={loading} className="contents">
       <Card>
         <CardHeader>
           <CardTitle>Osnovni podaci</CardTitle>
@@ -289,6 +294,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
           Odustani
         </Button>
       </div>
+      </fieldset>
     </form>
   )
 }

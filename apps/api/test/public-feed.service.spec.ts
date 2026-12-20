@@ -34,6 +34,18 @@ describe("PublicFeedService", () => {
     jest.useRealTimers();
   });
 
+  it("issues the capped list and the fresh-starts list concurrently", async () => {
+    // Each query is a database round-trip; awaited in turn, the public list paid for both.
+    const pending: (() => void)[] = [];
+    const findMany = jest.fn(() => new Promise((resolve) => pending.push(() => resolve([]))));
+    const service = new PublicFeedService({ event: { findMany }, category: { findUnique: jest.fn() }, region: { findUnique: jest.fn() }, city: { findUnique: jest.fn() } } as never);
+    const listing = service.events({});
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(findMany).toHaveBeenCalledTimes(2);
+    pending.forEach((release) => release());
+    await expect(listing).resolves.toEqual([]);
+  });
+
   it("retains fresh starts beyond the old result cap and demotes continuing ranges", async () => {
     jest.useFakeTimers().setSystemTime(new Date("2026-07-04T10:00:00Z"));
     const ongoing = Array.from({ length: 500 }, (_, id) => ({

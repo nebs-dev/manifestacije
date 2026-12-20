@@ -79,36 +79,39 @@ export class OrganizerService {
     return event;
   }
 
-  /** Never throws — organizer/admin notification failures must never fail event creation. */
+  /** Never throws — organizer/admin notification failures must never fail event creation.
+   *  The two emails are independent, so they go out together: one failing must
+   *  not cost the other, and awaiting them in turn added a provider round-trip
+   *  to every submission. */
   private async notifyEventCreated(
     event: { id: number; title: string; slug: string; startsAt: Date; cityName: string | null },
     organizerName: string,
     status: typeof EventStatus.PUBLISHED | typeof EventStatus.PENDING_REVIEW,
     organizerEmail?: string
   ): Promise<void> {
-    try {
-      if (organizerEmail) {
-        const emailData = {
-          eventTitle: event.title,
-          eventDateLabel: formatHrDate(event.startsAt),
-          eventLocationLabel: event.cityName || undefined,
-          webUrl: this.email.webUrl,
-        };
-        if (status === EventStatus.PUBLISHED) {
-          await this.email.sendEventPublished(
-            organizerEmail,
-            { ...emailData, publicEventUrl: `${this.email.webUrl}/eventi/${event.slug}` },
-            event.id
-          );
-        } else {
-          await this.email.sendEventSubmitted(
-            organizerEmail,
-            { ...emailData, organizerEventUrl: `${this.email.webUrl}/organizer/events/${event.id}` },
-            event.id
-          );
-        }
+    const toOrganizer = async () => {
+      if (!organizerEmail) return;
+      const emailData = {
+        eventTitle: event.title,
+        eventDateLabel: formatHrDate(event.startsAt),
+        eventLocationLabel: event.cityName || undefined,
+        webUrl: this.email.webUrl,
+      };
+      if (status === EventStatus.PUBLISHED) {
+        await this.email.sendEventPublished(
+          organizerEmail,
+          { ...emailData, publicEventUrl: `${this.email.webUrl}/eventi/${event.slug}` },
+          event.id
+        );
+      } else {
+        await this.email.sendEventSubmitted(
+          organizerEmail,
+          { ...emailData, organizerEventUrl: `${this.email.webUrl}/organizer/events/${event.id}` },
+          event.id
+        );
       }
-
+    };
+    const toAdmin = async () => {
       if (status === EventStatus.PENDING_REVIEW) {
         await this.email.sendAdminNewSubmission(
           {
@@ -126,10 +129,10 @@ export class OrganizerService {
           adminEventUrl: `${this.email.webUrl}/admin/events/${event.id}`,
           publicEventUrl: `${this.email.webUrl}/eventi/${event.slug}`, webUrl: this.email.webUrl }, event.id);
       }
-    } catch {
-      // EmailService.send* already catches provider errors; this guards against
-      // an unexpected failure in the data prepared above so it can never bubble up.
-    }
+    };
+    // EmailService.send* already catches provider errors; allSettled guards
+    // against an unexpected failure in the data prepared above.
+    await Promise.allSettled([toOrganizer(), toAdmin()]);
   }
 
   async deleteEvent(organizerId: number, id: number, userId?: number) {
@@ -267,7 +270,7 @@ export class OrganizerService {
               sourceUrl,
               screenshots: screenshots.map(({ base64, mediaType }) => ({ base64, mediaType })),
               contextHint: dto.contextHint,
-              telemetry: { operation: "organizer.submission", ids: { event_source_id: stored.id } },
+              telemetry: { operation: "organizer.submission", ids: { event_source_id: stored.id }, organizerContent: true },
             })
           : await this.parser.parseBatch({ rawText, rawHtml, sourceUrl }));
       result = dropPastCandidates(result);
