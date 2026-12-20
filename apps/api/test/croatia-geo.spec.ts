@@ -77,4 +77,26 @@ describe("geocoding never holds a save hostage", () => {
     await expect(result).resolves.toEqual(expect.objectContaining({ countyName: "Osječko-baranjska" }));
     expect(signals).toHaveLength(1);
   });
+  it("still returns the point when the provider answers in time", async () => {
+    // The body is read inside the deadline and handed on as a new Response:
+    // this pins that the reply survives that, and no timer is left running.
+    global.fetch = jest.fn(async () => new Response(JSON.stringify([{ lat: "45.5550", lon: "18.6955", address: { road: "Županijska" } }]), { status: 200 })) as typeof fetch;
+    const result = await lookupVenueGeo({ address: "Županijska 9", cityName: "Osijek" });
+    expect(result).toEqual(expect.objectContaining({ lat: 45.555, lng: 18.6955 }));
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it("gives up on a reply whose body stalls after the headers arrived", async () => {
+    // Headers in time, then nothing: the deadline must cover the body too.
+    global.fetch = jest.fn(async (_url: unknown, init?: RequestInit) => {
+      const signal = init?.signal;
+      if (signal) signals.push(signal);
+      const body = new ReadableStream({ start(controller) { signal?.addEventListener("abort", () => controller.error(new Error("aborted"))); } });
+      return new Response(body, { status: 200 });
+    }) as typeof fetch;
+    const result = lookupVenueGeo({ address: "Županijska 9", cityName: "Osijek" });
+    await jest.advanceTimersByTimeAsync(GEO_LOOKUP_TIMEOUT_MS);
+    await expect(result).resolves.toBeNull();
+    expect(signals[0]?.aborted).toBe(true);
+  });
 });

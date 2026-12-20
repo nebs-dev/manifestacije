@@ -24,6 +24,10 @@ integration("database round-trips per request", () => {
   const count = async (work: () => Promise<unknown>, label?: string) => { statements.length = 0; const t = Date.now(); await work(); if (label) timings[label] = Date.now() - t; return [...statements]; };
 
   const cache = { revalidate: jest.fn().mockResolvedValue(true) };
+  // E-mail is a no-op stub, so the budgets count the request's own queries
+  // only: the notification bookkeeping EmailService writes around each send
+  // (EmailTrackingService) is not counted, and a regression there would not
+  // show here. It runs after the event is saved, concurrently since ae654a4c.
   const email = { webUrl: "https://example.test", sendEventSubmitted: jest.fn(), sendAdminNewSubmission: jest.fn(), sendEventPublished: jest.fn(), sendAdminAutoPublished: jest.fn(), sendAdminEventRevision: jest.fn(), sendEventRevisionDecision: jest.fn() };
   const contacts = { syncEventSubmitter: jest.fn() };
   const duplicates = new DuplicatesService(prisma as never);

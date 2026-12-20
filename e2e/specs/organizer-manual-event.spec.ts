@@ -113,8 +113,9 @@ test("the form stays locked while the event is being saved, so no late edit is l
   await page.goto("/organizer/events/new");
   const titleField = page.getByPlaceholder("npr. Jazz večer u Galeriji");
   await titleField.fill(title);
-  await page.locator("#event-form input[type='date']").first().fill(futureDate(30).iso);
-  await page.locator("#event-form input[type='time']").first().fill("19:00");
+  const date = page.getByLabel("Datum", { exact: true });
+  await date.fill(futureDate(30).iso);
+  await page.getByLabel("Početak", { exact: true }).fill("19:00");
   await page.getByPlaceholder("npr. Galerija Waldinger").fill("Galerija Waldinger");
   await pickLocation(page, "Trg Ante Starčevića", /Trg Ante Starčevića 1/);
   const category = page.getByRole("checkbox", { name: "Glazba" });
@@ -126,7 +127,7 @@ test("the form stays locked while the event is being saved, so no late edit is l
 
   await expect(titleField).toBeDisabled();
   await expect(category).toBeDisabled();
-  await expect(page.locator("#event-form input[type='date']").first()).toBeDisabled();
+  await expect(date).toBeDisabled();
 
   release();
   await expect(page).toHaveURL(/\/organizer\/events$/);
