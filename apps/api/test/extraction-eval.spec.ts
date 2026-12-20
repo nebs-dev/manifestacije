@@ -68,7 +68,25 @@ describe("scoring", () => {
       passedCases: { before: 0, after: 1, of: 1 },
       newlyPassing: ["x"],
       newlyFailing: [],
+      regressed: false,
     });
+  });
+
+  it("calls a run regressed when a passing case fails, or any field or event count gets worse", () => {
+    const right = { title: "Koncert", startsAt: "2026-12-05T20:00:00+01:00", venueName: "Kino Urania", city: "Osijek" };
+    const good = summarize([scoreCase(testCase, [right])]);
+    const wrongYear = summarize([scoreCase(testCase, [{ ...right, startsAt: "2027-12-05T20:00:00+01:00" }])]);
+    const other = { ...testCase, id: "y" };
+    // Case y already failed on its date; it now also gets the year wrong.
+    const before = summarize([scoreCase(testCase, [right]), scoreCase(other, [{ ...right, startsAt: "2026-12-06T20:00:00+01:00" }])]);
+    const after = summarize([scoreCase(testCase, [right]), scoreCase(other, [{ ...right, startsAt: "2027-12-06T20:00:00+01:00" }])]);
+    const extra = summarize([scoreCase(testCase, [right, { title: "After party", city: "Osijek" }])]);
+
+    expect(compareRuns(good, wrongYear)).toMatchObject({ newlyFailing: ["x"], regressed: true });
+    expect(compareRuns(before, after)).toMatchObject({ newlyFailing: [], regressed: true });
+    expect(compareRuns(good, extra).regressed).toBe(true);
+    expect(compareRuns(wrongYear, good).regressed).toBe(false);
+    expect(compareRuns(good, good).regressed).toBe(false);
   });
 });
 

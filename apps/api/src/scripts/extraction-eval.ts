@@ -15,7 +15,8 @@
  * budget, or one where the API refused the schema and the call ran without
  * structured outputs, is reported as not passed, never as a pass.
  * To compare prompt versions, run it once on each version and --compare the
- * two files. It never changes a prompt, and it sends nothing to Langfuse.
+ * two files; --compare exits 1 when the second run regressed (see
+ * compareRuns). It never changes a prompt, and it sends nothing to Langfuse.
  */
 import "dotenv/config";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -77,6 +78,8 @@ async function live() {
 
   let spent = 0;
   const results: (CaseResult & { runIssue?: RunIssue })[] = [];
+  const latencies: number[] = [];
+  const tokens = { input: 0, output: 0 };
   let promptVersion: string | undefined;
   for (const testCase of file.cases) {
     const bound = worstCaseCallUsd(testCase.input.rawText.length);
@@ -85,6 +88,7 @@ async function live() {
       break;
     }
     last = undefined;
+    const started = Date.now();
     try {
       const result = await parser.parseBatchWithLlm({
         rawText: testCase.input.rawText,
@@ -96,18 +100,23 @@ async function live() {
       results.push({ id: testCase.id, missedEvents: testCase.expected.map((e) => e.title), extraEvents: [], errors: [], passed: false });
       console.error(`${testCase.id}: ${(error as Error).message}`);
     }
+    latencies.push(Date.now() - started);
+    tokens.input += (last as UsageInfo | undefined)?.usage?.input_tokens ?? 0;
+    tokens.output += (last as UsageInfo | undefined)?.usage?.output_tokens ?? 0;
     // Unknown usage (a failed call) is charged at the bound, to stay safe.
     spent += estimateCostUsd(MODEL, (last as UsageInfo | undefined)?.usage)?.total ?? bound;
     const reply = last as UsageInfo | undefined;
-    console.log(`${testCase.id}: stop=${reply?.stopReason ?? "?"} structuredOutput=${reply?.structuredOutput ?? "?"} in=${reply?.usage?.input_tokens ?? "?"} out=${reply?.usage?.output_tokens ?? "?"}`);
+    console.log(`${testCase.id}: stop=${reply?.stopReason ?? "?"} structuredOutput=${reply?.structuredOutput ?? "?"} in=${reply?.usage?.input_tokens ?? "?"} out=${reply?.usage?.output_tokens ?? "?"} ${latencies[latencies.length - 1]}ms`);
   }
 
-  const summary: EvalSummary & { spentUsdEstimate: number; ranAt: string; outputTokenBudget: number; casesSkippedForBudget: number; runIssues: Record<string, RunIssue> } = {
+  const summary: EvalSummary & { spentUsdEstimate: number; ranAt: string; outputTokenBudget: number; casesSkippedForBudget: number; runIssues: Record<string, RunIssue>; latencyMs: { p50: number; max: number }; tokens: { input: number; output: number } } = {
     ...summarize(results, { promptVersion, model: MODEL }),
     outputTokenBudget: EVAL_OUTPUT_TOKENS,
     casesSkippedForBudget: file.cases.length - results.length,
     runIssues: Object.fromEntries(results.filter((r) => r.runIssue).map((r) => [r.id, r.runIssue as RunIssue])),
     spentUsdEstimate: Number(spent.toFixed(4)),
+    latencyMs: { p50: [...latencies].sort((a, b) => a - b)[Math.floor(latencies.length / 2)] ?? 0, max: Math.max(0, ...latencies) },
+    tokens,
     ranAt: new Date().toISOString(),
   };
   const out = arg("--out") ?? `extraction-eval-${Date.now()}.json`;
@@ -120,7 +129,10 @@ function compare() {
   const [a, b] = [process.argv[i + 1], process.argv[i + 2]];
   if (!a || !b) { console.error("Usage: --compare <before.json> <after.json>"); process.exit(2); }
   const read = (p: string) => JSON.parse(readFileSync(p, "utf8")) as EvalSummary;
-  console.log(JSON.stringify(compareRuns(read(a), read(b)), null, 2));
+  const comparison = compareRuns(read(a), read(b));
+  console.log(JSON.stringify(comparison, null, 2));
+  // A prompt or model change is not accepted on a regression: non-zero exit.
+  if (comparison.regressed) { console.error("Regressed: see newlyFailing and fieldErrors above."); process.exitCode = 1; }
 }
 
 if (require.main === module) {

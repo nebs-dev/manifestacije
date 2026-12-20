@@ -89,14 +89,24 @@ export function summarize(results: CaseResult[], meta: { promptVersion?: string;
 }
 
 /** Two runs side by side, e.g. the current prompt against a changed one. */
+/**
+ * Case by case. `regressed` is the gate for a prompt or model change: a case
+ * that passed now fails, or any field's error count, missed events or
+ * invented events went up, even inside a case that was already failing.
+ */
 export function compareRuns(before: EvalSummary, after: EvalSummary) {
   const fields = [...new Set([...Object.keys(before.fieldErrors), ...Object.keys(after.fieldErrors)])] as TrackedField[];
   const byId = new Map(before.results.map((r) => [r.id, r]));
+  const fieldErrors = Object.fromEntries(fields.map((f) => [f, { before: before.fieldErrors[f] ?? 0, after: after.fieldErrors[f] ?? 0 }]));
+  const newlyFailing = after.results.filter((r) => !r.passed && byId.get(r.id)?.passed).map((r) => r.id);
+  const worse = Object.values(fieldErrors).some((c) => c.after > c.before)
+    || after.missedEvents > before.missedEvents || after.extraEvents > before.extraEvents;
   return {
     promptVersions: { before: before.promptVersion, after: after.promptVersion },
     passedCases: { before: before.passedCases, after: after.passedCases, of: after.cases },
-    fieldErrors: Object.fromEntries(fields.map((f) => [f, { before: before.fieldErrors[f] ?? 0, after: after.fieldErrors[f] ?? 0 }])),
-    newlyFailing: after.results.filter((r) => !r.passed && byId.get(r.id)?.passed).map((r) => r.id),
+    fieldErrors,
+    newlyFailing,
     newlyPassing: after.results.filter((r) => r.passed && byId.get(r.id) && !byId.get(r.id)!.passed).map((r) => r.id),
+    regressed: newlyFailing.length > 0 || worse,
   };
 }
