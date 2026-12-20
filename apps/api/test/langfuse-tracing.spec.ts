@@ -92,7 +92,7 @@ describe("AI extraction traces sent to Langfuse", () => {
       await flushLangfuse();
 
       // The candidate carries its trace, for the editor's later decision.
-      expect(result.candidates[0]._ai).toEqual({ traceId: expect.any(String), observationId: expect.any(String), model: "claude-haiku-4-5", contentCaptured: false });
+      expect(result.candidates[0]._ai).toEqual({ traceId: expect.any(String), observationId: expect.any(String), model: "claude-haiku-4-5", contentCaptured: false, candidateIndex: 0 });
 
       const traces = exported();
       for (const kept of ["event-extraction", "admin.manual_source", "claude-haiku-4-5", "approxBytes", "1200", "event_source_id", "Osijek", "glazba", "textChars", "end_turn", "https://example.org"]) {

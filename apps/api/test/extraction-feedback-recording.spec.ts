@@ -78,6 +78,19 @@ describe("recording what the editor did with the model's candidate", () => {
     expect(scoreCreate).toHaveBeenCalledWith(expect.objectContaining({ name: "field_category", value: "editorial" }));
   });
 
+  it("keys feedback by the candidate's place in the model's reply, not its place after past events were dropped", async () => {
+    // Organizer, URL and re-parse paths drop past candidates after the trace
+    // is written, so the stored list is shorter than the trace's. Keyed by the
+    // stored index, a verdict landed on another candidate of the trace.
+    const { service } = harness([aiCandidate({ _ai: { ...TRACE, candidateIndex: 3 } } as never)]);
+
+    await service.createEventFromSource(5, 0, { startsAt: "2026-12-05T19:00:00.000Z" });
+
+    const ids = scoreCreate.mock.calls.map(([score]) => (score as { id: string }).id);
+    expect(ids).toContain(`${TRACE.traceId}-c3-decision`);
+    expect(ids.some((id) => id.startsWith(`${TRACE.traceId}-c0-`))).toBe(false);
+  });
+
   it("still imports the event when sending feedback fails", async () => {
     scoreCreate.mockImplementation(() => { throw new Error("Langfuse quota reached"); });
     const { service, stored } = harness([aiCandidate()]);

@@ -250,10 +250,17 @@ const FREE_TEXT_FIELDS = new Set<string>(["title", "venue"]);
 /** Where a candidate came from: its model call's Langfuse trace and generation. */
 /** `contentCaptured`: the trace was allowed free text. A candidate stored
  *  before this existed has none, and is treated as not captured. */
-export type AiTraceRef = { traceId: string; observationId?: string; contentCaptured?: boolean };
+export type AiTraceRef = {
+  traceId: string;
+  observationId?: string;
+  contentCaptured?: boolean;
+  /** The candidate's place in the model's reply. Past candidates are dropped
+   *  after the trace is written, so the stored position can differ. */
+  candidateIndex?: number;
+};
 
 function feedbackKey(ai: AiTraceRef, candidateIndex: number) {
-  return `${ai.traceId}-c${candidateIndex}`;
+  return `${ai.traceId}-c${ai.candidateIndex ?? candidateIndex}`;
 }
 
 /** An ignored candidate put back to pending: overwrite its decision score. */
