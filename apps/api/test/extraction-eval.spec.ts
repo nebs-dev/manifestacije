@@ -4,6 +4,7 @@ import { Logger } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { compareRuns, scoreCase, summarize, type EvalCandidate, type EvalCase } from "../src/evals/extraction-eval";
+import type { TrackedField } from "../src/observability/extraction-feedback";
 import { withRunChecks, worstCaseCallUsd } from "../src/scripts/extraction-eval";
 
 jest.mock("@anthropic-ai/sdk", () => ({ __esModule: true, default: jest.fn() }));
@@ -95,6 +96,14 @@ describe("scoring", () => {
     const full = summarize([scoreCase(testCase, [right]), scoreCase(other, [right])]);
     const stoppedEarly = summarize([scoreCase(testCase, [right])]);
     expect(compareRuns(full, stoppedEarly)).toMatchObject({ missingCases: ["y"], regressed: true });
+  });
+
+  it("calls a run regressed when one failing case got worse, even if another failing case got better", () => {
+    // Totals hide it: A loses its year error, B gains one, and the sums stay the same.
+    const result = (id: string, fields: TrackedField[]) => ({ id, missedEvents: [], extraEvents: [], errors: [{ title: "Koncert", fields }], passed: false });
+    const run = (a: TrackedField[], b: TrackedField[]) => summarize([result("a", a), result("b", b)]);
+    const comparison = compareRuns(run(["date", "year"], ["date"]), run(["date"], ["date", "year"]));
+    expect(comparison).toMatchObject({ worseCases: ["b"], regressed: true });
   });
 
   it("shows latency, tokens and cost side by side without gating on them", () => {

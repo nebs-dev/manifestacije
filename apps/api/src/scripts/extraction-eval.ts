@@ -132,7 +132,7 @@ function compare() {
   const comparison = compareRuns(read(a), read(b));
   console.log(JSON.stringify(comparison, null, 2));
   // A prompt or model change is not accepted on a regression: non-zero exit.
-  if (comparison.regressed) { console.error("Regressed: see newlyFailing and fieldErrors above."); process.exitCode = 1; }
+  if (comparison.regressed) { console.error("Regressed: see newlyFailing, worseCases, missingCases and fieldErrors above."); process.exitCode = 1; }
 }
 
 if (require.main === module) {

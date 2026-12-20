@@ -96,8 +96,9 @@ type RunCost = { latencyMs?: { p50: number; max: number }; tokens?: { input: num
  * by case. `regressed` is the gate for a prompt or model change: a case that
  * passed now fails, a case of the first run is missing from the second (a
  * run stopped early by its budget has fewer cases and so fewer errors), fewer
- * cases pass, or any field's error count, missed events or invented events
- * went up, even inside a case that was already failing. Latency, tokens and
+ * cases pass, or any case got worse on its own (a field's error count, missed
+ * or invented events), even one that was already failing and even if another
+ * case improved by as much: run-wide totals would hide that. Latency, tokens and
  * cost are shown but do not gate: one live run is too noisy for that.
  */
 export function compareRuns(before: EvalSummary & RunCost, after: EvalSummary & RunCost) {
@@ -107,7 +108,19 @@ export function compareRuns(before: EvalSummary & RunCost, after: EvalSummary & 
   const newlyFailing = after.results.filter((r) => !r.passed && byId.get(r.id)?.passed).map((r) => r.id);
   const afterIds = new Set(after.results.map((r) => r.id));
   const missingCases = before.results.filter((r) => !afterIds.has(r.id)).map((r) => r.id);
-  const worse = Object.values(fieldErrors).some((c) => c.after > c.before)
+  const caseErrors = (r: CaseResult) => {
+    const counts = new Map<string, number>();
+    for (const e of r.errors) for (const f of e.fields) counts.set(f, (counts.get(f) ?? 0) + 1);
+    return counts;
+  };
+  const worseCases = after.results.filter((r) => {
+    const was = byId.get(r.id);
+    if (!was) return false;
+    const [now, then] = [caseErrors(r), caseErrors(was)];
+    return [...now].some(([f, n]) => n > (then.get(f) ?? 0))
+      || r.missedEvents.length > was.missedEvents.length || r.extraEvents.length > was.extraEvents.length;
+  }).map((r) => r.id);
+  const worse = worseCases.length > 0 || Object.values(fieldErrors).some((c) => c.after > c.before)
     || after.missedEvents > before.missedEvents || after.extraEvents > before.extraEvents
     || after.passedCases < before.passedCases;
   return {
@@ -117,6 +130,7 @@ export function compareRuns(before: EvalSummary & RunCost, after: EvalSummary & 
     newlyFailing,
     newlyPassing: after.results.filter((r) => r.passed && byId.get(r.id) && !byId.get(r.id)!.passed).map((r) => r.id),
     missingCases,
+    worseCases,
     latencyP50Ms: { before: before.latencyMs?.p50, after: after.latencyMs?.p50 },
     tokens: { before: before.tokens, after: after.tokens },
     spentUsdEstimate: { before: before.spentUsdEstimate, after: after.spentUsdEstimate },
