@@ -98,16 +98,27 @@ export function langfuseCapturesContent(): boolean {
 }
 
 /**
- * The operators' own parsing: what an admin pastes, uploads or re-parses, and
- * the public pages a monitored source reads. An organizer's submission
- * (`organizer.submission`) is an outside user's content and is never
- * captured, whatever the flag says.
+ * The operators whose own parsing may be captured: LANGFUSE_CAPTURE_CONTENT_USER_IDS,
+ * a comma-separated list of user IDs. Anything that is not a positive whole
+ * number is ignored, so a typo narrows the list rather than widening it.
  */
-export const CONTENT_CAPTURE_OPERATIONS = ["admin.", "monitored_source."] as const;
+export function contentCaptureUserIds(): ReadonlySet<number> {
+  const ids = (process.env.LANGFUSE_CAPTURE_CONTENT_USER_IDS ?? "").split(",").map((id) => id.trim());
+  return new Set(ids.filter((id) => /^[1-9]\d*$/.test(id)).map(Number));
+}
 
-/** Whether this model call may carry free text: the flag, and an operator's operation. */
-export function capturesContentFor(operation: string): boolean {
-  return langfuseCapturesContent() && CONTENT_CAPTURE_OPERATIONS.some((prefix) => operation.startsWith(prefix));
+/**
+ * Whether this model call may carry free text. All of: the flag is on, the
+ * signed-in user (recorded by JwtAuthGuard from the database, never from a
+ * header) is an ADMIN, their ID is on the list, and the text did not come
+ * from an organizer. So an organizer's submission is never captured, not
+ * even when an operator re-parses it; neither is a scheduled run with no
+ * user behind it. What the operation is called plays no part: a renamed or
+ * new operation cannot widen capture.
+ */
+export function capturesContentFor(actor: { userId: number; role: string } | undefined, organizerContent = false): boolean {
+  if (!langfuseCapturesContent() || organizerContent || !actor) return false;
+  return actor.role === "ADMIN" && contentCaptureUserIds().has(actor.userId);
 }
 
 /** Scores and dataset items; undefined when Langfuse is off. */

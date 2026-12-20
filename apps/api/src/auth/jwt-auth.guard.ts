@@ -3,6 +3,7 @@ import { Reflector } from "@nestjs/core";
 import { JwtService } from "@nestjs/jwt";
 import { UserRole } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { setRequestActor } from "../observability/request-context";
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -43,6 +44,8 @@ export class JwtAuthGuard implements CanActivate {
 
     const roles = this.reflector.getAllAndOverride<UserRole[]>("roles", [ctx.getHandler(), ctx.getClass()]);
     if (roles?.length && !roles.includes(req.user.role)) throw new UnauthorizedException("Insufficient role");
+    // Only once allowed: AI tracing decides content capture from this.
+    setRequestActor({ userId: user.id, role: user.role });
     return true;
   }
 }

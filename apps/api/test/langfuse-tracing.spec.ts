@@ -86,6 +86,11 @@ describe("AI extraction traces sent to Langfuse", () => {
     screenshots: [{ base64: SCREENSHOT_BASE64, mediaType: "image/png" }],
     telemetry: { operation: "admin.manual_source", ids: { event_source_id: 77 } },
   });
+  /** An admin whose ID is on LANGFUSE_CAPTURE_CONTENT_USER_IDS, as the auth guard records them. */
+  const OPERATOR = { userId: 7, role: "ADMIN" };
+  const CAPTURE_FOR_OPERATOR = { LANGFUSE_CAPTURE_CONTENT: "true", LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7" };
+  const extractAs = (actor: { userId: number; role: string } | undefined, telemetry: Record<string, unknown> = { operation: "admin.manual_source" }) =>
+    runWithRequestContext("req-capture-test", () => new AiEventParserService().parseBatchWithLlm({ rawText: SOURCE, telemetry: telemetry as never }), actor ? { actor } : {});
 
   it("by default records structure, metrics and IDs, and no free text", async () => {
     const langfuse = await fakeLangfuse();
@@ -116,11 +121,11 @@ describe("AI extraction traces sent to Langfuse", () => {
     }
   });
 
-  it("records redacted text only when LANGFUSE_CAPTURE_CONTENT=true", async () => {
+  it("records redacted text when LANGFUSE_CAPTURE_CONTENT=true and an admin on the capture list is parsing", async () => {
     const langfuse = await fakeLangfuse();
     try {
-      configure(langfuse.baseUrl, true, { LANGFUSE_CAPTURE_CONTENT: "true" });
-      await extract();
+      configure(langfuse.baseUrl, true, CAPTURE_FOR_OPERATOR);
+      await runWithRequestContext("req-operator", () => extract(), { actor: OPERATOR });
       await flushLangfuse();
 
       const traces = exported();
@@ -189,14 +194,15 @@ describe("AI extraction traces sent to Langfuse", () => {
   });
 
   it("with content capture on, still records no text from an organizer's submission", async () => {
-    // Capture is for the operators' own parsing (admin.*, monitored_source.*).
-    // An organizer is an outside user: their submission stays structure only,
-    // and its candidates carry that, so feedback later cannot copy the text.
+    // Capture is for the operators' own parsing. An organizer is an outside
+    // user: their submission stays structure only, even if their user ID were
+    // put on the list by mistake, and its candidates carry that, so feedback
+    // later cannot copy the text.
     const langfuse = await fakeLangfuse();
     try {
-      configure(langfuse.baseUrl, true, { LANGFUSE_CAPTURE_CONTENT: "true" });
-      const organizer = await new AiEventParserService().parseBatchWithLlm({ rawText: SOURCE, telemetry: { operation: "organizer.submission", ids: { event_source_id: 78 } } });
-      const operator = await extract();
+      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,12" });
+      const organizer = await extractAs({ userId: 12, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 78 } });
+      const operator = await extractAs(OPERATOR);
       await flushLangfuse();
 
       const [organizerSpan, operatorSpan] = spans.getFinishedSpans().map((span) => JSON.stringify(span.attributes));
@@ -207,6 +213,28 @@ describe("AI extraction traces sent to Langfuse", () => {
       expect(operatorSpan).toContain("Queen & ABBA");
       expect(organizer.candidates[0]._ai).toMatchObject({ contentCaptured: false });
       expect(operator.candidates[0]._ai).toMatchObject({ contentCaptured: true });
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it.each([
+    ["an admin who is not on the list", { userId: 8, role: "ADMIN" }, undefined],
+    ["a scheduled monitored-source run, with no user behind it", undefined, { operation: "monitored_source.enrich" }],
+    ["an operator re-parsing an organizer's submission", { userId: 7, role: "ADMIN" }, { operation: "admin.source_reparse", organizerContent: true }],
+  ])("with content capture on, records no text for %s", async (_who, actor, telemetry) => {
+    // Who may be captured is decided by the signed-in user's ID and role, not
+    // by what the operation is called: a renamed operation cannot widen it.
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl, true, CAPTURE_FOR_OPERATOR);
+      const result = await extractAs(actor, telemetry);
+      await flushLangfuse();
+
+      const traces = exported();
+      expect(traces).not.toContain("Queen & ABBA");
+      expect(traces).not.toContain("Koncert 20.12.");
+      expect(result.candidates[0]._ai).toMatchObject({ contentCaptured: false });
     } finally {
       await langfuse.close();
     }

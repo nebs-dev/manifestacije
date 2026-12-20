@@ -863,7 +863,7 @@ export class AdminService {
     let result: ParsedSourceResult;
     try {
       result = (!input.screenshots.length && !input.supplementText && input.rawHtml && this.parser.extractJsonLdEvents(input.rawHtml, input.sourceUrl ?? ""))
-        || await this.parser.parseBatchWithLlm({ ...input, telemetry: { operation: "admin.source_reparse", ids: { event_source_id: id } } });
+        || await this.parser.parseBatchWithLlm({ ...input, telemetry: { operation: "admin.source_reparse", ids: { event_source_id: id }, organizerContent: source.organizerId != null } });
     } catch (error) {
       // Keep everything (including supplements) and record why, so the editor can retry.
       await this.prisma.$transaction(async tx => {

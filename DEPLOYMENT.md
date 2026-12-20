@@ -268,6 +268,7 @@ Off unless both keys are set. Set them on **Railway only**:
 | `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` (EU; the default when empty) |
 | `LANGFUSE_TRACING_ENVIRONMENT` | optional, e.g. `production` (defaults to the Railway environment name) |
 | `LANGFUSE_CAPTURE_CONTENT` | leave unset. `true` adds free text, see below |
+| `LANGFUSE_CAPTURE_CONTENT_USER_IDS` | leave unset. The admins whose parsing may carry text, as user IDs (`12,15`) |
 
 **By default no free text is sent.** A trace carries the input's length and
 the source's site (origin only, no path), the image type and approximate
@@ -285,11 +286,20 @@ numbers, contact lines such as `Kontakt osoba: …` and URL query strings, but
 from a performer's name). Turn it on only for a debugging window you accept
 that for.
 
-Even with the flag on, only the operators' own parsing carries text: model
-calls whose operation starts with `admin.` (pasted text, uploaded posters,
-URL and re-parse) or `monitored_source.` (public pages a monitored source
-reads). An organizer's submission (`organizer.submission`) is an outside
-user's content and stays structure-only. Each candidate remembers whether its
+Even with the flag on, a model call carries text only when all of these hold:
+- the signed-in user is an `ADMIN`. `JwtAuthGuard` records the user's ID and
+  role from the database row it loads, once the request passed its role
+  check; no header can set it.
+- their user ID is on `LANGFUSE_CAPTURE_CONTENT_USER_IDS`. Anything that is not
+  a positive whole number is ignored, so a typo narrows the list.
+- the text is not an organizer's. An organizer's submission stays
+  structure-only, and so does an admin's re-parse of one (`organizerContent`
+  on the call's telemetry), even if an organizer's ID were listed by mistake.
+
+What the operation is called plays no part, so a renamed or new operation
+cannot widen capture. A scheduled monitored-source run has no user behind it
+and is never captured; an admin's own "check now" of a monitored source is.
+To revoke one person, remove their ID and redeploy. Each candidate remembers whether its
 trace captured text (`_ai.contentCaptured`), and editor feedback copies source
 text into the corrections dataset only from such a trace. Candidates parsed
 before this rule have no flag and are treated as not captured.
@@ -332,7 +342,7 @@ A candidate with a confirmed error (`extraction_error`, `missing`,
 `fabricated`) is filed in the dataset `manifestacije-extraction-corrections`
 with the editor's values as the expected output, ready for evaluations.
 The example holds the structured values and verdicts; the title and venue
-wording and the source text only with `LANGFUSE_CAPTURE_CONTENT=true`.
+wording and the source text only from a trace that captured content (above).
 Otherwise read the source locally by the `eventSourceId` it carries.
 Screenshot sources never yield a confirmed error (see above).
 Nothing here changes a prompt: that stays a human decision.
