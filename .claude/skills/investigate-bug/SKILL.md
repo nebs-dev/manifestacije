@@ -39,6 +39,20 @@ Work outward from the strongest identifier you have:
 4. Only a description → the workflow's server events in the window
    (`event_submitted`, `image_uploaded`, `source_submitted`, …) with
    `outcome = 'failure'`, and Sentry issues first seen in the window.
+5. A parse that "came out wrong" ("the poster from yesterday afternoon got
+   the wrong date", "the event the parser read for source 412") → the
+   generations in that window (`obs.py langfuse get
+   "v2/observations?type=GENERATION&fromStartTime=<from>&toStartTime=<to>&fields=core,basic,metadata"`),
+   narrowed by operation (`admin.manual_source` for a pasted text or poster,
+   `admin.parse_url`, `admin.source_reparse`, `organizer.submission`,
+   `monitored_source.*`) and by `event_source_id` when known; then
+   `obs.py parser-trace <traceId>`. It gives the model call (prompt version,
+   level, tokens, cost, validation counts), each candidate's structured values
+   and evidence flags (`hasDateQuote`, `startRejected`), the editor's verdict
+   per field, and the `requestId` and `posthogSessionId` to continue with.
+   Without content capture there is no wording in Langfuse: compare the
+   structured values with what the reporter says, and if the source text
+   itself is needed, say so rather than guess it.
 
 ## 3. Reconstruct the timeline
 

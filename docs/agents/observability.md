@@ -50,7 +50,15 @@ python3 scripts/observability/obs.py posthog query '{"kind":"FunnelsQuery",…}'
 python3 scripts/observability/obs.py posthog get "session_recordings/?limit=20"
 python3 scripts/observability/obs.py sentry get "organizations/loadiq-w0/issues/?…&project=…"
 python3 scripts/observability/obs.py langfuse get "v2/observations?…"
+python3 scripts/observability/obs.py parser-quality 7            # AI parser quality, last 7 days
+python3 scripts/observability/obs.py parser-trace <traceId>      # one model call, its candidates and verdicts
 ```
+
+`parser-quality` and `parser-trace` read Langfuse only and return structure and
+counts, never candidate wording. `parser-quality` counts an editor's change as
+an error only for the confirmed verdicts (`missing`, `extraction_error`,
+`fabricated`); `editorial` and `uncertain` are reported apart. Its aggregation
+is checked offline by `python3 -I scripts/observability/test_obs.py`.
 
 Each prints `{"status": …, "body": …}` and exits non-zero on a non-200. Pipe
 into `python3 -c` or `jq` to keep only the fields you need: a full Sentry
@@ -236,6 +244,12 @@ headlessly every Monday at 07:00 local time and writes the report to Google
 Drive: `My Drive/AI Workspace/Manifestacije/observability/weekly/<date>.md`
 and `…/observability/latest.md`.
 
+- It runs in its own worktree of `chore/observability-workflow`,
+  `/Users/nebs/Documents/Code/manifestacije-observability`, so whatever branch
+  the main checkout is on, `obs.py` and the skills are there. Create it with
+  `git worktree add ../manifestacije-observability chore/observability-workflow`
+  from the main checkout; `git -C ../manifestacije-observability pull` picks
+  up tooling changes once that branch is merged.
 - Job: `~/Library/LaunchAgents/hr.manifestacije.observability-weekly.plist`
   (label `hr.manifestacije.observability-weekly`), log
   `~/Library/Logs/manifestacije-observability-weekly.log`.

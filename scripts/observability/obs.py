@@ -7,6 +7,8 @@
   obs.py posthog get <path>          GET https://eu.posthog.com/api/projects/@current/<path>
   obs.py sentry get <path>           GET https://de.sentry.io/api/0/<path>
   obs.py langfuse get <path>         GET https://cloud.langfuse.com/api/public/<path>
+  obs.py parser-quality <days>       AI parser quality over the last <days> days (Langfuse; JSON)
+  obs.py parser-trace <traceId>      one model call: its candidates, scores and linked IDs (JSON)
 
 Output is JSON on stdout: {"status": <http status>, "body": <response>}.
 
@@ -15,7 +17,8 @@ read query kinds above. Hosts are fixed. Credentials come from the macOS
 Keychain (service names manifestacije-obs-*, stored by store-key.sh) and are
 never printed. See docs/agents/observability.md.
 """
-import base64, json, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import base64, collections, json, statistics, subprocess, sys, urllib.error, urllib.parse, urllib.request
+from datetime import datetime, timedelta, timezone
 
 HOSTS = {
     "posthog": "https://eu.posthog.com/api/projects/@current/",  # the key is scoped to the one project
@@ -90,8 +93,141 @@ def check():
     if any(not v.startswith("HTTP 200") for v in out.values()): sys.exit(1)
 
 
+def paged(path, max_pages=30):
+    """Every item behind a Langfuse cursor-paged list (bounded)."""
+    items, cursor = [], None
+    for _ in range(max_pages):
+        page = path + (("&" if "?" in path else "?") + "cursor=" + urllib.parse.quote(cursor) if cursor else "")
+        s, d = call("langfuse", page)
+        if s != 200: sys.exit(json.dumps({"status": s, "body": d}))
+        items += d.get("data") or []
+        cursor = (d.get("meta") or {}).get("cursor")
+        if not cursor or not d.get("data"): break
+    return items
+
+
+# Operations whose candidates an editor approves or rejects one by one, so an
+# undecided candidate means unfinished work. Monitored-source listings feed the
+# discovery inbox instead, and enrich only fills in one candidate's fields.
+EDITOR_DECIDED_OPS = ("admin.manual_source", "admin.parse_url", "admin.source_reparse", "organizer.submission")
+CONFIRMED = {"missing", "extraction_error", "fabricated"}
+FIELD_GROUPS = {"date_time": ("date", "year", "startTime", "endTime", "occurrences"), "location": ("venue", "city"),
+                "title": ("title",), "category": ("category",)}
+
+
+def _ts(v):
+    return datetime.fromisoformat(v.replace("Z", "+00:00")) if v else None
+
+
+def _pct(values, q):
+    v = sorted(values)
+    return round(v[min(len(v) - 1, int(q * len(v)))], 1) if v else None
+
+
+def summarize_parser(gens, scores, now, undecided_after_hours=72):
+    """Deterministic parser metrics from Langfuse generations and editor scores.
+    Structure and counts only: no candidate wording is read or returned."""
+    ops = collections.defaultdict(list)
+    for g in gens: ops[(g.get("metadata") or {}).get("operation") or "?"].append(g)
+    operations = {}
+    for op, rows in sorted(ops.items()):
+        md = [r.get("metadata") or {} for r in rows]
+        lat = [(_ts(r["endTime"]) - _ts(r["startTime"])).total_seconds() for r in rows if r.get("endTime")]
+        cost = sum((r.get("costDetails") or {}).get("total") or 0 for r in rows)
+        usage = [r.get("usageDetails") or {} for r in rows]
+        rejected = [m.get("validation.startsRejected") for m in md if m.get("validation.startsRejected") is not None]
+        operations[op] = {
+            "calls": len(rows),
+            "levels": dict(collections.Counter(r.get("level") for r in rows)),
+            "latency_s": {"p50": _pct(lat, .5), "p95": _pct(lat, .95), "max": _pct(lat, 1)},
+            "tokens": {"input": sum(u.get("input") or 0 for u in usage), "output": sum(u.get("output") or 0 for u in usage)},
+            "cost_usd": {"total": round(cost, 4), "per_call": round(cost / len(rows), 4)},
+            "candidates": sum(m.get("validation.candidates") or 0 for m in md),
+            "candidates_needing_review": sum(m.get("validation.candidatesNeedingReview") or 0 for m in md),
+            # Absent in traces from before the API recorded it: None, not 0.
+            "starts_rejected_by_evidence_check": sum(rejected) if rejected else None,
+            "missing_fields": dict(collections.Counter(f for m in md for f in m.get("validation.missingFields") or [])),
+            "parse_modes": dict(collections.Counter(m.get("validation.parseMode") for m in md)),
+            "stop_reasons": dict(collections.Counter(m.get("stopReason") for m in md)),
+            "ran_without_schema": sum(1 for m in md if m.get("structuredOutput") is False),
+            "linked_to_posthog_session": sum(1 for m in md if m.get("posthogSessionId")),
+        }
+    sources = collections.Counter(str((g.get("metadata") or {}).get("event_source_id")) for g in gens
+                                  if ((g.get("metadata") or {}).get("operation") or "").startswith("admin.") and (g.get("metadata") or {}).get("event_source_id"))
+    decisions = collections.Counter()
+    verdicts = collections.defaultdict(collections.Counter)
+    decided = set()
+    for sc in scores:
+        name, value = sc.get("name") or "", sc.get("stringValue") or sc.get("value")
+        if name == "editor_decision":
+            decisions[value] += 1
+            decided.add(sc["id"].rsplit("-decision", 1)[0])
+        elif name.startswith("field_"):
+            verdicts[name[6:]][value] += 1
+
+    def rates(c):
+        n = sum(c.values())
+        if not n: return None
+        return {"judged": n, "verdicts": dict(c), "kept_as_is": round(c["correct"] / n, 3),
+                "confirmed_error_rate": round(sum(c[v] for v in CONFIRMED) / n, 3),
+                "editorial_rate": round(c["editorial"] / n, 3), "uncertain_rate": round(c["uncertain"] / n, 3)}
+    groups = {g: rates(sum((verdicts[f] for f in fs), collections.Counter())) for g, fs in FIELD_GROUPS.items()}
+    cutoff = now - timedelta(hours=undecided_after_hours)
+    old = [g for g in gens if ((g.get("metadata") or {}).get("operation") or "") in EDITOR_DECIDED_OPS and _ts(g["startTime"]) < cutoff]
+    expected = {f"{g['traceId']}-c{i}" for g in old for i in range((g.get("metadata") or {}).get("validation.candidates") or 0)}
+    return {
+        "generations": len(gens),
+        "prompt_versions": dict(collections.Counter(g.get("version") for g in gens)),
+        "cost_usd_total": round(sum((g.get("costDetails") or {}).get("total") or 0 for g in gens), 4),
+        "operations": operations,
+        "reparses": {"calls": len(ops.get("admin.source_reparse", [])), "sources_parsed_more_than_once": sum(1 for n in sources.values() if n > 1)},
+        "editor_decisions": dict(decisions),
+        "fields": {f: rates(c) for f, c in sorted(verdicts.items())},
+        "field_groups": groups,
+        "undecided_candidates": {"older_than_hours": undecided_after_hours, "operations": list(EDITOR_DECIDED_OPS),
+                                 "candidates": len(expected), "undecided": len(expected - decided)},
+    }
+
+
+def parser_quality(days):
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    gens = paged(f"v2/observations?type=GENERATION&fromStartTime={since}&limit=100&fields=core,basic,usage,metadata")
+    gens = [g for g in gens if (g.get("metadata") or {}).get("operation", "") != "eval.extraction"]
+    scores = paged(f"v3/scores?limit=100&fromTimestamp={since}")
+    out = {"window": {"from": since, "to": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, **summarize_parser(gens, scores, now)}
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+
+
+def parser_trace(trace_id):
+    if not trace_id.isalnum(): sys.exit("traceId: letters and digits only")
+    gens = paged(f"v2/observations?traceId={trace_id}&type=GENERATION&limit=50&fields=core,basic,usage,metadata,io")
+    scores = paged(f"v3/scores?limit=100&traceId={trace_id}")
+    calls = []
+    for g in gens:
+        output = g.get("output")
+        if isinstance(output, str):
+            try: output = json.loads(output)
+            except ValueError: output = None
+        md = g.get("metadata") or {}
+        calls.append({"observationId": g.get("id"), "operation": md.get("operation"), "promptVersion": g.get("version"),
+                      "startTime": g.get("startTime"), "endTime": g.get("endTime"), "level": g.get("level"), "statusMessage": g.get("statusMessage"),
+                      "usage": g.get("usageDetails"), "cost": (g.get("costDetails") or {}).get("total"),
+                      "contentCaptured": md.get("contentCaptured"),
+                      "ids": {k: v for k, v in md.items() if k.endswith("_id") or k in ("requestId", "posthogSessionId")},
+                      "validation": {k[11:]: v for k, v in md.items() if k.startswith("validation.")},
+                      "candidates": (output or {}).get("candidates") if isinstance(output, dict) else None})
+    by_candidate = collections.defaultdict(dict)
+    for sc in scores:
+        cand = sc["id"][len(trace_id) + 1:].split("-")[0] if sc["id"].startswith(trace_id) else "?"
+        by_candidate[cand][sc.get("name")] = sc.get("stringValue") or sc.get("value")
+    print(json.dumps({"traceId": trace_id, "calls": calls, "editor_feedback": by_candidate}, ensure_ascii=False, indent=1))
+
+
 def main(a):
     if a[:1] == ["check"]: return check()
+    if len(a) == 2 and a[0] == "parser-quality" and a[1].isdigit(): return parser_quality(int(a[1]))
+    if len(a) == 2 and a[0] == "parser-trace": return parser_trace(a[1])
     if len(a) != 3 or a[0] not in HOSTS: sys.exit(__doc__)
     svc, cmd, arg = a
     if svc == "posthog" and cmd == "sql": s, d = query({"kind": "HogQLQuery", "query": arg})

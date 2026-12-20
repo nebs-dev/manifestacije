@@ -34,11 +34,18 @@ not answer and continue with the rest. Then gather, excluding synthetic traffic:
    creation and editing, image upload, link submission (`source_submitted`)
    and admin review: completion, abandonment, slow steps, actions during slow
    requests.
-4. **AI parser.** Langfuse observations in the window: count by operation and
-   input kind, `stopReason` (`max_tokens` = truncated), `level`/`statusMessage`
-   errors, latency p50/p95, tokens and total cost, prompt version changes;
-   parse requests in PostHog (`source_*` events) with their candidate counts;
-   monitored-source runs (`ingestion_check`).
+4. **AI parser.** Start from `python3 scripts/observability/obs.py
+   parser-quality 7`: per operation calls, levels, latency p50/p95, tokens,
+   cost, candidates, candidates needing review, starts the evidence check
+   rejected, missing fields, parse modes, stop reasons (`max_tokens` =
+   truncated), calls without the schema, calls linked to a PostHog session;
+   re-parses; editor decisions; per field and per group (date/time, location,
+   title, category) how often editors kept the value, the confirmed error rate
+   (`missing`, `extraction_error`, `fabricated`), the editorial rate and the
+   uncertain rate; candidates still undecided after 72 hours. Add parse
+   requests in PostHog (`source_*` events) and monitored-source runs
+   (`ingestion_check`). Drill into any single call with `obs.py parser-trace
+   <traceId>`.
 5. **Performance.** Railway HTTP log (`railway logs -s manifestacije --http
    --since 7d --lines 5000 --json`, more windows if capped): requests, p50/p95
    per route, 4xx/5xx and 499s, slowest routes. Aggregate with the `jq` recipe
@@ -56,6 +63,26 @@ for patterns that emerge across days: a route getting slower, a failure class
 that repeats, a parser operation whose cost or truncation rate climbs, an
 organizer who retries.
 
+### Reading parser quality
+
+- An editor's change is not an AI error. Only the confirmed verdicts count as
+  errors; `editorial` is a deliberate choice and `uncertain` cannot be told
+  either way. Never report editorial or uncertain changes as error rates.
+- With fewer than about 20 judged values in a field, give counts, not rates,
+  and say the sample is small.
+- `starts_rejected_by_evidence_check` > 0 means the model gave a start and the
+  date check in `apps/api/src/ai-parser/date-evidence.ts` threw it out: look
+  for a Croatian date or clock wording it does not read. `None` means the
+  traces predate that field.
+- A field that is `uncertain` for nearly every candidate is a measurement
+  gap, not a model problem: say what would make it decidable.
+- Undecided candidates after 72 hours are unfinished editor work or
+  abandoned submissions; name the operation, not the person.
+- Recommend a prompt, schema or normalisation change only with the evidence
+  that points at it (a field, a verdict count, a rejected-start count), and
+  say it must pass `pnpm --filter api eval:extraction -- --compare` against
+  the current prompt's run before it is accepted.
+
 ## Write
 
 ```
@@ -66,6 +93,7 @@ Sources answered · synthetic traffic excluded · data caveats
 ## Organizer and admin workflows
 ## UX friction
 ## AI parser reliability and cost
+## AI parser quality (field accuracy, rejected starts, undecided work, recommendations)
 ## Performance
 ## Public traffic
 ## Changes since the last review
