@@ -333,7 +333,9 @@ describe("production error reporting", () => {
 
   it("traces a write without its query string, body or credentials", async () => {
     const sentry = await fakeSentry();
-    process.env = { ...originalEnv, SENTRY_DSN: sentry.dsn, SENTRY_ENVIRONMENT: "test" };
+    // The probe route is not an editor's route, so it is sampled at the read
+    // rate (see "which requests are traced"); 1 traces it every time.
+    process.env = { ...originalEnv, SENTRY_DSN: sentry.dsn, SENTRY_ENVIRONMENT: "test", SENTRY_TRACES_SAMPLE_RATE: "1" };
     initSentry();
     const app = await boot();
     try {
@@ -373,6 +375,17 @@ describe("which requests are traced", () => {
     expect(sampleTrace(request("POST", "/api/auth/login"), 0.05)).toBe(0);
     expect(sampleTrace(request("POST", "/api/auth/forgot-password"), 0.05)).toBe(0);
     expect(sampleTrace(request("GET", "/favicon.ico"), 0.05)).toBe(0);
+  });
+
+  it("keeps only the editors' own writes in full: any other write is sampled like a read", () => {
+    // Unauthenticated writes (claim links, the e-mail webhook, a made-up
+    // path) at a full rate would let anyone spend the span quota, and the
+    // duplicate check fires on every pause while a form is edited.
+    for (const path of ["/api/organizer-claims/abc/accept", "/api/webhooks/resend", "/api/public/nothing-here", "/api/organizer/duplicates/check", "/api/admin/duplicates/check"]) {
+      expect({ path, rate: sampleTrace(request("POST", path), 0.05) }).toEqual({ path, rate: 0.05 });
+    }
+    expect(sampleTrace(request("POST", "/api/admin/sources/manual"), 0.05)).toBe(1);
+    expect(sampleTrace(request("DELETE", "/api/organizer/events/3"), 0.05)).toBe(1);
   });
 
   it("ignores a sampling decision sent by the caller, which any client could forge", () => {

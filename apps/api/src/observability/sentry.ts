@@ -84,10 +84,14 @@ export function readSampleRate(value: string | undefined): number {
 }
 
 /**
- * Which requests are traced. Writes (event saves, approvals, uploads, AI
- * parsing) are few, slow and exactly what needs explaining, so all of them
- * are kept; reads are the bulk of the traffic, mostly the public feed served
- * to Vercel, so only a sample. Health probes and preflights never.
+ * Which requests are traced. The editors' writes under /api/admin/ and
+ * /api/organizer/ (event saves, approvals, uploads, AI parsing) are few, slow
+ * and exactly what needs explaining, so all of them are kept. Every other
+ * request is sampled at the read rate: reads are the bulk of the traffic, the
+ * duplicate check fires on every pause while a form is edited, and a write
+ * anyone can send unauthenticated (a claim link, the e-mail webhook, a path
+ * that does not exist) must not be able to spend the span quota. Health
+ * probes and preflights never.
  * Login, registration and password reset are not traced: there is nothing to
  * gain there worth a span about an account action.
  *
@@ -103,7 +107,8 @@ export function sampleTrace(context: Pick<SamplingContext, "name" | "normalizedR
   const pathname = path.replace(/^https?:\/\/[^/]+/, "").split("?")[0];
   if (!pathname.startsWith("/api/")) return 0;
   if (pathname.startsWith("/api/health") || pathname.startsWith("/api/auth/") || method === "OPTIONS" || method === "HEAD") return 0;
-  return method === "GET" ? readRate : 1;
+  const editorsWrite = method !== "GET" && /^\/api\/(admin|organizer)\//.test(pathname) && !/\/duplicates\/check$/.test(pathname);
+  return editorsWrite ? 1 : readRate;
 }
 
 /** Span attributes that may carry a query string, a body, a header, a user or SQL. */

@@ -128,8 +128,11 @@ free Developer plan. Profiling and session replay are off, and the web app does
 not trace. With no DSN set, nothing is initialised and nothing is sent.
 
 API tracing (`sampleTrace` in `apps/api/src/observability/sentry.ts`) keeps
-every write (POST, PUT, PATCH, DELETE under `/api/`), samples reads at
-`SENTRY_TRACES_SAMPLE_RATE` (default `0.05`), and never traces `/api/health`,
+every editor's write (POST, PUT, PATCH, DELETE under `/api/admin/` and
+`/api/organizer/`, except the duplicate check that fires while a form is
+edited), samples every other request at `SENTRY_TRACES_SAMPLE_RATE` (default
+`0.05`), so a write anyone can send unauthenticated cannot spend the span
+quota, and never traces `/api/health`,
 `/api/auth/*`, preflights or outgoing calls made outside a request. A
 `sentry-trace` header sent by a caller is ignored, so no client can raise the
 rate. Each trace shows where a request spent its time: the handler, each
@@ -158,7 +161,7 @@ API service (Railway):
 ```text
 SENTRY_DSN=<DSN of the Sentry project "manifestacije-api">
 SENTRY_ENVIRONMENT=production
-SENTRY_TRACES_SAMPLE_RATE=0.05   # optional: share of reads traced, 0 to 1
+SENTRY_TRACES_SAMPLE_RATE=0.05   # optional: share of reads and non-editor writes traced, 0 to 1
 ```
 
 Web service (Vercel, Production and Preview):
