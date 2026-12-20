@@ -146,7 +146,7 @@ export function sampleLocally(rate: number, random: () => number = Math.random):
 /** Span attributes that may carry a query string, a body, a header, a user or SQL. */
 const DROPPED_SPAN_ATTRIBUTE = /(^|\.)(query|body|header|headers|cookie|cookies|user|username|email|statement|db\.query\.text|url\.query|request\.body|response\.body|user_agent|client_ip)($|\.)|^(client\.address|network\.peer\.address|user_agent\.original)$/i;
 const URL_ATTRIBUTE = /(^|\.)(url|target|route|path|full)$/i;
-/** The raw request path, in every attribute the HTTP instrumentation may put it. */
+/** A raw URL path, in every attribute the HTTP instrumentation may put it. */
 const RAW_PATH_ATTRIBUTE = /^(url\.full|url\.path|http\.target|http\.url)$/;
 
 /**
@@ -167,9 +167,10 @@ export function scrubSpan(span: StreamedSpanJSON): StreamedSpanJSON {
   const attributes: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(span.attributes ?? {})) {
     if (DROPPED_SPAN_ATTRIBUTE.test(key)) continue;
-    // An incoming request keeps its route template, never its raw path: an
-    // event's slug in the path can carry a performer's or organizer's name.
-    if (incoming && RAW_PATH_ATTRIBUTE.test(key)) continue;
+    // No span keeps a raw path. An incoming request keeps its route template
+    // (an event's slug can carry a name); an outgoing call keeps its host (a
+    // source URL an admin submits can carry a title in its path).
+    if (RAW_PATH_ATTRIBUTE.test(key)) continue;
     const value = attributeValue(raw);
     if (typeof value !== "string") { attributes[key] = raw; continue; }
     const cleaned = redactString(URL_ATTRIBUTE.test(key) ? stripQuery(value) : value, 500);
@@ -177,8 +178,10 @@ export function scrubSpan(span: StreamedSpanJSON): StreamedSpanJSON {
   }
   // A request that reached no route (a 404, a body rejected before routing)
   // has no template: its name keeps only the method rather than the raw path.
+  // Any other span's name keeps a URL's host only, and loses a bare path.
   const name = incoming && span.name.includes("/") && typeof route !== "string"
     ? (typeof method === "string" ? method : span.name.split(" ")[0])
-    : span.name;
+    : incoming ? span.name
+    : span.name.replace(/(https?:\/\/[^/\s?#]+)\S*/g, "$1").replace(/^([A-Z]+) \/\S*$/, "$1");
   return { ...span, name: redactString(stripQuery(name), 300), attributes: attributes as StreamedSpanJSON["attributes"] };
 }

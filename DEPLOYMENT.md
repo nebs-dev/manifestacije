@@ -149,7 +149,7 @@ set by `RouteTemplateInterceptor`), never by its raw path, because an event's
 slug can carry a name.
 
 `scrubSpan`:
-- drops an incoming request's raw path (`url.path`, `url.full`, `http.target`);
+- drops every raw URL path (`url.path`, `url.full`, `http.target`, `http.url`): an incoming request keeps its route template, an outgoing call its host;
 - cuts every query string;
 - drops SQL text, headers, bodies, the user agent and the client address;
 - redacts every remaining string, as error events are.

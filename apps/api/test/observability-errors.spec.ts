@@ -438,7 +438,13 @@ describe("traced requests, end to end through the SDK", () => {
 });
 
 describe("which requests are traced", () => {
-  const SESSION = `Bearer ${new JwtService({ secret: "dev-secret-change-me" }).sign({ id: 7, role: "ADMIN" })}`;
+  // The secret is pinned, so a JWT_SECRET in the test environment cannot turn
+  // the signed-session cases into signature mismatches.
+  const SECRET = "sampler-test-secret";
+  const originalSecret = process.env.JWT_SECRET;
+  beforeAll(() => { process.env.JWT_SECRET = SECRET; });
+  afterAll(() => { if (originalSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = originalSecret; });
+  const SESSION = `Bearer ${new JwtService({ secret: SECRET }).sign({ id: 7, role: "ADMIN" })}`;
   const request = (method: string, url: string, authorization?: string) => ({ name: `${method} ${url}`, normalizedRequest: { method, url, headers: (authorization ? { authorization } : {}) as Record<string, string> }, attributes: { "sentry.kind": "server", "sentry.op": "http.server" } });
 
   it("keeps every write, samples reads, and never traces health checks, preflights or account actions", () => {
@@ -467,7 +473,7 @@ describe("which requests are traced", () => {
     // The sampler runs before the guard: without this, an unauthenticated POST
     // to an editor's route would be traced in full and then refused.
     const forged = `Bearer ${new JwtService({ secret: "someone-elses-secret" }).sign({ id: 7, role: "ADMIN" })}`;
-    const scoped = `Bearer ${new JwtService({ secret: "dev-secret-change-me" }).sign({ id: 7, role: "ADMIN", scope: "preview" })}`;
+    const scoped = `Bearer ${new JwtService({ secret: SECRET }).sign({ id: 7, role: "ADMIN", scope: "preview" })}`;
     for (const authorization of [undefined, "Bearer not-a-token", forged, scoped]) {
       expect({ authorization, rate: sampleTrace(request("POST", "/api/organizer/events", authorization), 0.05) }).toEqual({ authorization, rate: 0.05 });
     }
@@ -496,6 +502,24 @@ describe("which requests are traced", () => {
     for (const bad of [undefined, "", "abc", "2", "-1"]) expect(readSampleRate(bad)).toBe(DEFAULT_READ_SAMPLE_RATE);
   });
 
+  it("drops the path of an outgoing call too: a source URL an admin submits can carry a title", () => {
+    const url = "https://example.org/program/koncert-andrijana-horvat";
+    const out = JSON.stringify(scrubSpan({
+      name: `GET ${url}`,
+      attributes: {
+        "sentry.kind": { type: "string", value: "client" },
+        "sentry.op": { type: "string", value: "http.client" },
+        "url.full": { type: "string", value: url },
+        "url.path": { type: "string", value: "/program/koncert-andrijana-horvat" },
+        "server.address": { type: "string", value: "example.org" },
+        "http.request.method": { type: "string", value: "GET" },
+      },
+    } as never));
+    expect(out).not.toContain("andrijana");
+    expect(out).not.toContain("/program");
+    expect(out).toContain("example.org");
+  });
+
   it("strips query strings and drops attributes that could hold submitted data", () => {
     const span = scrubSpan({
       trace_id: "t", span_id: "s", name: "GET https://nominatim.openstreetmap.org/search?q=Ulica+Ivane+Horvat+3", start_timestamp: 1, end_timestamp: 2, status: "ok", is_segment: false,
@@ -517,7 +541,8 @@ describe("which requests are traced", () => {
     expect(out).not.toContain("SELECT");
     expect(out).not.toContain("203.0.113.42");
     expect(out).not.toContain("iPhone");
-    expect(out).toContain("https://nominatim.openstreetmap.org/search");
+    // An outgoing call keeps its host only: the path of a URL an admin submits can carry a title.
+    expect(out).toContain('"GET https://nominatim.openstreetmap.org"');
     expect(out).toContain("http.response.status_code");
   });
 });
