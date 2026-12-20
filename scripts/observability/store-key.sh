@@ -1,0 +1,68 @@
+#!/bin/bash
+# Stores a read-only Manifestacije observability credential in the macOS Keychain, taken from
+# the CLIPBOARD so it never appears in a terminal, a log or a file. Usage:
+#
+#   store-key.sh posthog     then copy the phx_... personal API key
+#   store-key.sh sentry      then copy the sntryu_... user auth token
+#   store-key.sh langfuse    then copy the pk-lf-... public key, and after the
+#                            prompt the sk-lf-... secret key (two captures)
+#   store-key.sh claude      then copy the sk-ant-oat01-... token that
+#                            `claude setup-token` prints, for the weekly job
+#
+# Each capture takes a key already on the clipboard at once, otherwise watches
+# the clipboard for up to 90 seconds. The clipboard is cleared after every
+# capture. Only a key's name and length are ever printed, never its value.
+set -euo pipefail
+
+WAIT=90
+PH='phx_[A-Za-z0-9]+'
+SN='sntry[us]_[A-Za-z0-9+/=_-]+'
+PK='pk-lf-[A-Za-z0-9-]+'
+SK='sk-lf-[A-Za-z0-9-]+'
+CT='sk-ant-oat01-[A-Za-z0-9_-]+'
+
+match() { pbpaste | grep -oE "$1" | head -1 || true; }
+
+# capture <regex> <what to copy>: sets $got to the first match on the clipboard.
+capture() {
+  got="$(match "$1")"
+  if [ -z "$got" ]; then
+    echo "→ Copy the $2 now. Waiting up to $WAIT s…" >&2
+    for _ in $(seq "$WAIT"); do
+      sleep 1
+      got="$(match "$1")"
+      [ -n "$got" ] && break
+    done
+  fi
+  if [ -z "$got" ]; then
+    echo "✗ No $2 appeared on the clipboard within $WAIT s. Nothing stored. Run again." >&2
+    exit 1
+  fi
+  printf '' | pbcopy
+}
+
+put() {
+  security add-generic-password -U -s "manifestacije-obs-$1" -a "$USER" -w "$2" >/dev/null
+  echo "✓ stored $1 (${#2} chars) in Keychain; clipboard cleared"
+}
+
+case "${1:-}" in
+  posthog)
+    capture "$PH" "PostHog personal API key (phx_…)"; put posthog "$got" ;;
+  sentry)
+    capture "$SN" "Sentry user auth token (sntryu_…)"; put sentry "$got" ;;
+  claude)
+    capture "$CT" "Claude Code token from claude setup-token (sk-ant-oat01-…)"; put claude-token "$got" ;;
+  langfuse)
+    if [ -n "$(match "$PK")" ] && [ -n "$(match "$SK")" ]; then
+      pk="$(match "$PK")"; sk="$(match "$SK")"; printf '' | pbcopy
+      put langfuse-public "$pk"; put langfuse-secret "$sk"
+    else
+      echo "Langfuse: two captures. Step 1 of 2 is the PUBLIC key (pk-lf-…)." >&2
+      capture "$PK" "Langfuse PUBLIC key (pk-lf-…)"; put langfuse-public "$got"
+      echo "Step 2 of 2 is the SECRET key (sk-lf-…)." >&2
+      capture "$SK" "Langfuse SECRET key (sk-lf-…)"; put langfuse-secret "$got"
+    fi ;;
+  *)
+    echo "usage: store-key.sh posthog|sentry|langfuse|claude" >&2; exit 2 ;;
+esac
