@@ -863,7 +863,7 @@ export class AdminService {
     let result: ParsedSourceResult;
     try {
       result = (!input.screenshots.length && !input.supplementText && input.rawHtml && this.parser.extractJsonLdEvents(input.rawHtml, input.sourceUrl ?? ""))
-        || await this.parser.parseBatchWithLlm({ ...input, telemetry: { operation: "admin.source_reparse", ids: { event_source_id: id } } });
+        || await this.parser.parseBatchWithLlm({ ...input, telemetry: { operation: "admin.source_reparse", ids: { event_source_id: id }, organizerContent: source.organizerId != null } });
     } catch (error) {
       // Keep everything (including supplements) and record why, so the editor can retry.
       await this.prisma.$transaction(async tx => {
@@ -1142,7 +1142,7 @@ export class AdminService {
       { organizerId, status: publish ? EventStatus.PUBLISHED : EventStatus.PENDING_REVIEW, sourceType: "URL_SUBMISSION", createdByUserId }, db
     );
 
-    let feedback: { feedback: ExtractionFeedback; ai?: AiTraceRef; aiEnrich?: AiTraceRef; sourceText?: string } | undefined;
+    let feedback: { feedback: ExtractionFeedback; ai?: AiTraceRef; aiEnrich?: AiTraceRef } | undefined;
     if (isBatchFormat) {
       const result = parsedJson as ParsedSourceResult;
       const primaryCategory = categoryIds?.length ? category?.slug ?? candidate.category : candidate.category;
@@ -1150,18 +1150,25 @@ export class AdminService {
       // step for the editor, and it never blocks the import.
       try {
         const sourceText = this.feedbackSourceText(source, result);
+        // Ticking a category makes it primary, so the model's category can be
+        // kept behind another one. Only then are the other slugs read: one
+        // small query, and only for feedback.
+        const categories = categoryIds && categoryIds.length > 1 && primaryCategory !== originalCandidate.category
+          // Primary first, as the editor ordered them; findMany has no order of its own.
+          ? (await db.category.findMany({ where: { id: { in: categoryIds } }, select: { id: true, slug: true } }))
+            .sort((a, b) => categoryIds.indexOf(a.id) - categoryIds.indexOf(b.id)).map((c) => c.slug)
+          : undefined;
         feedback = {
           feedback: compareExtraction({
             ai: originalCandidate,
             // The values the editor approved, not the saved row: the event
             // service derives an all-day end and a multi-date span itself.
-            final: { ...candidate, category: primaryCategory },
+            final: { ...candidate, category: primaryCategory, categories },
             decision: "approved_auto",
             sourceText,
           }),
           ai: originalCandidate._ai,
           aiEnrich: originalCandidate._aiEnrich,
-          sourceText,
         };
       } catch { feedback = undefined; }
       const updatedCandidates = result.candidates.map((c, i) =>

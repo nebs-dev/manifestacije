@@ -1,4 +1,6 @@
-import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, INestApplication, Logger } from "@nestjs/common";
+import { ArgumentsHost, CallHandler, Catch, ExceptionFilter, ExecutionContext, HttpException, HttpStatus, INestApplication, Logger, NestInterceptor } from "@nestjs/common";
+import * as Sentry from "@sentry/nestjs";
+import type { Observable } from "rxjs";
 import { reportError } from "./report";
 import { randomUUID } from "node:crypto";
 import { requestContextMiddleware, requestIdOf } from "./request-context";
@@ -58,8 +60,33 @@ export class AppExceptionFilter implements ExceptionFilter {
   }
 }
 
-/** Request ID middleware and the error filter, in the order main.ts needs. */
+/**
+ * Names the request's trace by its route template ("GET /api/public/events/:slug"),
+ * recorded as `http.route`. The trace then needs no raw path, which can carry
+ * a name in an event's slug; `scrubSpan` drops the raw path. A no-op when the
+ * request is not traced, and never fails a request.
+ */
+export class RouteTemplateInterceptor implements NestInterceptor {
+  intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
+    try {
+      const req = ctx.switchToHttp().getRequest<{ method?: string; baseUrl?: string; route?: { path?: unknown } } | undefined>();
+      const span = Sentry.getActiveSpan();
+      if (span && req && typeof req.route?.path === "string") {
+        const template = `${req.baseUrl ?? ""}${req.route.path}`;
+        const root = Sentry.getRootSpan(span);
+        root.setAttribute("http.route", template);
+        Sentry.updateSpanName(root, `${req.method ?? ""} ${template}`.trim());
+      }
+    } catch {
+      /* naming a trace must never fail a request */
+    }
+    return next.handle();
+  }
+}
+
+/** Request ID middleware, the error filter and the route naming, in the order main.ts needs. */
 export function configureObservability(app: INestApplication) {
   app.use(requestContextMiddleware);
   app.useGlobalFilters(new AppExceptionFilter());
+  app.useGlobalInterceptors(new RouteTemplateInterceptor());
 }

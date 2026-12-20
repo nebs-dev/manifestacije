@@ -99,18 +99,20 @@ export class PublicFeedService {
   async events(query: Record<string, string | undefined>) {
     const search = query.search?.trim();
     const where = await this.publicWhere(query, { includeSearch: false });
-    const events = await this.prisma.event.findMany({ where, select: eventListSelect, orderBy: { startsAt: "asc" }, take: search ? 1000 : 500 });
+    const capped = this.prisma.event.findMany({ where, select: eventListSelect, orderBy: { startsAt: "asc" }, take: search ? 1000 : 500 });
     if (!search) {
       const now = new Date();
       const { start } = this.zagrebDayRange(now);
       // Fetch fresh starts independently so long-running ranges cannot consume
       // the entire result cap before application-level ordering takes place.
-      const fresh = await this.prisma.event.findMany({
+      // Both lists are read at once: each is a database round-trip, and this is
+      // the busiest public endpoint.
+      const [events, fresh] = await Promise.all([capped, this.prisma.event.findMany({
         where: { ...where, AND: [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), {
           OR: [{ startsAt: { gte: start } }, { occurrences: { some: { startsAt: { gte: start } } } }],
         }] },
         select: eventListSelect, orderBy: { startsAt: "asc" }, take: 500,
-      });
+      })]);
       const rows = [...new Map([...events, ...fresh].map((event) => [event.slug, event])).values()];
       const relevantStart = (event: typeof rows[number]) => event.occurrences?.find((item) =>
         item.isAllDay ? (item.endsAt || item.startsAt) >= start : item.endsAt ? item.endsAt > now : item.startsAt >= now)?.startsAt ?? event.startsAt;
@@ -118,7 +120,7 @@ export class PublicFeedService {
       return rows.sort((a, b) => Number(continuing(a)) - Number(continuing(b))
         || relevantStart(a).getTime() - relevantStart(b).getTime() || a.slug.localeCompare(b.slug)).slice(0, 500);
     }
-    return this.rankSearchResults(events, search).slice(0, 500);
+    return this.rankSearchResults(await capped, search).slice(0, 500);
   }
 
   /**

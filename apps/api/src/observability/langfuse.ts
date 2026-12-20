@@ -97,21 +97,126 @@ export function langfuseCapturesContent(): boolean {
   return process.env.LANGFUSE_CAPTURE_CONTENT === "true";
 }
 
+/**
+ * The operators whose own parsing may be captured: LANGFUSE_CAPTURE_CONTENT_USER_IDS,
+ * a comma-separated list of user IDs. Anything that is not a positive whole
+ * number is ignored, so a typo narrows the list rather than widening it.
+ */
+export function contentCaptureUserIds(): ReadonlySet<number> {
+  const ids = (process.env.LANGFUSE_CAPTURE_CONTENT_USER_IDS ?? "").split(",").map((id) => id.trim());
+  return new Set(ids.filter((id) => /^[1-9]\d*$/.test(id)).map(Number));
+}
+
+/** A content trace in the ledger (IDs and times only). */
+export type ContentLedgerRow = { traceId: string; createdAt: Date; deleteSentAt: Date | null };
+
+/**
+ * Where content traces are recorded before any text is sent, so deletion
+ * never depends on what Langfuse still lists. The API registers a database
+ * ledger at start-up; without one, nothing is captured.
+ */
+export type ContentLedger = {
+  record(traceId: string, at: Date): Promise<void>;
+  /** Rows created before `before`, oldest first. */
+  due(before: Date, limit: number): Promise<ContentLedgerRow[]>;
+  markSent(traceIds: string[], at: Date): Promise<void>;
+  forget(traceIds: string[]): Promise<void>;
+};
+let contentLedger: ContentLedger | undefined;
+
+export function setContentLedger(ledger: ContentLedger | undefined): void {
+  contentLedger = ledger;
+}
+
+export function currentContentLedger(): ContentLedger | undefined {
+  return contentLedger;
+}
+
+/** Records a content trace; false (and so no text) when it could not be recorded. Never rejects. */
+export function recordContentTrace(traceId: string, at: Date = new Date()): Promise<boolean> {
+  if (!contentLedger) return Promise.resolve(false);
+  try {
+    return contentLedger.record(traceId, at).then(() => true, () => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+/**
+ * Deletion runs hourly (langfuse-content-retention.ts). Without a run that
+ * cleared everything due for this long, captured text could outlive its
+ * retention period unnoticed, so capture stops until one succeeds.
+ */
+export const CONTENT_PURGE_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+let lastContentPurge: Date | undefined;
+
+/** A deletion run cleared every content trace that was due. */
+/** A failed or overdue run: capture stops at once, not when the last good run ages out. */
+export function recordContentPurgeFailure(): void {
+  lastContentPurge = undefined;
+}
+
+export function recordContentPurge(at: Date): void {
+  lastContentPurge = at;
+}
+
+/** Whether such a run succeeded recently enough for capture to stay on. */
+export function contentPurgeFresh(now: Date = new Date()): boolean {
+  return lastContentPurge !== undefined && now.getTime() - lastContentPurge.getTime() <= CONTENT_PURGE_MAX_AGE_MS;
+}
+
+/**
+ * Whether this model call may carry free text. All of: the flag is on, the
+ * signed-in user (recorded by JwtAuthGuard from the database, never from a
+ * header) is an ADMIN, their ID is on the list, the text did not come from an
+ * organizer, a ledger can record the trace, and deletion of old text is working. So an organizer's
+ * submission is never captured, not even when an operator re-parses it;
+ * neither is a scheduled run with no user behind it. What the operation is
+ * called plays no part: a renamed or new operation cannot widen capture.
+ */
+export function capturesContentFor(actor: { userId: number; role: string } | undefined, organizerContent = false, now: Date = new Date()): boolean {
+  if (!langfuseCapturesContent() || organizerContent || !actor) return false;
+  if (actor.role !== "ADMIN" || !contentCaptureUserIds().has(actor.userId)) return false;
+  return contentLedger !== undefined && contentPurgeFresh(now);
+}
+
 /** Scores and dataset items; undefined when Langfuse is off. */
 export function langfuseClient(): LangfuseClient | undefined {
   return client;
 }
 
+/** Requests sent fire and forget (dataset examples), so a flush can wait for them. */
+const inFlight = new Set<Promise<unknown>>();
+
+/** Lets `flushLangfuse` wait for a request nobody awaits. Never rejects. */
+export function trackLangfuseRequest(request: Promise<unknown>): void {
+  const settled: Promise<unknown> = request.catch(() => undefined).finally(() => inFlight.delete(settled));
+  inFlight.add(settled);
+}
+
 /** For scripts and tests. Never awaited on a request path. */
 export async function flushLangfuse(): Promise<void> {
+  // Pending requests first: a content observation ends only once its ledger
+  // row is written, and a span that ends after the flush would be left behind.
+  await Promise.allSettled([...inFlight]);
   await Promise.allSettled([processor?.forceFlush(), client?.flush()]);
 }
 
-/** Test hook: forget the configured exporter. */
-export function resetLangfuseForTests() {
+/**
+ * Test hook: stop and forget the configured exporter. Stopped, not just
+ * dropped: a queued score keeps the client's flush timer alive, and a timer
+ * left behind fires after the test file is done (late logging, Jest held
+ * open, and a later spec's fetch mock spent). Delivery failures here are the
+ * fake server already being gone, and are ignored.
+ */
+export async function resetLangfuseForTests() {
+  const [stoppingClient, stoppingProcessor] = [client, processor];
   setLangfuseTracerProvider(null);
   processor = undefined;
   client = undefined;
   misconfigured = false;
+  lastContentPurge = undefined;
+  contentLedger = undefined;
+  await Promise.allSettled([stoppingClient?.shutdown(), stoppingProcessor?.shutdown()]);
 }
 

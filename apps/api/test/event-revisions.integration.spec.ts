@@ -377,6 +377,16 @@ integration("EventRevision PostgreSQL workflow", () => {
     expect(cache.revalidate).not.toHaveBeenCalled(); expect(duplicates.detectForEvent).not.toHaveBeenCalled();
   });
 
+  it("tells AI tracing when a re-parse reads an organizer's submission, so its text is never captured", async () => {
+    const fromOrganizer = await sourceFixture();
+    const fromEditor = await prisma.eventSource.update({ where: { id: (await sourceFixture()).id }, data: { organizerId: null } });
+    parser.parseBatchWithLlm.mockResolvedValue(fromOrganizer.parsedJson);
+    await admin.reparseSource(fromOrganizer.id);
+    expect(parser.parseBatchWithLlm.mock.calls.at(-1)?.[0].telemetry).toMatchObject({ operation: "admin.source_reparse", organizerContent: true });
+    await admin.reparseSource(fromEditor.id);
+    expect(parser.parseBatchWithLlm.mock.calls.at(-1)?.[0].telemetry).toMatchObject({ operation: "admin.source_reparse", organizerContent: false });
+  });
+
   it("reparse retains processed candidate status/index and legacy organizer responses hide stored private hints", async () => {
     const source = await sourceFixture(2);
     await admin.createEventFromSource(source.id, 0, undefined, false, adminId);

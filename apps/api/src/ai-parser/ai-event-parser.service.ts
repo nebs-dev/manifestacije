@@ -84,12 +84,12 @@ export type ParsedSourceResult = {
     _status?: "pending" | "created" | "ignored";
     _eventId?: number;
     /** The Langfuse trace of the model call that produced this candidate (when tracing is on). */
-    _ai?: { traceId: string; observationId?: string; model: string };
+    _ai?: { traceId: string; observationId?: string; model: string; contentCaptured?: boolean; contentTraceId?: string; candidateIndex?: number };
     /** What the editor did with the model's values; see observability/extraction-feedback.ts. */
     _feedback?: import("../observability/extraction-feedback").ExtractionFeedback;
     /** Fields a monitored source's detail-page call filled in, and that call's trace. */
     _enrichedFields?: string[];
-    _aiEnrich?: { traceId: string; observationId?: string; model: string };
+    _aiEnrich?: { traceId: string; observationId?: string; model: string; contentCaptured?: boolean; contentTraceId?: string; candidateIndex?: number };
     _existingEventId?: number;
     _discoveryKey?: string;
     /**
@@ -934,7 +934,9 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
             : `Termin je izveden iz zapisa u izvoru (${evidence.dateText}${evidence.timeText ? `; ${evidence.timeText}` : ""}) jer ga parser nije vratio; provjerite.`);
         }
         if (dates.length > 1 || (!allDay && times.length > 1)) {
-          warnings.push(`Izvor navodi više termina (${dates.join(", ")}${times.length > 1 ? `; ${times.join(", ")}` : ""}); provjerite odabrani.`);
+          // A stated range lists every day; past a few, name its ends.
+          const listed = dates.length > 4 ? `${dates[0]} – ${dates[dates.length - 1]} (${dates.length} dana)` : dates.join(", ");
+          warnings.push(`Izvor navodi više termina (${listed}${times.length > 1 ? `; ${times.join(", ")}` : ""}); provjerite odabrani.`);
         }
         const normalized = parseZagrebWallTime(date, time);
         if (!normalized) warnings.push("Nevažeće ili dvosmisleno vrijeme pri promjeni sata; potreban je pregled.");
@@ -1056,9 +1058,12 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     setPipelinePhase("after_ai_extraction");
     // `_ai` ties each candidate to its trace, so an editor's later decision
     // can be scored against what the model actually returned.
-    const ai = trace.traceId ? { traceId: trace.traceId, observationId: trace.observationId, model } : undefined;
-    const candidates = raw.map((c) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const, ...(ai ? { _ai: ai } : {}) }));
-    trace.succeeded({ rawOutput: content.text, stopReason: response.stop_reason, structuredOutputFallback, usage: response.usage, parseMode, candidates: candidates as unknown as Record<string, unknown>[] });
+    const contentTraceId = await trace.capturedContentTraceId();
+    const ai = trace.traceId ? { traceId: trace.traceId, observationId: trace.observationId, model, contentCaptured: contentTraceId !== undefined, ...(contentTraceId ? { contentTraceId } : {}) } : undefined;
+    // Each candidate keeps its place in the reply: feedback is keyed by it,
+    // and past candidates are dropped from the stored list later.
+    const candidates = raw.map((c, index) => ({ ...normalize(withReplyWarning(c)), _status: "pending" as const, ...(ai ? { _ai: { ...ai, candidateIndex: index } } : {}) }));
+    trace.succeeded({ rawOutput: content.text, stopReason: response.stop_reason, structuredOutputFallback, usage: response.usage, parseMode, candidates: candidates as unknown as Record<string, unknown>[], modelCandidates: raw as unknown as Record<string, unknown>[] });
     // The schema always wraps the reply in a list; a list of one is a single
     // event, as in every other parse path.
     return { sourceUrl, sourceType: candidates.length > 1 ? "batch" : "single", candidates };

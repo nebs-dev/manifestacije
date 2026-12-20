@@ -92,6 +92,89 @@
         }
       ],
       "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Novogodišnji sajam\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2027-01-01T00:00:00\",\n      \"dateText\": \"1. siječnja 2027.\",\n      \"timeText\": \"\",\n      \"endsAt\": \"\",\n      \"isAllDay\": true,\n      \"venueName\": \"Trg Ante Starčevića\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"sajam\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+    },
+    {
+      "id": "run-of-nights-same-time",
+      "note": "Production shape (2026-12-16 trace): one show on four consecutive nights at the same hour. Each night is a term; the span is not one long event.",
+      "input": {
+        "rawText": "Predstava „Zimska bajka” igra se od 27. do 30. prosinca, svaku večer u 20 sati, Dječje kazalište Branka Mihaljevića, Osijek. Ulaznice 8 EUR."
+      },
+      "expected": [
+        {
+          "title": "Zimska bajka",
+          "startsAt": "2026-12-27T20:00:00+01:00",
+          "venueName": "Dječje kazalište Branka Mihaljevića",
+          "city": "Osijek",
+          "category": "predstava",
+          "occurrences": [
+            {
+              "startsAt": "2026-12-27T20:00:00+01:00"
+            },
+            {
+              "startsAt": "2026-12-28T20:00:00+01:00"
+            },
+            {
+              "startsAt": "2026-12-29T20:00:00+01:00"
+            },
+            {
+              "startsAt": "2026-12-30T20:00:00+01:00"
+            }
+          ]
+        }
+      ],
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Zimska bajka\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2026-12-27T20:00:00\",\n      \"dateText\": \"od 27. do 30. prosinca\",\n      \"timeText\": \"u 20 sati\",\n      \"endsAt\": \"\",\n      \"endDateText\": \"\",\n      \"endTimeText\": \"\",\n      \"isAllDay\": false,\n      \"occurrences\": [\n        {\n          \"startsAt\": \"2026-12-27T20:00:00\",\n          \"endsAt\": null,\n          \"dateText\": \"od 27. do 30. prosinca\",\n          \"timeText\": \"u 20 sati\",\n          \"endDateText\": \"\",\n          \"endTimeText\": \"\",\n          \"isAllDay\": false\n        },\n        {\n          \"startsAt\": \"2026-12-28T20:00:00\",\n          \"endsAt\": null,\n          \"dateText\": \"od 27. do 30. prosinca\",\n          \"timeText\": \"u 20 sati\",\n          \"endDateText\": \"\",\n          \"endTimeText\": \"\",\n          \"isAllDay\": false\n        },\n        {\n          \"startsAt\": \"2026-12-29T20:00:00\",\n          \"endsAt\": null,\n          \"dateText\": \"od 27. do 30. prosinca\",\n          \"timeText\": \"u 20 sati\",\n          \"endDateText\": \"\",\n          \"endTimeText\": \"\",\n          \"isAllDay\": false\n        },\n        {\n          \"startsAt\": \"2026-12-30T20:00:00\",\n          \"endsAt\": null,\n          \"dateText\": \"od 27. do 30. prosinca\",\n          \"timeText\": \"u 20 sati\",\n          \"endDateText\": \"\",\n          \"endTimeText\": \"\",\n          \"isAllDay\": false\n        }\n      ],\n      \"venueName\": \"Dječje kazalište Branka Mihaljevića\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"predstava\",\n      \"isFree\": false,\n      \"priceText\": \"8 EUR\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+    },
+    {
+      "id": "january-date-read-in-december",
+      "note": "A January date with no year, read in mid-December, belongs to next year; the weekday given agrees.",
+      "input": {
+        "rawText": "Novogodišnji koncert tamburaša — subota, 9. 1. u 19 sati, Dvorac Prandau-Normann, Valpovo."
+      },
+      "expected": [
+        {
+          "title": "Novogodišnji koncert tamburaša",
+          "startsAt": "2027-01-09T19:00:00+01:00",
+          "venueName": "Dvorac Prandau-Normann",
+          "city": "Valpovo",
+          "category": "glazba"
+        }
+      ],
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Novogodišnji koncert tamburaša\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2027-01-09T19:00:00\",\n      \"dateText\": \"subota, 9. 1.\",\n      \"timeText\": \"u 19 sati\",\n      \"endsAt\": \"\",\n      \"endDateText\": \"\",\n      \"endTimeText\": \"\",\n      \"isAllDay\": false,\n      \"occurrences\": [],\n      \"venueName\": \"Dvorac Prandau-Normann\",\n      \"address\": \"\",\n      \"city\": \"Valpovo\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"glazba\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+    },
+    {
+      "id": "time-with-comma-and-h",
+      "note": "Croatian clock written 19,30 h: half past seven, not 19:00 or 19:03.",
+      "input": {
+        "rawText": "Božićni koncert zbora, srijeda 23.12. s početkom u 19,30 h, Konkatedrala sv. Petra i Pavla, Osijek. Ulaz slobodan."
+      },
+      "expected": [
+        {
+          "title": "Božićni koncert zbora",
+          "startsAt": "2026-12-23T19:30:00+01:00",
+          "venueName": "Konkatedrala sv. Petra i Pavla",
+          "city": "Osijek",
+          "category": "glazba"
+        }
+      ],
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Božićni koncert zbora\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2026-12-23T19:30:00\",\n      \"dateText\": \"srijeda 23.12.\",\n      \"timeText\": \"u 19,30 h\",\n      \"endsAt\": \"\",\n      \"endDateText\": \"\",\n      \"endTimeText\": \"\",\n      \"isAllDay\": false,\n      \"occurrences\": [],\n      \"venueName\": \"Konkatedrala sv. Petra i Pavla\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"glazba\",\n      \"isFree\": true,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+    },
+    {
+      "id": "fair-with-opening-hours",
+      "note": "Opening hours (\"od 10 do 18 sati\") are a start and an end on the same day: not 18:00, not all day, not two events.",
+      "input": {
+        "rawText": "Božićni sajam rukotvorina u nedjelju, 20. prosinca, od 10 do 18 sati na Trgu Ante Starčevića u Osijeku. Ulaz slobodan."
+      },
+      "expected": [
+        {
+          "title": "Božićni sajam rukotvorina",
+          "startsAt": "2026-12-20T10:00:00+01:00",
+          "endsAt": "2026-12-20T18:00:00+01:00",
+          "venueName": "Trg Ante Starčevića",
+          "city": "Osijek",
+          "category": "sajmovi"
+        }
+      ],
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Božićni sajam rukotvorina\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2026-12-20T10:00:00\",\n      \"dateText\": \"u nedjelju, 20. prosinca\",\n      \"timeText\": \"od 10 do 18 sati\",\n      \"endsAt\": \"2026-12-20T18:00:00\",\n      \"endDateText\": \"20. prosinca\",\n      \"endTimeText\": \"od 10 do 18 sati\",\n      \"isAllDay\": false,\n      \"occurrences\": [],\n      \"venueName\": \"Trg Ante Starčevića\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"sajmovi\",\n      \"isFree\": true,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
     }
   ]
 }

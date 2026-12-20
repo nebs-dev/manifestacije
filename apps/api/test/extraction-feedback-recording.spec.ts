@@ -35,7 +35,11 @@ function harness(candidates: ParsedSourceResult["candidates"]) {
     },
     discoveredEvent: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     city: { findFirst: jest.fn().mockResolvedValue({ id: 11, county: { region: { slug: "slavonija-i-baranja" } } }) },
-    category: { findFirst: jest.fn().mockResolvedValue({ id: 22 }) },
+    category: {
+      findFirst: jest.fn().mockResolvedValue({ id: 22 }),
+      findUnique: jest.fn(async ({ where }: { where: { id: number } }) => ({ 22: { id: 22, slug: "glazba" }, 30: { id: 30, slug: "manifestacije" } })[where.id] ?? null),
+      findMany: jest.fn(async ({ where }: { where: { id: { in: number[] } } }) => [{ id: 22, slug: "glazba" }, { id: 30, slug: "manifestacije" }].filter((c) => where.id.in.includes(c.id))),
+    },
     organizer: { findMany: jest.fn().mockResolvedValue([]) },
   };
   // Like the real events service: an all-day event's end is derived (end of the Zagreb day).
@@ -60,6 +64,31 @@ describe("recording what the editor did with the model's candidate", () => {
     expect(feedback.fields.year).toEqual({ verdict: "extraction_error", ai: "2027", final: "2026" });
     expect(feedback.fields.title?.verdict).toBe("correct");
     expect(scoreCreate).toHaveBeenCalledWith(expect.objectContaining({ traceId: TRACE.traceId, name: "editor_decision", value: "approved_with_edits" }));
+  });
+
+  it("scores a kept model category as editorial when the editor ticks another one first", async () => {
+    // Production, 2026-12-16: every approved candidate kept the model's
+    // category and gained "manifestacije" as primary; all were scored "uncertain".
+    const { service, stored } = harness([aiCandidate()]);
+
+    await service.createEventFromSource(5, 0, { categoryIds: [30, 22] });
+
+    const feedback = stored()[0]._feedback as ExtractionFeedback;
+    expect(feedback.fields.category).toEqual({ verdict: "editorial", ai: "glazba", final: "manifestacije" });
+    expect(scoreCreate).toHaveBeenCalledWith(expect.objectContaining({ name: "field_category", value: "editorial" }));
+  });
+
+  it("keys feedback by the candidate's place in the model's reply, not its place after past events were dropped", async () => {
+    // Organizer, URL and re-parse paths drop past candidates after the trace
+    // is written, so the stored list is shorter than the trace's. Keyed by the
+    // stored index, a verdict landed on another candidate of the trace.
+    const { service } = harness([aiCandidate({ _ai: { ...TRACE, candidateIndex: 3 } } as never)]);
+
+    await service.createEventFromSource(5, 0, { startsAt: "2026-12-05T19:00:00.000Z" });
+
+    const ids = scoreCreate.mock.calls.map(([score]) => (score as { id: string }).id);
+    expect(ids).toContain(`${TRACE.traceId}-c3-decision`);
+    expect(ids.some((id) => id.startsWith(`${TRACE.traceId}-c0-`))).toBe(false);
   });
 
   it("still imports the event when sending feedback fails", async () => {

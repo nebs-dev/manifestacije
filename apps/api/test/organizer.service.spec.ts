@@ -465,6 +465,26 @@ describe("OrganizerService notification email triggers", () => {
     expect(email.sendEventPublished).not.toHaveBeenCalled(); expect(email.sendEventSubmitted).not.toHaveBeenCalled();
     expect(email.sendAdminAutoPublished).toHaveBeenCalledTimes(1);
   });
+  it("sends the organizer and admin emails concurrently, not one after the other", async () => {
+    const { service, email } = fixture("VERIFIED");
+    const pending: (() => void)[] = [];
+    const held = () => new Promise<void>((resolve) => pending.push(resolve));
+    email.sendEventSubmitted.mockImplementation(held);
+    email.sendAdminNewSubmission.mockImplementation(held);
+    const saving = service.createEvent(7, {} as never, "signed-in@example.test", 42);
+    await new Promise((resolve) => setImmediate(resolve));
+    // Each send is a provider round-trip; awaiting them in turn added one to every submission.
+    expect(email.sendEventSubmitted).toHaveBeenCalledTimes(1);
+    expect(email.sendAdminNewSubmission).toHaveBeenCalledTimes(1);
+    pending.forEach((release) => release());
+    await expect(saving).resolves.toEqual(event);
+  });
+  it("still notifies the admin when the organizer's email fails", async () => {
+    const { service, email } = fixture("VERIFIED");
+    email.sendEventSubmitted.mockRejectedValue(new Error("Provider unavailable"));
+    await expect(service.createEvent(7, {} as never, "signed-in@example.test", 42)).resolves.toEqual(event);
+    expect(email.sendAdminNewSubmission).toHaveBeenCalledTimes(1);
+  });
   it("keeps creation successful if the admin email dependency fails", async () => {
     const { service, email } = fixture("TRUSTED"); email.sendAdminAutoPublished.mockRejectedValue(new Error("Provider unavailable"));
     await expect(service.createEvent(7, {} as never, undefined, 42)).resolves.toEqual(event);

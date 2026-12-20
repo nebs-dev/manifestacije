@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest"
 import { EventsTable, InlinePricingCell } from "./events-table"
 import { EventEditForm } from "./event-edit-form"
+import { EventCreateForm } from "./event-create-form"
 import { PriceBadge } from "../public/badges"
 import { adaptEvent } from "@/lib/admin/adapters"
 import { parseEventFilters } from "@/lib/admin/event-filters"
@@ -12,6 +13,7 @@ const api = vi.hoisted(() => vi.fn())
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/admin/api", () => ({ authedFetch: api }))
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError } }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 vi.mock("@/components/ui/location-autocomplete", () => ({ LocationAutocomplete: () => null }))
 vi.mock("@/components/admin/event-image-picker", () => ({ EventImagePicker: () => null }))
 let container: HTMLDivElement, root: Root
@@ -64,3 +66,49 @@ describe("admin pricing workflow", () => {
     expect(container.textContent).toBe(label)
   })
 })
+
+describe("admin event editor while saving", () => {
+  it("locks every field and status action until the save is answered", async () => {
+    // A save took 12.7 s in production; an edit made meanwhile was overwritten
+    // when the saved event reloaded, and Odobri/Objavi could race the save.
+    let answer!: (response: unknown) => void
+    api.mockImplementation((_path: string, init?: RequestInit) => init?.method === "PUT"
+      ? new Promise((resolve) => { answer = resolve })
+      : Promise.resolve({ ok: true, json: async () => [], text: async () => "" }))
+    await render(<EventEditForm event={event()} />)
+    const controls = () => [...container.querySelectorAll("input, select, textarea, button")] as HTMLElement[]
+    const approve = () => [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Odobri"))!
+    expect(approve().matches(":disabled")).toBe(false)
+
+    await act(async () => { container.querySelector("form")!.requestSubmit() })
+    expect(controls().every((control) => control.matches(":disabled"))).toBe(true)
+
+    await act(async () => { answer({ ok: true, json: async () => ({}), text: async () => "" }) })
+    expect(approve().matches(":disabled")).toBe(false)
+    expect((container.querySelector("input") as HTMLInputElement).matches(":disabled")).toBe(false)
+  })
+
+  it("locks the create form from submit until the server answers", async () => {
+    let answer!: (response: unknown) => void
+    api.mockImplementation((path: string, init?: RequestInit) => path === "/api/admin/events" && init?.method === "POST"
+      ? new Promise((resolve) => { answer = resolve })
+      : Promise.resolve({ ok: true, json: async () => (path.includes("duplicates") ? { matches: [] } : []), text: async () => "" }))
+    await render(<EventCreateForm />)
+    const title = () => container.querySelector("input") as HTMLInputElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+      setter.call(title(), "Koncert u Waldingeru"); title().dispatchEvent(new Event("input", { bubbles: true }))
+      const date = container.querySelector('input[type="date"]') as HTMLInputElement
+      setter.call(date, "2099-10-12"); date.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await act(async () => { container.querySelector("form")!.requestSubmit() })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(toastError.mock.calls).toEqual([])
+    expect(answer).toBeTypeOf("function")
+    expect(title().matches(":disabled")).toBe(true)
+    await act(async () => { answer({ ok: false, status: 500, text: async () => "Greška" }) })
+    expect(title().matches(":disabled")).toBe(false)
+    expect(title().value).toBe("Koncert u Waldingeru")
+  })
+})
+

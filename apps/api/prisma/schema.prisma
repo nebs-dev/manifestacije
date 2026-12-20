@@ -656,3 +656,14 @@ model EmailDeliveryEvent {
   receivedAt DateTime @default(now())
   @@index([messageId, statusRank, occurredAt])
 }
+
+// Every Langfuse content trace (captured AI text), recorded before any text is
+// sent, so the API can delete it after the retention period without relying
+// on what Langfuse still lets it list. A row is removed once a later check no
+// longer finds the trace. Holds IDs and times only, never text.
+model LangfuseContentTrace {
+  traceId String @id
+  createdAt DateTime @default(now())
+  deleteSentAt DateTime?
+  @@index([createdAt])
+}
