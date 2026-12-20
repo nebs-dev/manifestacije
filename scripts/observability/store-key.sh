@@ -42,7 +42,12 @@ capture() {
 }
 
 put() {
-  security add-generic-password -U -s "manifestacije-obs-$1" -a "$USER" -w "$2" >/dev/null
+  # The secret goes to `security -i` on stdin, never on a command line, where
+  # any local process could read it from the process list while it runs. The
+  # capture patterns above admit only [A-Za-z0-9_-], so it needs no quoting.
+  case "$2" in *[!A-Za-z0-9_-]*) echo "✗ unexpected characters in $1; nothing stored" >&2; exit 1 ;; esac
+  printf 'add-generic-password -U -s manifestacije-obs-%s -a %s -w %s\n' "$1" "$USER" "$2" | security -i >/dev/null
+  security find-generic-password -s "manifestacije-obs-$1" >/dev/null 2>&1 || { echo "✗ storing $1 failed" >&2; exit 1; }
   echo "✓ stored $1 (${#2} chars) in Keychain; clipboard cleared"
 }
 

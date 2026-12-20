@@ -75,26 +75,38 @@ def sentry_projects():
 
 
 def check():
+    """One line per probe. A missing credential or a network error fails that
+    probe only, so the report still says which sources are usable."""
     out = {}
-    s, d = query({"kind": "HogQLQuery", "query": "SELECT count() FROM events WHERE timestamp > now() - INTERVAL 7 DAY"})
-    out["posthog_events_7d"] = f"HTTP {s}" + (f": {d['results'][0][0]}" if s == 200 else f" {str(d)[:160]}")
+
+    def probe(key, run, describe=lambda d: ""):
+        try:
+            s, d = run()
+            out[key] = f"HTTP {s}" + (describe(d) if s == 200 else f" {str(d)[:160]}")
+        except SystemExit as e:
+            out[key] = f"unavailable: {e.code}"
+        except Exception as e:  # transport errors: report, keep checking the others
+            out[key] = f"unavailable: {type(e).__name__}: {str(e)[:120]}"
+
+    probe("posthog_events_7d", lambda: query({"kind": "HogQLQuery", "query": "SELECT count() FROM events WHERE timestamp > now() - INTERVAL 7 DAY"}),
+          lambda d: f": {d['results'][0][0]}")
     for name, path in (("session_recordings", "session_recordings/?limit=1"), ("insights", "insights/?limit=1"),
                        ("error_tracking", "error_tracking/issues/?limit=1")):
-        s, d = call("posthog", path); out[f"posthog_{name}"] = f"HTTP {s}" + ("" if s == 200 else f" {str(d)[:120]}")
-    s, d = call("sentry", f"organizations/{SENTRY_ORG}/issues/?query=is%3Aunresolved&statsPeriod=14d&limit=25{sentry_projects()}")
-    out["sentry_unresolved_14d"] = f"HTTP {s}" + (f": {len(d)}" if s == 200 else f" {str(d)[:120]}")
-    s, d = call("sentry", f"organizations/{SENTRY_ORG}/releases/?per_page=1{sentry_projects()}")
-    out["sentry_latest_release"] = f"HTTP {s}" + (f": {d[0]['version'][:8] if d else None}" if s == 200 else "")
-    s, d = call("langfuse", "projects")
-    out["langfuse_project"] = f"HTTP {s}" + (f": {[p.get('name') for p in d.get('data', [])]}" if s == 200 else "")
-    s, d = call("langfuse", "v2/observations?limit=1&fields=core")
-    out["langfuse_observations"] = f"HTTP {s}" + ("" if s == 200 else f" {str(d)[:120]}")
+        probe(f"posthog_{name}", lambda path=path: call("posthog", path))
+    probe("sentry_unresolved_14d", lambda: call("sentry", f"organizations/{SENTRY_ORG}/issues/?query=is%3Aunresolved&statsPeriod=14d&limit=25{sentry_projects()}"),
+          lambda d: f": {len(d)}")
+    probe("sentry_latest_release", lambda: call("sentry", f"organizations/{SENTRY_ORG}/releases/?per_page=1{sentry_projects()}"),
+          lambda d: f": {d[0]['version'][:8] if d else None}")
+    probe("langfuse_project", lambda: call("langfuse", "projects"), lambda d: f": {[p.get('name') for p in d.get('data', [])]}")
+    probe("langfuse_observations", lambda: call("langfuse", "v2/observations?limit=1&fields=core"))
     print(json.dumps(out, indent=1))
     if any(not v.startswith("HTTP 200") for v in out.values()): sys.exit(1)
 
 
 def paged(path, max_pages=30):
-    """Every item behind a Langfuse cursor-paged list (bounded)."""
+    """Every item behind a Langfuse cursor-paged list. Stops only when no
+    cursor is left (an empty page may still carry one). Past max_pages it
+    exits rather than return a list it knows is partial."""
     items, cursor = [], None
     for _ in range(max_pages):
         page = path + (("&" if "?" in path else "?") + "cursor=" + urllib.parse.quote(cursor) if cursor else "")
@@ -102,8 +114,8 @@ def paged(path, max_pages=30):
         if s != 200: sys.exit(json.dumps({"status": s, "body": d}))
         items += d.get("data") or []
         cursor = (d.get("meta") or {}).get("cursor")
-        if not cursor or not d.get("data"): break
-    return items
+        if not cursor: return items
+    sys.exit(json.dumps({"error": f"truncated: more than {max_pages} pages behind {path.split('?')[0]}; use a shorter window"}))
 
 
 # Operations whose candidates an editor approves or rejects one by one, so an
@@ -161,7 +173,8 @@ def summarize_parser(gens, scores, now, undecided_after_hours=72):
         name, value = sc.get("name") or "", sc.get("stringValue") or sc.get("value")
         if name == "editor_decision":
             decisions[value] += 1
-            decided.add(sc["id"].rsplit("-decision", 1)[0])
+            # Reopening overwrites the decision with "reopened": pending again.
+            if value != "reopened": decided.add(sc["id"].rsplit("-decision", 1)[0])
         elif name.startswith("field_"):
             verdicts[name[6:]][value] += 1
 
