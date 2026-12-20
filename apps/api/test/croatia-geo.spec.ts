@@ -1,4 +1,4 @@
-import { fallbackCityGeo, normalizeCountyName, COUNTY_TO_REGION_SLUG } from "../src/common/croatia-geo";
+import { fallbackCityGeo, normalizeCountyName, COUNTY_TO_REGION_SLUG, lookupVenueGeo, lookupCityGeo, GEO_LOOKUP_TIMEOUT_MS } from "../src/common/croatia-geo";
 
 describe("croatia geo fallback", () => {
   it("maps Rijeka to Primorsko-goranska and Istra/Kvarner without network lookup", () => {
@@ -35,5 +35,46 @@ describe("croatia geo fallback", () => {
     expect(normalizeCountyName("Sibenik-Knin County")).toBe("Šibensko-kninska");
     expect(normalizeCountyName("Varaždinska županija")).toBe("Varaždinska");
     expect(normalizeCountyName("Osijek-Baranja County")).toBe("Osječko-baranjska");
+  });
+});
+
+describe("geocoding never holds a save hostage", () => {
+  const realFetch = global.fetch;
+  let signals: AbortSignal[];
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    signals = [];
+    delete process.env.GOOGLE_PLACES_API_KEY;
+    // A provider that accepts the connection and never answers, which is what
+    // a throttled or overloaded Nominatim looks like from the API.
+    global.fetch = jest.fn((_url: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      if (signal) {
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      }
+    })) as typeof fetch;
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    global.fetch = realFetch;
+  });
+
+  it("gives up on a venue lookup that does not answer and keeps the save going", async () => {
+    const result = lookupVenueGeo({ address: "Županijska 9", venueName: "Galerija Waldinger", cityName: "Osijek" });
+    // One timeout per query (address, then venue name).
+    await jest.advanceTimersByTimeAsync(GEO_LOOKUP_TIMEOUT_MS);
+    await jest.advanceTimersByTimeAsync(GEO_LOOKUP_TIMEOUT_MS);
+    await expect(result).resolves.toBeNull();
+    expect(signals).toHaveLength(2);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it("gives up on a city lookup that does not answer and falls back to the built-in table", async () => {
+    const result = lookupCityGeo("Belišće");
+    await jest.advanceTimersByTimeAsync(GEO_LOOKUP_TIMEOUT_MS);
+    await expect(result).resolves.toEqual(expect.objectContaining({ countyName: "Osječko-baranjska" }));
+    expect(signals).toHaveLength(1);
   });
 });
