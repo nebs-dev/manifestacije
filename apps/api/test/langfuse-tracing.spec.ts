@@ -1,11 +1,15 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { gunzipSync } from "node:zlib";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
+import { startActiveObservation } from "@langfuse/tracing";
+import { context, propagation, trace } from "@opentelemetry/api";
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import { Logger } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { flushLangfuse, initLangfuse, resetLangfuseForTests } from "../src/observability/langfuse";
 import { compareExtraction, sendExtractionFeedback } from "../src/observability/extraction-feedback";
+import { CONTENT_OBSERVATION_NAME, purgeExpiredContent } from "../src/observability/langfuse-content-retention";
 import { currentLangfuseTraceId, runWithRequestContext } from "../src/observability/request-context";
 
 jest.mock("@anthropic-ai/sdk", () => ({ __esModule: true, default: jest.fn() }));
@@ -31,7 +35,9 @@ async function fakeLangfuse(): Promise<{ baseUrl: string; received: Received[]; 
     if (req.headers["content-encoding"] === "gzip") raw = gunzipSync(raw);
     received.push({ path: req.url ?? "", body: raw.toString("utf8") });
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(req.url?.includes("ingestion") ? JSON.stringify({ successes: [], errors: [] }) : "{}");
+    res.end(req.url?.includes("ingestion") ? JSON.stringify({ successes: [], errors: [] })
+      : req.url?.startsWith("/api/public/v2/observations") ? JSON.stringify({ data: [], meta: {} })
+      : "{}");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
@@ -121,16 +127,30 @@ describe("AI extraction traces sent to Langfuse", () => {
     }
   });
 
-  it("records redacted text when LANGFUSE_CAPTURE_CONTENT=true and an admin on the capture list is parsing", async () => {
+  it("records redacted text, in a trace of its own, when LANGFUSE_CAPTURE_CONTENT=true and an admin on the capture list is parsing", async () => {
+    // The text goes into a separate content trace, which the API deletes after
+    // the retention period. The model call's own trace stays structure only:
+    // the editors' scores and the quality metrics live on it and outlast the text.
     const langfuse = await fakeLangfuse();
     try {
       configure(langfuse.baseUrl, true, CAPTURE_FOR_OPERATOR);
-      await runWithRequestContext("req-operator", () => extract(), { actor: OPERATOR });
+      expect((await purgeExpiredContent()).ok).toBe(true);
+      const result = await runWithRequestContext("req-operator", () => extract(), { actor: OPERATOR });
       await flushLangfuse();
 
+      const finished = spans.getFinishedSpans();
+      const generation = finished.find((span) => span.name === "event-extraction")!;
+      const content = finished.find((span) => span.name === CONTENT_OBSERVATION_NAME)!;
+      expect(content.spanContext().traceId).not.toBe(generation.spanContext().traceId);
+      expect(JSON.stringify(content.attributes)).toContain("Queen & ABBA Pod Svijećama");
+      expect(JSON.stringify(content.attributes)).toContain("Kino Urania");
+      expect(JSON.stringify(content.attributes)).toContain(generation.spanContext().traceId);
+      const structural = JSON.stringify(generation.attributes);
+      for (const free of ["Queen & ABBA", "Kino Urania", "Koncert 20.12."]) expect(structural).not.toContain(free);
+      expect(structural).toContain(content.spanContext().traceId);
+      expect(result.candidates[0]._ai).toMatchObject({ contentCaptured: true, contentTraceId: content.spanContext().traceId });
+
       const traces = exported();
-      expect(traces).toContain("Queen & ABBA Pod Svijećama");
-      expect(traces).toContain("Kino Urania");
 
       const everything = traces + langfuse.received.map((r) => r.body).join("\n");
       for (const leaked of [SCREENSHOT_BASE64.slice(0, 40), "Andrijana Horvat", "urednica@example.com", "091 234 5678", "abc123secret", "sk-ant-api03", "sk-lf-test-secret"]) {
@@ -193,6 +213,52 @@ describe("AI extraction traces sent to Langfuse", () => {
     }
   });
 
+  it("keeps the content trace apart even when the model call runs inside a request's trace", async () => {
+    // In production a request is already traced when the extractor runs. Had
+    // the content observation joined that trace, deleting it after the
+    // retention period would delete the model call's trace and its scores too.
+    const langfuse = await fakeLangfuse();
+    // A global context manager, as Sentry registers in production; Jest has none.
+    new NodeTracerProvider().register();
+    try {
+      configure(langfuse.baseUrl, true, CAPTURE_FOR_OPERATOR);
+      expect((await purgeExpiredContent()).ok).toBe(true);
+      const outerTraceId = await startActiveObservation("request", async (outer) => {
+        await extractAs(OPERATOR);
+        return outer.traceId;
+      });
+      await flushLangfuse();
+
+      const finished = spans.getFinishedSpans();
+      const generation = finished.find((span) => span.name === "event-extraction")!;
+      const content = finished.find((span) => span.name === CONTENT_OBSERVATION_NAME)!;
+      expect(generation.spanContext().traceId).toBe(outerTraceId);
+      expect(content.spanContext().traceId).not.toBe(outerTraceId);
+      expect(content.parentSpanContext).toBeUndefined();
+    } finally {
+      context.disable();
+      trace.disable();
+      propagation.disable();
+      await langfuse.close();
+    }
+  });
+
+  it("with content capture on, records no text until a deletion run has succeeded", async () => {
+    // Fail closed: text is only sent while the API is able to delete it again.
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl, true, CAPTURE_FOR_OPERATOR);
+      const result = await extractAs(OPERATOR);
+      await flushLangfuse();
+
+      expect(exported()).not.toContain("Queen & ABBA");
+      expect(spans.getFinishedSpans().map((span) => span.name)).not.toContain(CONTENT_OBSERVATION_NAME);
+      expect(result.candidates[0]._ai).toMatchObject({ contentCaptured: false });
+    } finally {
+      await langfuse.close();
+    }
+  });
+
   it("with content capture on, still records no text from an organizer's submission", async () => {
     // Capture is for the operators' own parsing. An organizer is an outside
     // user: their submission stays structure only, even if their user ID were
@@ -201,16 +267,19 @@ describe("AI extraction traces sent to Langfuse", () => {
     const langfuse = await fakeLangfuse();
     try {
       configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,12" });
+      expect((await purgeExpiredContent()).ok).toBe(true);
       const organizer = await extractAs({ userId: 12, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 78 } });
+      await flushLangfuse();
+      const organizerSpans = JSON.stringify(spans.getFinishedSpans().map((span) => ({ name: span.name, attributes: span.attributes })));
       const operator = await extractAs(OPERATOR);
       await flushLangfuse();
 
-      const [organizerSpan, operatorSpan] = spans.getFinishedSpans().map((span) => JSON.stringify(span.attributes));
-      expect(organizerSpan).toContain("organizer.submission");
-      expect(organizerSpan).not.toContain("Queen & ABBA");
-      expect(organizerSpan).not.toContain("Koncert 20.12.");
-      expect(organizerSpan).toContain("textChars");
-      expect(operatorSpan).toContain("Queen & ABBA");
+      expect(organizerSpans).toContain("organizer.submission");
+      expect(organizerSpans).not.toContain("Queen & ABBA");
+      expect(organizerSpans).not.toContain("Koncert 20.12.");
+      expect(organizerSpans).not.toContain(CONTENT_OBSERVATION_NAME);
+      expect(organizerSpans).toContain("textChars");
+      expect(exported()).toContain("Queen & ABBA");
       expect(organizer.candidates[0]._ai).toMatchObject({ contentCaptured: false });
       expect(operator.candidates[0]._ai).toMatchObject({ contentCaptured: true });
     } finally {
@@ -228,25 +297,30 @@ describe("AI extraction traces sent to Langfuse", () => {
     const langfuse = await fakeLangfuse();
     try {
       configure(langfuse.baseUrl, true, CAPTURE_FOR_OPERATOR);
+      // Deletion is working, so only who is parsing can keep the text out.
+      expect((await purgeExpiredContent()).ok).toBe(true);
       const result = await extractAs(actor, telemetry);
       await flushLangfuse();
 
       const traces = exported();
       expect(traces).not.toContain("Queen & ABBA");
       expect(traces).not.toContain("Koncert 20.12.");
+      expect(traces).not.toContain(CONTENT_OBSERVATION_NAME);
       expect(result.candidates[0]._ai).toMatchObject({ contentCaptured: false });
     } finally {
       await langfuse.close();
     }
   });
 
-  it("files source text in a dataset example only when the candidate's own trace captured content", async () => {
+  it("files no source text in a dataset example, even from a captured trace: it points at the content trace instead", async () => {
+    // Deleting a trace does not delete dataset items, so text copied into one
+    // would outlive the retention period.
     const langfuse = await fakeLangfuse();
     try {
       configure(langfuse.baseUrl, true, { LANGFUSE_CAPTURE_CONTENT: "true" });
       const ai = { title: "Božićni koncert Tamburaša", startsAt: "2027-01-05T20:00:00+01:00", city: "Osijek" };
       const feedback = compareExtraction({ ai, final: { ...ai, startsAt: "2026-12-05T20:00:00+01:00" }, decision: "approved_auto", sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek" });
-      sendExtractionFeedback({ feedback, ai: { traceId: "c".repeat(32), observationId: "d".repeat(16), contentCaptured: false }, ids: { eventSourceId: 78, candidateIndex: 0 }, sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek" });
+      sendExtractionFeedback({ feedback, ai: { traceId: "c".repeat(32), observationId: "d".repeat(16), contentCaptured: false }, ids: { eventSourceId: 78, candidateIndex: 0 } });
       await new Promise((resolve) => setImmediate(resolve));
       for (let i = 0; i < 20 && !langfuse.received.some((r) => r.path.includes("dataset-items")); i++) await new Promise((r) => setTimeout(r, 25));
 
@@ -255,12 +329,15 @@ describe("AI extraction traces sent to Langfuse", () => {
       expect(item?.body).not.toContain("Tamburaša");
       expect(item?.body).not.toContain("5. prosinca");
 
-      // The same correction from an operator's captured trace keeps the text, redacted.
-      sendExtractionFeedback({ feedback, ai: { traceId: "e".repeat(32), observationId: "f".repeat(16), contentCaptured: true }, ids: { eventSourceId: 79, candidateIndex: 0 }, sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek. urednica@example.com" });
+      // The same correction from an operator's captured trace: still no text,
+      // and the content trace it can be read from while it exists.
+      sendExtractionFeedback({ feedback, ai: { traceId: "e".repeat(32), observationId: "f".repeat(16), contentCaptured: true, contentTraceId: "1".repeat(32) }, ids: { eventSourceId: 79, candidateIndex: 0 } });
       for (let i = 0; i < 20 && langfuse.received.filter((r) => r.path.includes("dataset-items")).length < 2; i++) await new Promise((r) => setTimeout(r, 25));
       const captured = langfuse.received.filter((r) => r.path.includes("dataset-items")).find((r) => r.body.includes("e".repeat(32)));
-      expect(captured?.body).toContain("5. prosinca");
-      expect(captured?.body).toContain("Tamburaša");
+      expect(captured?.body).toContain("2026-12-05");
+      expect(captured?.body).toContain("1".repeat(32));
+      expect(captured?.body).not.toContain("5. prosinca");
+      expect(captured?.body).not.toContain("Tamburaša");
       expect(captured?.body).not.toContain("urednica@example.com");
     } finally {
       await langfuse.close();
@@ -293,7 +370,7 @@ describe("AI extraction traces sent to Langfuse", () => {
       configure(langfuse.baseUrl);
       const ai = { title: "Božićni koncert Tamburaša", startsAt: "2027-01-05T20:00:00+01:00", city: "Osijek" };
       const feedback = compareExtraction({ ai, final: { ...ai, startsAt: "2026-12-05T20:00:00+01:00" }, decision: "approved_auto", sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek" });
-      sendExtractionFeedback({ feedback, ai: { traceId: "a".repeat(32), observationId: "b".repeat(16) }, ids: { eventSourceId: 77, candidateIndex: 0, eventId: 9 }, sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek. urednica@example.com" });
+      sendExtractionFeedback({ feedback, ai: { traceId: "a".repeat(32), observationId: "b".repeat(16) }, ids: { eventSourceId: 77, candidateIndex: 0, eventId: 9 } });
       await new Promise((resolve) => setImmediate(resolve));
       await flushLangfuse();
       // Dataset creation is chained on a promise; give it a turn to send.

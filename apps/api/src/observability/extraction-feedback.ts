@@ -1,5 +1,5 @@
 import { langfuseCapturesContent, langfuseClient, trackLangfuseRequest } from "./langfuse";
-import { redactDeep, redactString } from "./redact";
+import { redactDeep } from "./redact";
 import { sourceDates, sourceTimes } from "../ai-parser/date-evidence";
 
 /**
@@ -247,13 +247,14 @@ export const CORRECTIONS_DATASET = "manifestacije-extraction-corrections";
 /** Compared fields whose values are free text rather than a fixed shape. */
 const FREE_TEXT_FIELDS = new Set<string>(["title", "venue"]);
 
-/** Where a candidate came from: its model call's Langfuse trace and generation. */
-/** `contentCaptured`: the trace was allowed free text. A candidate stored
- *  before this existed has none, and is treated as not captured. */
+/** Where a candidate came from: its model call's Langfuse trace and generation.
+ *  `contentCaptured`: the call's free text was captured, in the separate
+ *  content trace `contentTraceId`, deleted after the retention period. */
 export type AiTraceRef = {
   traceId: string;
   observationId?: string;
   contentCaptured?: boolean;
+  contentTraceId?: string;
   /** The candidate's place in the model's reply. Past candidates are dropped
    *  after the trace is written, so the stored position can differ. */
   candidateIndex?: number;
@@ -296,8 +297,6 @@ export function sendExtractionFeedback(input: {
   /** The detail-page call's trace, for fields it supplied. */
   aiEnrich?: AiTraceRef;
   ids: { eventSourceId: number; candidateIndex: number; eventId?: number };
-  /** Only for text sources. Screenshots are never sent. */
-  sourceText?: string;
 }): void {
   try {
     const client = langfuseClient();
@@ -316,23 +315,23 @@ export function sendExtractionFeedback(input: {
       client.score.create({ traceId: target.traceId, observationId: target.observationId, id: `${feedbackKey(target, input.ids.candidateIndex)}-${field}`, name: `field_${field}`, value: value.verdict, dataType: "CATEGORICAL" });
     }
     if (feedback.confirmedErrors.length) {
-      // Text only from a trace that was itself allowed it: never an
-      // organizer's submission, and never a trace from before the flag.
-      const capture = langfuseCapturesContent() && ai.contentCaptured === true;
-      // Title and venue are the candidate's own wording; without content
-      // capture the example keeps their verdicts (in metadata) but not the words.
-      const value = (field: string, v: unknown) => (capture || !FREE_TEXT_FIELDS.has(field) ? v ?? null : null);
+      // No free text, ever: deleting a trace does not delete dataset items, so
+      // text here would outlive the retention period. Title and venue keep
+      // their verdicts (in metadata) but not the words. A captured call's
+      // text stays readable in its content trace until that is deleted.
+      const contentTraceId = langfuseCapturesContent() && ai.contentCaptured === true ? ai.contentTraceId : undefined;
+      const value = (field: string, v: unknown) => (!FREE_TEXT_FIELDS.has(field) ? v ?? null : null);
       const expected = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, value(k, v?.final)]));
       const actual = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, value(k, v?.ai)]));
       const verdicts = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, v?.verdict]));
       trackLangfuseRequest(ensureDataset(client).then(() => client.dataset.createItem({
         datasetName: CORRECTIONS_DATASET,
         id: key,
-        input: !capture
-          ? { sourceText: null, note: "content capture is off: read the source locally by eventSourceId", eventSourceId: input.ids.eventSourceId }
-          : input.sourceText ? { sourceText: redactString(input.sourceText, 12_000) } : { sourceText: null, note: "screenshot source: open the trace" },
+        input: contentTraceId
+          ? { sourceText: null, note: "the source text is in the content trace until it is deleted after the retention period", contentTraceId, eventSourceId: input.ids.eventSourceId }
+          : { sourceText: null, note: "read the source locally by eventSourceId", eventSourceId: input.ids.eventSourceId },
         expectedOutput: redactDeep(expected),
-        metadata: redactDeep({ modelOutput: actual, verdicts, confirmedErrors: feedback.confirmedErrors, contentCaptured: capture, ...input.ids }),
+        metadata: redactDeep({ modelOutput: actual, verdicts, confirmedErrors: feedback.confirmedErrors, contentCaptured: Boolean(contentTraceId), ...input.ids }),
         sourceTraceId: ai.traceId,
         sourceObservationId: ai.observationId,
       })));

@@ -108,17 +108,36 @@ export function contentCaptureUserIds(): ReadonlySet<number> {
 }
 
 /**
+ * Deletion runs hourly (langfuse-content-retention.ts). Without a run that
+ * cleared everything due for this long, captured text could outlive its
+ * retention period unnoticed, so capture stops until one succeeds.
+ */
+export const CONTENT_PURGE_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+let lastContentPurge: Date | undefined;
+
+/** A deletion run cleared every content trace that was due. */
+export function recordContentPurge(at: Date): void {
+  lastContentPurge = at;
+}
+
+/** Whether such a run succeeded recently enough for capture to stay on. */
+export function contentPurgeFresh(now: Date = new Date()): boolean {
+  return lastContentPurge !== undefined && now.getTime() - lastContentPurge.getTime() <= CONTENT_PURGE_MAX_AGE_MS;
+}
+
+/**
  * Whether this model call may carry free text. All of: the flag is on, the
  * signed-in user (recorded by JwtAuthGuard from the database, never from a
- * header) is an ADMIN, their ID is on the list, and the text did not come
- * from an organizer. So an organizer's submission is never captured, not
- * even when an operator re-parses it; neither is a scheduled run with no
- * user behind it. What the operation is called plays no part: a renamed or
- * new operation cannot widen capture.
+ * header) is an ADMIN, their ID is on the list, the text did not come from an
+ * organizer, and deletion of old text is working. So an organizer's
+ * submission is never captured, not even when an operator re-parses it;
+ * neither is a scheduled run with no user behind it. What the operation is
+ * called plays no part: a renamed or new operation cannot widen capture.
  */
-export function capturesContentFor(actor: { userId: number; role: string } | undefined, organizerContent = false): boolean {
+export function capturesContentFor(actor: { userId: number; role: string } | undefined, organizerContent = false, now: Date = new Date()): boolean {
   if (!langfuseCapturesContent() || organizerContent || !actor) return false;
-  return actor.role === "ADMIN" && contentCaptureUserIds().has(actor.userId);
+  if (actor.role !== "ADMIN" || !contentCaptureUserIds().has(actor.userId)) return false;
+  return contentPurgeFresh(now);
 }
 
 /** Scores and dataset items; undefined when Langfuse is off. */
@@ -153,6 +172,7 @@ export async function resetLangfuseForTests() {
   processor = undefined;
   client = undefined;
   misconfigured = false;
+  lastContentPurge = undefined;
   await Promise.allSettled([stoppingClient?.shutdown(), stoppingProcessor?.shutdown()]);
 }
 

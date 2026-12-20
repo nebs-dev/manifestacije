@@ -228,7 +228,7 @@ runs after an event is saved.
 or host:
 
 ```json
-"observability": { "errorTracking": "on", "aiTracing": "on", "aiContentCapture": false }
+"observability": { "errorTracking": "on", "aiTracing": "on", "aiContentCapture": false, "aiContentPurge": "ok" }
 ```
 
 - `on` means the SDK started with a usable configuration. It is **not** proof
@@ -237,7 +237,11 @@ or host:
 - `misconfigured`: `SENTRY_DSN` is set but the SDK rejected it, or only one
   of the two Langfuse keys is set, or Langfuse refused its keys or
   `LANGFUSE_BASE_URL` (the API logs which, by variable name only).
-- `aiContentCapture` must stay `false` in production.
+- `aiContentCapture` is the `LANGFUSE_CAPTURE_CONTENT` flag. It stays
+  `false` in production until content capture is approved.
+- `aiContentPurge`: `ok` when the hourly deletion of old captured text last
+  succeeded within three hours; `stale` holds capture back (even with the flag
+  on) until a run succeeds; `off` without Langfuse.
 
 The same response carries the monitored-source scheduler, aggregates only:
 
@@ -285,6 +289,7 @@ Off unless both keys are set. Set them on **Railway only**:
 | `LANGFUSE_TRACING_ENVIRONMENT` | optional, e.g. `production` (defaults to the Railway environment name) |
 | `LANGFUSE_CAPTURE_CONTENT` | leave unset. `true` adds free text, see below |
 | `LANGFUSE_CAPTURE_CONTENT_USER_IDS` | leave unset. The admins whose parsing may carry text, as user IDs (`12,15`) |
+| `LANGFUSE_CONTENT_RETENTION_DAYS` | optional. Days captured text is kept before the API deletes it: 1 to 14, default 7 |
 
 **By default no free text is sent.** A trace carries the input's length and
 the source's site (origin only, no path), the image type and approximate
@@ -299,8 +304,33 @@ candidate's title, description, venue, address, quotes and warning texts.
 removes API keys, authorization headers, cookies, e-mail addresses, phone
 numbers, contact lines such as `Kontakt osoba: …` and URL query strings, but
 **a person's name elsewhere in the text is not detected** (it cannot be told
-from a performer's name). Turn it on only for a debugging window you accept
-that for.
+from a performer's name).
+
+**Where the text goes, and when it is deleted.** The text is never put on the
+model call's own trace. It goes into a separate *content trace* (one
+`event-extraction-content` observation, named `<operation>.content`), linked
+both ways by ID (`contentTraceId` on the call, `extractionTraceId` on the
+content). Langfuse's free plan has no retention setting (its 30-day window
+hides older data, it does not delete it), so the API deletes it itself:
+`LangfuseContentRetentionService` runs at start-up and every hour, lists the
+content observations that started more than `LANGFUSE_CONTENT_RETENTION_DAYS`
+ago, and deletes their traces (`DELETE /api/public/traces`, at most two
+batches of 1000 a run: 48 a day against Hobby's 50). With capture on and
+nothing due, a run deletes an ID no trace has, which proves the key may still
+delete. Langfuse completes a
+deletion within about 15 minutes, so text lives at most the retention period
+plus about 75 minutes. The call's own trace, with the editors' scores and the
+quality metrics, is never deleted.
+
+Capture fails closed: with the flag on, text is sent only while a deletion run
+that cleared everything due succeeded within the last three hours. A failed
+run (a key without delete rights, Langfuse down, a 429, a backlog bigger than
+one run) is reported to Sentry as `langfuse.content_purge`, and capture stays
+off until a run succeeds. Runs continue with the flag off, so text captured
+before it was turned off is still deleted. `LANGFUSE_SECRET_KEY` must
+therefore belong to a key that may delete traces ("Full access"). The key on
+Railway on 2026-12-20 could list but not delete (`403 traces:delete`); with it,
+capture would never start.
 
 Even with the flag on, a model call carries text only when all of these hold:
 - the signed-in user is an `ADMIN`. `JwtAuthGuard` records the user's ID and
@@ -315,10 +345,11 @@ Even with the flag on, a model call carries text only when all of these hold:
 What the operation is called plays no part, so a renamed or new operation
 cannot widen capture. A scheduled monitored-source run has no user behind it
 and is never captured; an admin's own "check now" of a monitored source is.
-To revoke one person, remove their ID and redeploy. Each candidate remembers whether its
-trace captured text (`_ai.contentCaptured`), and editor feedback copies source
-text into the corrections dataset only from such a trace. Candidates parsed
-before this rule have no flag and are treated as not captured.
+To revoke one person, remove their ID and redeploy. Each candidate remembers
+whether its call was captured (`_ai.contentCaptured`, `_ai.contentTraceId`).
+The corrections dataset never holds free text, captured or not, because
+deleting a trace does not delete dataset items: an example from a captured call
+points at its content trace, readable until it is deleted.
 
 Never sent, whatever the setting: screenshots and their base64 (media upload
 is off), API keys, authorization headers and cookies.

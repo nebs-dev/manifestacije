@@ -1142,7 +1142,7 @@ export class AdminService {
       { organizerId, status: publish ? EventStatus.PUBLISHED : EventStatus.PENDING_REVIEW, sourceType: "URL_SUBMISSION", createdByUserId }, db
     );
 
-    let feedback: { feedback: ExtractionFeedback; ai?: AiTraceRef; aiEnrich?: AiTraceRef; sourceText?: string } | undefined;
+    let feedback: { feedback: ExtractionFeedback; ai?: AiTraceRef; aiEnrich?: AiTraceRef } | undefined;
     if (isBatchFormat) {
       const result = parsedJson as ParsedSourceResult;
       const primaryCategory = categoryIds?.length ? category?.slug ?? candidate.category : candidate.category;
@@ -1169,7 +1169,6 @@ export class AdminService {
           }),
           ai: originalCandidate._ai,
           aiEnrich: originalCandidate._aiEnrich,
-          sourceText,
         };
       } catch { feedback = undefined; }
       const updatedCandidates = result.candidates.map((c, i) =>

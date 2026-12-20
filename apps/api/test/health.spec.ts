@@ -64,7 +64,7 @@ describe("HealthController", () => {
       initSentry();
       initLangfuse(new InMemorySpanExporter());
       initPosthog();
-      expect((await controller.health()).observability).toEqual({ errorTracking: "off", aiTracing: "off", aiContentCapture: false, productAnalytics: "off" });
+      expect((await controller.health()).observability).toEqual({ errorTracking: "off", aiTracing: "off", aiContentCapture: false, aiContentPurge: "off", productAnalytics: "off" });
     });
 
     it("reports both integrations on without exposing any key, DSN or host", async () => {
@@ -77,7 +77,8 @@ describe("HealthController", () => {
       initLangfuse(new InMemorySpanExporter());
       initPosthog();
       const result = await controller.health();
-      expect(result.observability).toEqual({ errorTracking: "on", aiTracing: "on", aiContentCapture: false, productAnalytics: "on" });
+      // No deletion run has happened yet, so capture could not start even if it were on.
+      expect(result.observability).toEqual({ errorTracking: "on", aiTracing: "on", aiContentCapture: false, aiContentPurge: "stale", productAnalytics: "on" });
       expect(JSON.stringify(result)).not.toMatch(/publickey|127\.0\.0\.1|pk-lf|sk-lf|phc_/);
     });
 

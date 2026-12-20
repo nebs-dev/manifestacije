@@ -1,6 +1,8 @@
+import { ROOT_CONTEXT, context } from "@opentelemetry/api";
 import { propagateAttributes, startObservation } from "@langfuse/tracing";
-import type { LangfuseGeneration } from "@langfuse/tracing";
+import type { LangfuseGeneration, LangfuseSpan } from "@langfuse/tracing";
 import { capturesContentFor, langfuseEnabled } from "./langfuse";
+import { CONTENT_OBSERVATION_NAME } from "./langfuse-content-retention";
 import { redactDeep, redactString } from "./redact";
 import { currentRequestContext, currentRequestId, setLangfuseTraceId } from "./request-context";
 
@@ -80,8 +82,10 @@ export type ExtractionTraceEnd = {
 export type ExtractionTrace = {
   traceId?: string;
   observationId?: string;
-  /** Whether this trace carries free text; feedback copies text only from one that does. */
+  /** Whether this call's free text was captured, in the content trace below. */
   contentCaptured?: boolean;
+  /** The separate trace holding that text, deleted after the retention period. */
+  contentTraceId?: string;
   succeeded(result: ExtractionTraceEnd): void;
   failed(reason: string, details?: { rawOutput?: string; usage?: ProviderUsage; providerStatus?: number }): void;
 };
@@ -123,6 +127,19 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     const posthogSessionId = currentRequestContext()?.posthogSessionId;
     const ids = { ...cleanIds(start.telemetry?.ids), ...(posthogSessionId ? { posthogSessionId } : {}) };
     const capture = capturesContentFor(currentRequestContext()?.actor, start.telemetry?.organizerContent === true);
+    // Captured text goes into a trace of its own, started from the root
+    // context so it is not part of this request's trace. The API deletes it
+    // after the retention period; the model call's trace below stays
+    // structure only, and keeps the editors' scores after the text is gone.
+    const content: LangfuseSpan | undefined = capture
+      ? context.with(ROOT_CONTEXT, () => propagateAttributes(
+        { traceName: `${operation}.content`, tags: ["event-extraction-content", operation] },
+        () => startObservation(CONTENT_OBSERVATION_NAME, {
+          input: { text: redactString(start.promptText, 12_000), sourceUrl: bareUrl(start.sourceUrl) },
+          metadata: { operation, inputKind: start.inputKind, requestId },
+        }),
+      ))
+      : undefined;
     const generation: LangfuseGeneration = propagateAttributes(
       {
         traceName: operation,
@@ -140,16 +157,16 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
           input: {
             // Images are described, never sent: no screenshot or base64 leaves for monitoring.
             images: start.images.map((image) => ({ mediaType: image.mediaType, approxBytes: Math.round((image.base64.length * 3) / 4) })),
-            ...(capture
-              ? { text: redactString(start.promptText, 12_000), sourceUrl: bareUrl(start.sourceUrl) }
-              : { textChars: start.promptText.length, sourceOrigin: urlOrigin(start.sourceUrl) }),
+            textChars: start.promptText.length,
+            sourceOrigin: urlOrigin(start.sourceUrl),
           },
-          metadata: { operation, inputKind: start.inputKind, provider: "anthropic", promptVersion: start.promptVersion, requestId, contentCaptured: capture, ...ids },
+          metadata: { operation, inputKind: start.inputKind, provider: "anthropic", promptVersion: start.promptVersion, requestId, contentCaptured: capture, ...(content ? { contentTraceId: content.traceId } : {}), ...ids },
         },
         { asType: "generation" },
       ),
     );
     setLangfuseTraceId(generation.traceId);
+    content?.update({ metadata: { extractionTraceId: generation.traceId, extractionObservationId: generation.id } });
     const usageDetails = (usage?: ProviderUsage) => usage ? {
       input: usage.input_tokens ?? 0,
       output: usage.output_tokens ?? 0,
@@ -164,15 +181,14 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
       traceId: generation.traceId,
       observationId: generation.id,
       contentCaptured: capture,
+      ...(content ? { contentTraceId: content.traceId } : {}),
       succeeded(result) {
         reportUsage(result.usage, replyOf(result));
         try {
           const warnings = result.candidates.flatMap((c) => (Array.isArray(c.warnings) ? c.warnings as string[] : []));
           const missing = result.candidates.flatMap((c) => (Array.isArray(c.missingFields) ? c.missingFields as string[] : []));
           generation.update({
-            output: capture
-              ? { raw: redactString(result.rawOutput, 20_000), candidates: redactDeep(result.candidates.map(trackedFields)) }
-              : { rawChars: result.rawOutput.length, candidates: result.candidates.map((c, i) => structuredFields(c, result.modelCandidates?.[i])) },
+            output: { rawChars: result.rawOutput.length, candidates: result.candidates.map((c, i) => structuredFields(c, result.modelCandidates?.[i])) },
             usageDetails: usageDetails(result.usage),
             costDetails: cost(result.usage),
             level: result.parseMode === "strict" && !result.structuredOutputFallback ? "DEFAULT" : "WARNING",
@@ -193,6 +209,8 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
             },
           });
           generation.end();
+          content?.update({ output: { raw: redactString(result.rawOutput, 20_000), candidates: redactDeep(result.candidates.map(trackedFields)) } });
+          content?.end();
         } catch { /* tracing never fails the extraction */ }
       },
       failed(reason, details) {
@@ -200,7 +218,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
         try {
           generation.update({
             output: details?.rawOutput === undefined ? undefined
-              : capture ? { raw: redactString(details.rawOutput, 20_000) } : { rawChars: details.rawOutput.length },
+              : { rawChars: details.rawOutput.length },
             usageDetails: usageDetails(details?.usage),
             costDetails: cost(details?.usage),
             level: "ERROR",
@@ -208,6 +226,8 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
             metadata: { providerStatus: details?.providerStatus },
           });
           generation.end();
+          content?.update({ output: details?.rawOutput === undefined ? undefined : { raw: redactString(details.rawOutput, 20_000) }, level: "ERROR", statusMessage: reason });
+          content?.end();
         } catch { /* tracing never fails the extraction */ }
       },
     };

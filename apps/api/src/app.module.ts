@@ -33,6 +33,7 @@ import { MonitoredSourcesService, schedulerLastTick } from "./monitored-sources/
 import { NotificationsService } from "./admin/notifications.service";
 import { NotificationsController } from "./admin/notifications.controller";
 import { langfuseCapturesContent, langfuseState } from "./observability/langfuse";
+import { LangfuseContentRetentionService, contentPurgeState } from "./observability/langfuse-content-retention";
 import { sentryState } from "./observability/sentry";
 import { posthogState } from "./observability/posthog";
 import { WorkflowEventsInterceptor } from "./observability/workflow-events";
@@ -111,6 +112,8 @@ export class HealthController {
         errorTracking: sentryState(),
         aiTracing: langfuseState(),
         aiContentCapture: langfuseCapturesContent(),
+        // Whether old captured text is being deleted: "stale" holds capture back.
+        aiContentPurge: contentPurgeState(),
         productAnalytics: posthogState(),
       },
     };
@@ -151,7 +154,8 @@ export class HealthController {
     EmailTrackingService,
     ResendContactsService,
     OrganizerClaimService,
-    MonitoredSourcesService
+    MonitoredSourcesService,
+    LangfuseContentRetentionService
   ]
 })
 export class AppModule {}
