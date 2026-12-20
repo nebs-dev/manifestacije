@@ -127,19 +127,32 @@ Errors on both apps, plus sampled performance tracing on the API only, on the
 free Developer plan. Profiling and session replay are off, and the web app does
 not trace. With no DSN set, nothing is initialised and nothing is sent.
 
-API tracing (`sampleTrace` in `apps/api/src/observability/sentry.ts`) keeps
-every editor's write (POST, PUT, PATCH, DELETE under `/api/admin/` and
-`/api/organizer/`, except the duplicate check that fires while a form is
-edited), samples every other request at `SENTRY_TRACES_SAMPLE_RATE` (default
-`0.05`), so a write anyone can send unauthenticated cannot spend the span
-quota, and never traces `/api/health`,
-`/api/auth/*`, preflights or outgoing calls made outside a request. A
-`sentry-trace` header sent by a caller is ignored, so no client can raise the
-rate. Each trace shows where a request spent its time: the handler, each
-Prisma query and each outgoing call (Resend, geocoding, cache revalidation).
-`scrubSpan` cuts every query string, drops SQL text, headers, bodies, user
-agent and client address, and redacts every remaining string as error events
-are.
+API tracing (`sampleTrace` in `apps/api/src/observability/sentry.ts`):
+- **Traced in full:** every editor's write, meaning POST, PUT, PATCH and
+  DELETE under `/api/admin/` and `/api/organizer/`, when the request carries a
+  session token this API signed. The duplicate check that fires while a form
+  is edited is excluded.
+- **Sampled** at `SENTRY_TRACES_SAMPLE_RATE` (default `0.05`): every other
+  request, including such a write without a valid token. The sampler runs
+  before the guard, so an unauthenticated write cannot spend the span quota.
+- **Never traced:** `/api/health`, `/api/auth/*`, preflights, and outgoing
+  calls made outside a request.
+
+The sampler draws its own random number and hands the SDK a decided 0 or 1.
+A caller's `sentry-trace` header and `baggage` (`sentry-sample_rand`) are
+therefore ignored, and no client can raise the rate.
+
+Each trace shows where a request spent its time: the handler, each Prisma
+query, and each outgoing call (Resend, geocoding, cache revalidation). An
+incoming request is named by its route template (`GET /api/public/events/:slug`,
+set by `RouteTemplateInterceptor`), never by its raw path, because an event's
+slug can carry a name.
+
+`scrubSpan`:
+- drops an incoming request's raw path (`url.path`, `url.full`, `http.target`);
+- cuts every query string;
+- drops SQL text, headers, bodies, the user agent and the client address;
+- redacts every remaining string, as error events are.
 
 What is reported:
 
@@ -235,8 +248,11 @@ The same response carries the monitored-source scheduler, aggregates only:
 `lastTickAt` is when the five-minute cron last fired in this process (`null`
 until the first tick after a start). The cron logs only when a source is due,
 so a `lastTickAt` more than five minutes old is the only sign of a stopped
-scheduler; a `nextCheckAt` in the past with a recent `lastTickAt` means a due
-source is not being picked up.
+scheduler. A `nextCheckAt` in the past only means work is due: the next tick
+(within five minutes) picks it up, and a check already running keeps its
+source's `nextCheckAt` until it finishes. Only when `nextCheckAt` is still in
+the past after a later tick, more than ten minutes on, was a due source
+missed.
 
 Delivery is proven only by an event arriving:
 

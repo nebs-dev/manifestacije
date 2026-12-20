@@ -36,10 +36,11 @@ import { langfuseCapturesContent, langfuseState } from "./observability/langfuse
 import { sentryState } from "./observability/sentry";
 import { posthogState } from "./observability/posthog";
 import { WorkflowEventsInterceptor } from "./observability/workflow-events";
+import { DEV_JWT_SECRET, jwtSecret as readJwtSecret } from "./auth/jwt-secret";
 import { APP_INTERCEPTOR } from "@nestjs/core";
 
-const jwtSecret = process.env.JWT_SECRET || "dev-secret-change-me";
-if (process.env.NODE_ENV === "production" && jwtSecret === "dev-secret-change-me") {
+const jwtSecret = readJwtSecret();
+if (process.env.NODE_ENV === "production" && jwtSecret === DEV_JWT_SECRET) {
   throw new Error("JWT_SECRET must be set to a non-default value in production");
 }
 

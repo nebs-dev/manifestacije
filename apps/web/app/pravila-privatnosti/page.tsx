@@ -69,7 +69,8 @@ export default function PravilaPrivatnostiPage() {
           <p>
             Da bismo pronašli spore dijelove sustava, poslužitelj Sentryju šalje i mjerenja trajanja
             za sve izmjene koje unose organizatori i administratori te za mali uzorak ostalih
-            zahtjeva: putanju zahtjeva, status, trajanje te trajanje
+            zahtjeva: predložak putanje zahtjeva (bez identifikatora i naziva iz adrese), status,
+            trajanje te trajanje
             pojedinih upita bazi i poziva vanjskim servisima. Ta mjerenja ne sadrže upisani sadržaj,
             parametre iz adrese, IP adresu ni podatke o pregledniku.
           </p>

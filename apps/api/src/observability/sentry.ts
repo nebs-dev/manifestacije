@@ -1,5 +1,7 @@
 import * as Sentry from "@sentry/nestjs";
 import type { ErrorEvent } from "@sentry/nestjs";
+import { JwtService } from "@nestjs/jwt";
+import { jwtSecret } from "../auth/jwt-secret";
 import { redactDeep, redactString } from "./redact";
 
 type InitOptions = NonNullable<Parameters<typeof Sentry.init>[0]>;
@@ -37,7 +39,7 @@ export function initSentry(): boolean {
     },
     includeLocalVariables: false,
     maxBreadcrumbs: 30,
-    tracesSampler: (context) => sampleTrace(context, readSampleRate(process.env.SENTRY_TRACES_SAMPLE_RATE)),
+    tracesSampler: (context) => sampleLocally(sampleTrace(context, readSampleRate(process.env.SENTRY_TRACES_SAMPLE_RATE))),
     beforeSendSpan: scrubSpan,
     beforeSend: scrubEvent,
     beforeBreadcrumb: (breadcrumb) => (breadcrumb.message ? { ...breadcrumb, message: redactString(breadcrumb.message) } : breadcrumb),
@@ -107,13 +109,45 @@ export function sampleTrace(context: Pick<SamplingContext, "name" | "normalizedR
   const pathname = path.replace(/^https?:\/\/[^/]+/, "").split("?")[0];
   if (!pathname.startsWith("/api/")) return 0;
   if (pathname.startsWith("/api/health") || pathname.startsWith("/api/auth/") || method === "OPTIONS" || method === "HEAD") return 0;
-  const editorsWrite = method !== "GET" && /^\/api\/(admin|organizer)\//.test(pathname) && !/\/duplicates\/check$/.test(pathname);
+  const editorsWrite = method !== "GET" && /^\/api\/(admin|organizer)\//.test(pathname) && !/\/duplicates\/check$/.test(pathname)
+    && hasSignedSession(context.normalizedRequest?.headers);
   return editorsWrite ? 1 : readRate;
+}
+
+/**
+ * Whether the request carries a session token this API signed and that has
+ * not expired. The sampler runs before the guard, so without this an
+ * unauthenticated write to an editor's route would be traced in full and only
+ * then refused. Signature only: access is still the guard's decision.
+ */
+function hasSignedSession(headers: Record<string, string | string[] | undefined> | undefined): boolean {
+  const auth = headers?.authorization ?? headers?.Authorization;
+  if (typeof auth !== "string" || !auth.startsWith("Bearer ")) return false;
+  try {
+    const payload = new JwtService({ secret: jwtSecret() }).verify<{ scope?: string }>(auth.slice(7));
+    return !payload.scope;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Turns a rate into the decision itself, drawn here. Returned as 0 or 1, the
+ * SDK has nothing left to compare: given a fraction, it compares it with a
+ * random value it takes from the caller's `baggage` header when there is one
+ * (`sentry-sample_rand`), so any client could have a read traced at will.
+ */
+export function sampleLocally(rate: number, random: () => number = Math.random): 0 | 1 {
+  if (rate >= 1) return 1;
+  if (rate <= 0) return 0;
+  return random() < rate ? 1 : 0;
 }
 
 /** Span attributes that may carry a query string, a body, a header, a user or SQL. */
 const DROPPED_SPAN_ATTRIBUTE = /(^|\.)(query|body|header|headers|cookie|cookies|user|username|email|statement|db\.query\.text|url\.query|request\.body|response\.body|user_agent|client_ip)($|\.)|^(client\.address|network\.peer\.address|user_agent\.original)$/i;
 const URL_ATTRIBUTE = /(^|\.)(url|target|route|path|full)$/i;
+/** The raw request path, in every attribute the HTTP instrumentation may put it. */
+const RAW_PATH_ATTRIBUTE = /^(url\.full|url\.path|http\.target|http\.url)$/;
 
 /**
  * Last pass over every span before it leaves: a span keeps its timing, route
@@ -124,13 +158,27 @@ const URL_ATTRIBUTE = /(^|\.)(url|target|route|path|full)$/i;
  */
 export function scrubSpan(span: StreamedSpanJSON): StreamedSpanJSON {
   const stripQuery = (value: string) => value.replace(/\?[^\s#]*/g, "");
+  const attributeValue = (raw: unknown) => (raw && typeof raw === "object" && "value" in raw ? (raw as { value: unknown }).value : raw);
+  const kind = attributeValue(span.attributes?.["sentry.kind"]);
+  const op = attributeValue(span.attributes?.["sentry.op"]);
+  const incoming = kind === "server" || op === "http.server";
+  const route = attributeValue(span.attributes?.["http.route"]);
+  const method = attributeValue(span.attributes?.["http.request.method"]);
   const attributes: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(span.attributes ?? {})) {
     if (DROPPED_SPAN_ATTRIBUTE.test(key)) continue;
-    const value = raw && typeof raw === "object" && "value" in (raw as object) ? (raw as { value: unknown }).value : raw;
+    // An incoming request keeps its route template, never its raw path: an
+    // event's slug in the path can carry a performer's or organizer's name.
+    if (incoming && RAW_PATH_ATTRIBUTE.test(key)) continue;
+    const value = attributeValue(raw);
     if (typeof value !== "string") { attributes[key] = raw; continue; }
     const cleaned = redactString(URL_ATTRIBUTE.test(key) ? stripQuery(value) : value, 500);
-    attributes[key] = raw && typeof raw === "object" && "value" in (raw as object) ? { ...(raw as object), value: cleaned } : cleaned;
+    attributes[key] = value !== raw ? { ...(raw as object), value: cleaned } : cleaned;
   }
-  return { ...span, name: redactString(stripQuery(span.name), 300), attributes: attributes as StreamedSpanJSON["attributes"] };
+  // A request that reached no route (a 404, a body rejected before routing)
+  // has no template: its name keeps only the method rather than the raw path.
+  const name = incoming && span.name.includes("/") && typeof route !== "string"
+    ? (typeof method === "string" ? method : span.name.split(" ")[0])
+    : span.name;
+  return { ...span, name: redactString(stripQuery(name), 300), attributes: attributes as StreamedSpanJSON["attributes"] };
 }
