@@ -251,7 +251,7 @@ Drive: `My Drive/AI Workspace/Manifestacije/observability/weekly/<date>.md`
 and `…/observability/latest.md`.
 
 - It runs in its own worktree of `chore/observability-workflow`,
-  `/Users/nebs/Documents/Code/manifestacije-observability`, so whatever branch
+  `manifestacije-observability` beside the main checkout, so whatever branch
   the main checkout is on, `obs.py` and the skills are there. Create it with
   `git worktree add ../manifestacije-observability chore/observability-workflow`
   from the main checkout; `git -C ../manifestacije-observability pull` picks
