@@ -92,3 +92,44 @@ test("the form refuses an incomplete schedule instead of saving a broken event",
   await expect(page.getByText(/Neispravan raspored|vrijeme/i).first()).toBeVisible();
   await expect(page).toHaveURL(/\/organizer\/events\/new/);
 });
+
+test("the form stays locked while the event is being saved, so no late edit is lost", async ({ organizerPage: page, organizerApi }) => {
+  // Production: a save took 14.5 s and the organizer changed a field 8 s in;
+  // the change never reached the server. The request is held here, not
+  // stubbed: once the lock is checked it goes to the real API unchanged.
+  const title = unique("E2E zaključan obrazac");
+  await stubGeocoder(page);
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  let held!: () => void;
+  const saving = new Promise<void>((resolve) => { held = resolve; });
+  await page.route("**/api/organizer/events", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    held();
+    await released;
+    await route.continue();
+  });
+
+  await page.goto("/organizer/events/new");
+  const titleField = page.getByPlaceholder("npr. Jazz večer u Galeriji");
+  await titleField.fill(title);
+  await page.locator("#event-form input[type='date']").first().fill(futureDate(30).iso);
+  await page.locator("#event-form input[type='time']").first().fill("19:00");
+  await page.getByPlaceholder("npr. Galerija Waldinger").fill("Galerija Waldinger");
+  await pickLocation(page, "Trg Ante Starčevića", /Trg Ante Starčevića 1/);
+  const category = page.getByRole("checkbox", { name: "Glazba" });
+  await category.check();
+
+  await page.getByRole("button", { name: "Pošalji na pregled" }).click();
+  await confirmDuplicateIfOffered(page);
+  await saving;
+
+  await expect(titleField).toBeDisabled();
+  await expect(category).toBeDisabled();
+  await expect(page.locator("#event-form input[type='date']").first()).toBeDisabled();
+
+  release();
+  await expect(page).toHaveURL(/\/organizer\/events$/);
+  const events = (await (await organizerApi.get("/api/organizer/events")).json()) as { title: string }[];
+  expect(events.some((event) => event.title === title)).toBe(true);
+});
