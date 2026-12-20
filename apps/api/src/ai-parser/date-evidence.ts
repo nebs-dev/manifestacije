@@ -137,7 +137,8 @@ export function sourceTimes(text: string): string[] {
   const masked = dateless.replace(meridiem, " ");
   // "od 10 do 18 sati", "10-18 h": the hour word belongs to both numbers.
   // Read first, so the opening hour comes before the closing one.
-  const hourRange = new RegExp(`\\b([01]?\\d|2[0-3])\\s*${RANGE}\\s*([01]?\\d|2[0-3])\\s*(?:h|sati|sat)\\b`, "gi");
+  // Not after ":", "." or ",": the minutes of "10:00 do 18 sati" are not an hour.
+  const hourRange = new RegExp(`(?<![\\w:.,])([01]?\\d|2[0-3])\\s*${RANGE}\\s*([01]?\\d|2[0-3])\\s*(?:h|sati|sat)\\b`, "gi");
   for (const match of masked.matchAll(hourRange)) times.push(`${match[1].padStart(2, "0")}:00`);
   const pattern = /\b([01]?\d|2[0-3])(?:(:|\.|,)([0-5]\d)(\s*(?:h|sati|sat))?|\s*(h|sati|sat))\b/gi;
   for (const match of masked.matchAll(pattern)) {
@@ -148,7 +149,7 @@ export function sourceTimes(text: string): string[] {
       const after = masked.slice(match.index! + match[0].length);
       if (!/(?:\bu|\bod|\bdo|pocetkom|vrijeme\s*:)\s*$/.test(before)) continue;
       // "od 12,50 EUR", "od 10,00 do 15,00 kn": prices read the same way.
-      if (/^\s*(?:(?:do|[-–—])\s*\d{1,4}(?:,\d{1,2})?\s*)?(?:eur\b|€|kn\b|kuna|hrk\b)/.test(after)) continue;
+      if (/^\s*(?:(?:do|[-–—])\s*\d{1,4}(?:,\d{1,2})?\s*)?(?:eur(?:a|o|i)?\b|€|kn\b|kun[aeiu]?\b|hrk\b)/.test(after)) continue;
     }
     if (match[2] === "." && !match[4] && +match[1] <= 31 && +match[3] >= 1 && +match[3] <= 12) {
       const before = masked.slice(Math.max(0, match.index! - 15), match.index);

@@ -119,6 +119,9 @@ describe("Zagreb parser regressions", () => {
     ["10-18 sati", ["10:00", "18:00"]],
     ["od 9 do 13 h", ["09:00", "13:00"]],
     ["od 10:00 do 18:00", ["10:00", "18:00"]],
+    // A clock's minutes are not an hour: "00 do 18 sati" must not become midnight.
+    ["od 10:00 do 18 sati", ["10:00", "18:00"]],
+    ["od 9.30 do 18 h", ["09:30", "18:00"]],
   ])("reads both ends of the opening hours %s", (text, expected) => {
     expect(sourceTimes(text as string)).toEqual(expected);
     expect(isTimeRange(text as string)).toBe(true);
@@ -141,7 +144,7 @@ describe("Zagreb parser regressions", () => {
   it("does not read a range of days as opening hours", () => {
     expect(sourceTimes("od 10. do 18.12.")).toEqual([]);
   });
-  it.each(["cijena 19,30 EUR", "ulaznica 12,50", "19,30 kn", "Ulaznice od 12,50 EUR", "od 10,00 do 15,00 EUR", "ulaz do 5,00 €", "od 12,50 kn"])("does not read the amount %s as a time", (text) => {
+  it.each(["cijena 19,30 EUR", "ulaznica 12,50", "19,30 kn", "Ulaznice od 12,50 EUR", "od 10,00 do 15,00 EUR", "ulaz do 5,00 €", "od 12,50 kn", "Ulaznice od 12,50 eura", "od 12,50 kune", "od 10,00 do 15,00 kuna", "od 7,50 euro"])("does not read the amount %s as a time", (text) => {
     expect(sourceTimes(text)).toEqual([]);
   });
   it.each(["12.10.", "12.10.2027.", "2027-10-12", "12.10", "31.12.2027.", "20:99", "24:00"])("never uses date/invalid token %s as a time", (text) => {
