@@ -281,6 +281,10 @@ export function EventEditForm({
       }}
       className="flex flex-col gap-6"
     >
+      {/* Locked while a save is in flight: an edit made meanwhile was
+          overwritten when the saved event reloaded, and a status action could
+          race the save. display:contents keeps the layout. */}
+      <fieldset disabled={saving} aria-busy={saving} className="contents">
       {event.warnings.length > 0 && (
         <Card className="border-warning/30 bg-warning/5">
           <CardContent className="flex flex-col gap-1.5 py-1">
@@ -728,6 +732,7 @@ export function EventEditForm({
           </div>
         </CardContent>
       </Card>
+      </fieldset>
     </form>
   )
 }
