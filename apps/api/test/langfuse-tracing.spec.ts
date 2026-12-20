@@ -290,16 +290,15 @@ describe("AI extraction traces sent to Langfuse", () => {
     }
   });
 
-  it("with content capture on, still records no text from an organizer's submission", async () => {
-    // Capture is for the operators' own parsing. An organizer is an outside
-    // user: their submission stays structure only, even if their user ID were
-    // put on the list by mistake, and its candidates carry that, so feedback
-    // later cannot copy the text.
+  it("with content capture on, still records no text from the submission of an organizer who is not on the list", async () => {
+    // Capture is for the named operators' own parsing. Any other organizer is
+    // an outside user: their submission stays structure only, and its
+    // candidates carry that, so feedback later cannot copy the text.
     const langfuse = await fakeLangfuse();
     try {
-      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,12" });
+      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,32" });
       expect((await purgeExpiredContent()).ok).toBe(true);
-      const organizer = await extractAs({ userId: 12, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 78 } });
+      const organizer = await extractAs({ userId: 12, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 78 }, organizerContent: true });
       await flushLangfuse();
       const organizerSpans = JSON.stringify(spans.getFinishedSpans().map((span) => ({ name: span.name, attributes: span.attributes })));
       const operator = await extractAs(OPERATOR);
@@ -318,8 +317,30 @@ describe("AI extraction traces sent to Langfuse", () => {
     }
   });
 
+  it("with content capture on, records the text of an operator who works through an organizer account and is on the list by user ID", async () => {
+    // One operator has no admin account and parses through her organizer
+    // accounts. Listing those user IDs captures her own submissions, without
+    // giving her an admin role.
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,32" });
+      expect((await purgeExpiredContent()).ok).toBe(true);
+      const result = await extractAs({ userId: 32, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 79 }, organizerContent: true });
+      await flushLangfuse();
+
+      expect(exported()).toContain("Queen & ABBA");
+      expect(exported()).toContain(CONTENT_OBSERVATION_NAME);
+      expect(result.candidates[0]._ai).toMatchObject({ contentCaptured: true });
+      expect(recordedTraces).toHaveLength(1);
+    } finally {
+      await langfuse.close();
+    }
+  });
+
   it.each([
     ["an admin who is not on the list", { userId: 8, role: "ADMIN" }, undefined],
+    ["an operator on the list re-parsing a listed organizer's submission", { userId: 7, role: "ADMIN" }, { operation: "admin.source_reparse", organizerContent: true }],
+    ["a listed user with a role that is neither admin nor organizer", { userId: 7, role: "VIEWER" }, undefined],
     ["a scheduled monitored-source run, with no user behind it", undefined, { operation: "monitored_source.enrich" }],
     ["an operator re-parsing an organizer's submission", { userId: 7, role: "ADMIN" }, { operation: "admin.source_reparse", organizerContent: true }],
   ])("with content capture on, records no text for %s", async (_who, actor, telemetry) => {
@@ -327,7 +348,9 @@ describe("AI extraction traces sent to Langfuse", () => {
     // by what the operation is called: a renamed operation cannot widen it.
     const langfuse = await fakeLangfuse();
     try {
-      configure(langfuse.baseUrl, true, CAPTURE_FOR_OPERATOR);
+      // An organizer account is on the list too: listing one never opens
+      // capture to anyone else's parsing of organizer text.
+      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,32" });
       // Deletion is working, so only who is parsing can keep the text out.
       expect((await purgeExpiredContent()).ok).toBe(true);
       const result = await extractAs(actor, telemetry);

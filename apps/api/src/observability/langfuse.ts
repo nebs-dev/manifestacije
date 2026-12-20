@@ -166,18 +166,22 @@ export function contentPurgeFresh(now: Date = new Date()): boolean {
 }
 
 /**
- * Whether this model call may carry free text. All of: the flag is on, the
+ * Whether this model call may carry free text. All of: the flag is on; the
  * signed-in user (recorded by JwtAuthGuard from the database, never from a
- * header) is an ADMIN, their ID is on the list, the text did not come from an
- * organizer, a ledger can record the trace, and deletion of old text is working. So an organizer's
- * submission is never captured, not even when an operator re-parses it;
- * neither is a scheduled run with no user behind it. What the operation is
- * called plays no part: a renamed or new operation cannot widen capture.
+ * header) has their user ID on the list; a ledger can record the trace; and
+ * deletion of old text is working. And, by role:
+ * - an ADMIN on the list: their own parsing only, never text that came from
+ *   an organizer, not even when they re-parse it;
+ * - an ORGANIZER on the list (an operator without an admin account): only
+ *   what they submit themselves, which is all an organizer's parsing ever is.
+ * Every other organizer, any other role, and a scheduled run with no user
+ * behind it are never captured. What the operation is called plays no part:
+ * a renamed or new operation cannot widen capture.
  */
 export function capturesContentFor(actor: { userId: number; role: string } | undefined, organizerContent = false, now: Date = new Date()): boolean {
-  if (!langfuseCapturesContent() || organizerContent || !actor) return false;
-  if (actor.role !== "ADMIN" || !contentCaptureUserIds().has(actor.userId)) return false;
-  return contentLedger !== undefined && contentPurgeFresh(now);
+  if (!langfuseCapturesContent() || !actor || !contentCaptureUserIds().has(actor.userId)) return false;
+  const ownParsing = actor.role === "ADMIN" ? !organizerContent : actor.role === "ORGANIZER";
+  return ownParsing && contentLedger !== undefined && contentPurgeFresh(now);
 }
 
 /** Scores and dataset items; undefined when Langfuse is off. */
