@@ -37,4 +37,16 @@ describe("what the web app sends to Sentry", () => {
       expect(raw).not.toContain(leaked)
     }
   })
+
+  it("drops a cancelled request: an aborted fetch is something the page chose to do, not a failure", () => {
+    // MANIFESTACIJE-WEB-2: navigating away from /admin/sources/:id cancelled an
+    // in-flight router fetch, which surfaced as an unhandled rejection.
+    const abort = new DOMException("signal is aborted without reason", "AbortError")
+    expect(scrubEvent(event({ exception: { values: [{ type: "AbortError", value: "signal is aborted without reason" }] } }), { originalException: abort })).toBeNull()
+    expect(scrubEvent(event({ exception: { values: [{ type: "AbortError", value: "signal is aborted without reason" }] } }), {})).toBeNull()
+    // A timeout is a real failure the editor saw, and so is anything else.
+    const timeout = new DOMException("signal timed out", "TimeoutError")
+    expect(scrubEvent(event({ exception: { values: [{ type: "TimeoutError", value: "signal timed out" }] } }), { originalException: timeout })).not.toBeNull()
+    expect(scrubEvent(event({ exception: { values: [{ type: "TypeError", value: "Failed to fetch" }] } }), { originalException: new TypeError("Failed to fetch") })).not.toBeNull()
+  })
 })

@@ -6,3 +6,8 @@ import { sentryOptions } from "@/lib/sentry-options"
 if (process.env.NEXT_PUBLIC_SENTRY_DSN) {
   Sentry.init(sentryOptions(process.env.NEXT_PUBLIC_SENTRY_DSN))
 }
+
+// The SDK asks for this export at build time ("ACTION REQUIRED ... onRouterTransitionStart").
+// With tracing off in the browser it records nothing; it only stops the warning
+// and keeps navigation spans ready should browser tracing ever be enabled.
+export const onRouterTransitionStart = Sentry.captureRouterTransitionStart

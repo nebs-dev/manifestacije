@@ -37,8 +37,20 @@ function isExpectedHttpError(hint: EventHint): boolean {
   return typeof status === "number" && status >= 400 && status < 500
 }
 
+/**
+ * A request the page cancelled itself (navigation, a superseded search or
+ * duplicate check). Next 14 leaves a cancelled router fetch as an unhandled
+ * rejection; it is not a failure anyone saw. A TimeoutError is kept.
+ */
+function isCancelledRequest(event: ErrorEvent, hint: EventHint): boolean {
+  const original = hint.originalException as { name?: unknown } | undefined
+  if (original && typeof original === "object" && original.name === "AbortError") return true
+  const values = event.exception?.values ?? []
+  return values.length > 0 && values.every((value) => value.type === "AbortError")
+}
+
 export function scrubEvent(event: ErrorEvent, hint: EventHint): ErrorEvent | null {
-  if (isExpectedHttpError(hint)) return null
+  if (isExpectedHttpError(hint) || isCancelledRequest(event, hint)) return null
   if (event.request) event.request = { method: event.request.method, url: event.request.url?.split("?")[0] }
   if (event.user) event.user = event.user.id ? { id: event.user.id } : undefined
   if (event.message) event.message = redactString(event.message)
