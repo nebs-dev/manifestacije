@@ -227,8 +227,9 @@ that changes only `docs/**` or root `*.md` files skips them by design (the
 `changes` job); never add a workflow-level `paths:` filter, which leaves a
 required check pending forever. A newer push to a pull request cancels its
 older run, a run on `main` is never cancelled. Batch a branch's work into one
-push: every push is a full CI run and, on a pull request that is not a
-draft, a new CodeRabbit review, whose free plan rate-limits. Never wait on CodeRabbit to call a change ready.
+push: every push to an open pull request runs CI again (the full pipeline
+unless it is docs-only) and, when the pull request is not a draft, a new
+CodeRabbit review, which is rate-limited. Never wait on CodeRabbit to call a change ready.
 
 **Parallel agents.** Each agent works in its own `git worktree` with its own
 `pnpm install` and `prisma generate`; two agents never edit the same files.

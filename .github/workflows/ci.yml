@@ -78,7 +78,9 @@ jobs:
             echo "Not a pull request: running everything."
             exit 0
           fi
-          files="$(git diff --name-only HEAD^1 HEAD)"
+          # --no-renames: a rename lists both paths, so moving code into docs/
+          # still counts as an application change.
+          files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
           echo "Changed files:"; echo "$files"
           if [ -z "$files" ]; then
             echo "app=true" >> "$GITHUB_OUTPUT"
