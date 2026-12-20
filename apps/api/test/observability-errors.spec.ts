@@ -414,7 +414,7 @@ describe("which requests are traced", () => {
         "http.request.header.authorization": { type: "string", value: `Bearer ${SECRET_TOKEN}` },
         "http.response.status_code": { type: "integer", value: 200 },
         "note": { type: "string", value: "pisati na andrijana@example.com" },
-        "client.address": { type: "string", value: "93.137.232.90" },
+        "client.address": { type: "string", value: "203.0.113.42" },
         "user_agent.original": { type: "string", value: "Mozilla/5.0 (iPhone; CPU iPhone OS 27_2_1)" },
       },
     } as never);
@@ -423,7 +423,7 @@ describe("which requests are traced", () => {
     expect(out).not.toContain("andrijana@example.com");
     expect(out).not.toContain(SECRET_TOKEN);
     expect(out).not.toContain("SELECT");
-    expect(out).not.toContain("93.137.232.90");
+    expect(out).not.toContain("203.0.113.42");
     expect(out).not.toContain("iPhone");
     expect(out).toContain("https://nominatim.openstreetmap.org/search");
     expect(out).toContain("http.response.status_code");
