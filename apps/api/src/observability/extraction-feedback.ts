@@ -49,6 +49,10 @@ type CandidateLike = {
   address?: string | null;
   city?: string | null;
   category?: string | null;
+  /** Every category the editor kept, primary first. Ticking one in the
+   *  editor makes it primary, so the model's category can be kept while
+   *  another one becomes primary. */
+  categories?: string[] | null;
   occurrences?: { startsAt?: string | Date | null }[] | null;
   _enrichedFields?: string[];
 };
@@ -160,7 +164,10 @@ export function compareExtraction(input: {
         set(field, verdict, a, f);
         continue;
       }
-      const verdict = empty(f) ? "editorial" : textVerdict(String(a), String(f), kind, input.groundTruth);
+      const keptAmongOthers = field === "category" && !empty(f) && (final.categories ?? []).some((slug) => normalizeText(slug) === normalizeText(String(a)));
+      const verdict = empty(f) ? "editorial"
+        : keptAmongOthers && normalizeText(String(a)) !== normalizeText(String(f)) ? "editorial"
+          : textVerdict(String(a), String(f), kind, input.groundTruth);
       // A value that is nowhere in the source and that the editor replaced
       // was invented, not misread. Judged on the venue's name only (an
       // address may be geocoded or sit elsewhere on the page), and not for

@@ -1150,12 +1150,18 @@ export class AdminService {
       // step for the editor, and it never blocks the import.
       try {
         const sourceText = this.feedbackSourceText(source, result);
+        // Ticking a category makes it primary, so the model's category can be
+        // kept behind another one. Only then are the other slugs read: one
+        // small query, and only for feedback.
+        const categories = categoryIds && categoryIds.length > 1 && primaryCategory !== originalCandidate.category
+          ? (await db.category.findMany({ where: { id: { in: categoryIds } }, select: { slug: true } })).map((c) => c.slug)
+          : undefined;
         feedback = {
           feedback: compareExtraction({
             ai: originalCandidate,
             // The values the editor approved, not the saved row: the event
             // service derives an all-day end and a multi-date span itself.
-            final: { ...candidate, category: primaryCategory },
+            final: { ...candidate, category: primaryCategory, categories },
             decision: "approved_auto",
             sourceText,
           }),

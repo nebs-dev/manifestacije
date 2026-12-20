@@ -62,6 +62,18 @@ describe("comparing the model's candidate with the editor's approved event", () 
     expect(diacritics.fields.city?.verdict).toBe("editorial");
   });
 
+  it("does not count the model's category as changed when the editor kept it and added another", () => {
+    // Production, 2026-12-16: 8 of 8 matched events kept the model's category
+    // and gained "manifestacije", which the editor's tick made primary; all 8
+    // were scored as a changed category.
+    const kept = compareExtraction({ ai, final: { ...ai, category: "manifestacije", categories: ["manifestacije", "glazba"] }, decision: "approved_auto", sourceText: source });
+    expect(kept.fields.category).toEqual({ verdict: "editorial", ai: "glazba", final: "manifestacije" });
+    const primary = compareExtraction({ ai, final: { ...ai, category: "glazba", categories: ["glazba", "manifestacije"] }, decision: "approved_auto", sourceText: source });
+    expect(primary.fields.category?.verdict).toBe("correct");
+    const replaced = compareExtraction({ ai, final: { ...ai, category: "kultura", categories: ["kultura", "manifestacije"] }, decision: "approved_auto", sourceText: source });
+    expect(replaced.fields.category?.verdict).toBe("uncertain");
+  });
+
   it("leaves a changed category undecided", () => {
     const fb = compareExtraction({ ai, final: { ...ai, category: "kultura" }, decision: "approved_auto", sourceText: source });
     expect(fb.fields.category?.verdict).toBe("uncertain");
