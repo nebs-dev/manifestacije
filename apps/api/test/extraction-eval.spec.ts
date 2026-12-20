@@ -115,9 +115,10 @@ describe("live eval guard", () => {
     expect(withRunChecks(passed, { structuredOutput: true, stopReason: "max_tokens" })).toMatchObject({ passed: false, runIssue: "output_budget_too_small" });
   });
 
-  it("fits all five synthetic cases inside $0.10 at the worst case", () => {
+  it("fits all nine synthetic cases inside $0.20 at the worst case", () => {
     const bounds = fixtures.cases.map((c) => worstCaseCallUsd(c.input.rawText.length));
-    expect(bounds.reduce((a, b) => a + b, 0)).toBeLessThan(0.10);
+    expect(bounds).toHaveLength(9);
+    expect(bounds.reduce((a, b) => a + b, 0)).toBeLessThan(0.20);
     // Never below what the output budget alone can cost: 2048 tokens at $5 per million.
     for (const bound of bounds) expect(bound).toBeGreaterThan(2048 * 5 / 1e6);
   });

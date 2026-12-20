@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
-import { sourceDates, sourceTimes } from "../src/ai-parser/date-evidence";
+import { isTimeRange, sourceDates, sourceTimes } from "../src/ai-parser/date-evidence";
 import { parseZagrebWallTime, zagrebDateKey } from "../src/common/zagreb-time";
 import { dropPastCandidates } from "../src/ai-parser/candidate-filters";
 
@@ -38,13 +38,25 @@ describe("Zagreb parser regressions", () => {
   it.each(["12. listopada 2027.", "12 listopad 2027", "12. LISTOPADA 2027"])("maps October from %s", (text) => {
     expect(sourceDates(text)).toEqual(["2027-10-12"]);
   });
+  // Every day of a stated range is stated: a term on the 14th of a
+  // "13.–15." run used to be thrown out as unconfirmed.
   it.each([
-    ["13.–29. studenoga 2026.", ["2026-11-13", "2026-11-29"]],
-    ["13. - 15. 11. 2026.", ["2026-11-13", "2026-11-15"]],
+    ["13.–15. studenoga 2026.", ["2026-11-13", "2026-11-14", "2026-11-15"]],
+    ["13. - 15. 11. 2026.", ["2026-11-13", "2026-11-14", "2026-11-15"]],
     ["3.-4.7.2026.", ["2026-07-03", "2026-07-04"]],
     ["12.10.-13.10.2027.", ["2027-10-12", "2027-10-13"]],
-  ])("reads both ends of the range %s", (text, expected) => {
+    ["30.11.-2.12.2026.", ["2026-11-30", "2026-12-01", "2026-12-02"]],
+    // Croatian "od … do …" is the same range in words. Read before, it stated
+    // only its last day, and every night of a run was moved onto it.
+    ["od 27. do 30. prosinca 2026.", ["2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30"]],
+    ["od 3. do 5. 7. 2026.", ["2026-07-03", "2026-07-04", "2026-07-05"]],
+  ])("reads every day of the range %s", (text, expected) => {
     expect(sourceDates(text as string)).toEqual(expected);
+  });
+  it("reads a long range without listing a year of days", () => {
+    expect(sourceDates("13.–29. studenoga 2026.")).toHaveLength(17);
+    // Not a range: a reversed or implausible span keeps its two ends only.
+    expect(sourceDates("29.–13. studenoga 2026.")).toEqual(["2026-11-13", "2026-11-29"]);
   });
   it.each([
     ["13. stu. 2026.", "2026-11-13"],
@@ -93,6 +105,44 @@ describe("Zagreb parser regressions", () => {
   });
   it.each(["20:00", "20.00", "20 h", "20h", "20.00h", "20:00h", "20 sati", "u 20.00 sati"])("recognizes %s", (text) => {
     expect(sourceTimes(`12.10.2027. ${text}`)).toEqual(["20:00"]);
+  });
+  // A comma clock is common on Croatian posters; unread, the model's correct
+  // start was blanked and the card sent back to the editor empty.
+  it.each(["19,30 h", "u 19,30 h", "u 19,30", "s početkom u 19,30 sati", "od 19,30"])("recognizes the comma clock %s", (text) => {
+    expect(sourceTimes(`23.12. ${text}`)).toEqual(["19:30"]);
+  });
+  // Opening hours: "od 10 do 18 sati" and "10-18 h" put the hour word on the
+  // last number only. Read as just 18:00, a fair's start was moved to 18:00.
+  it.each([
+    ["od 10 do 18 sati", ["10:00", "18:00"]],
+    ["10 - 18 h", ["10:00", "18:00"]],
+    ["10-18 sati", ["10:00", "18:00"]],
+    ["od 9 do 13 h", ["09:00", "13:00"]],
+    ["od 10:00 do 18:00", ["10:00", "18:00"]],
+  ])("reads both ends of the opening hours %s", (text, expected) => {
+    expect(sourceTimes(text as string)).toEqual(expected);
+    expect(isTimeRange(text as string)).toBe(true);
+  });
+  it("names a long stated range by its ends in the review warning, not day by day", async () => {
+    jest.useFakeTimers({ now: new Date("2026-11-01T12:00:00+01:00"), doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask"] });
+    try {
+      const reply = { candidates: [{ title: "Izložba", description: "", startsAt: "2026-11-13T10:00:00", dateText: "13.–29. studenoga 2026.", timeText: "10:00", endsAt: null, endDateText: "", endTimeText: "", isAllDay: false, occurrences: [], venueName: "Galerija", address: "", city: "Osijek", county: "", region: "", category: "izlozbe", isFree: true, priceText: "", ticketUrl: "", sourceUrl: "", organizerName: "", imageUrl: "", confidence: 0.9, missingFields: [], warnings: [] }] };
+      (Anthropic as unknown as jest.Mock).mockImplementation(() => ({ messages: { create: jest.fn().mockResolvedValue({ content: [{ type: "text", text: JSON.stringify(reply) }] }) } }));
+      process.env.ANTHROPIC_API_KEY = "x";
+      const { candidates } = await new AiEventParserService().parseBatchWithLlm({ rawText: "Izložba 13.–29. studenoga 2026., od 10:00, Galerija, Osijek" });
+      const warning = candidates[0].warnings.find((w) => w.startsWith("Izvor navodi više termina"));
+      expect(warning).toContain("2026-11-13 – 2026-11-29 (17 dana)");
+      expect(warning).not.toContain("2026-11-20");
+      expect(candidates[0].startsAt).toBe("2026-11-13T10:00:00+01:00");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it("does not read a range of days as opening hours", () => {
+    expect(sourceTimes("od 10. do 18.12.")).toEqual([]);
+  });
+  it.each(["cijena 19,30 EUR", "ulaznica 12,50", "19,30 kn"])("does not read the amount %s as a time", (text) => {
+    expect(sourceTimes(text)).toEqual([]);
   });
   it.each(["12.10.", "12.10.2027.", "2027-10-12", "12.10", "31.12.2027.", "20:99", "24:00"])("never uses date/invalid token %s as a time", (text) => {
     expect(sourceTimes(text)).toEqual([]);

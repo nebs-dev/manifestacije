@@ -353,12 +353,12 @@ Known limits of the comparison:
   scores them deterministically. Catches regressions in parsing and
   normalisation, not prompt quality.
 - **Live (costs money, run by hand only):**
-  `pnpm --filter api eval:extraction -- --live --max-usd 0.10 --out a.json`
+  `pnpm --filter api eval:extraction -- --live --max-usd 0.20 --out a.json`
   refuses to start without both flags, stops before any call that could pass
   the limit, and sends no telemetry. It asks for 2048 output tokens (the
   synthetic cases need at most two events), not production's 16384, through
-  an eval-only option; production `max_tokens` is unchanged, and all five
-  cases fit under $0.10 at the worst case. Each case logs its stop reason and
+  an eval-only option; production `max_tokens` is unchanged, and all nine
+  cases fit under $0.20 at the worst case. Each case logs its stop reason and
   whether structured outputs were used; a case that ran without the schema,
   or hit the 2048 limit, counts as not passed. It needs a valid
   `ANTHROPIC_API_KEY` in the local `.env`. Run it on two prompt versions and

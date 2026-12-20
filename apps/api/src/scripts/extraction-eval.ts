@@ -2,7 +2,7 @@
  * Live extraction eval: sends each case in the eval set to the real model,
  * through the production extractor, and scores the answers deterministically.
  *
- *   pnpm --filter api eval:extraction -- --live --max-usd 0.10 --out eval-a.json
+ *   pnpm --filter api eval:extraction -- --live --max-usd 0.20 --out eval-a.json
  *   pnpm --filter api eval:extraction -- --compare eval-a.json eval-b.json
  *
  * This spends money on the Anthropic account. It refuses to start without

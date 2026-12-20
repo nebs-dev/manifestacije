@@ -934,7 +934,9 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
             : `Termin je izveden iz zapisa u izvoru (${evidence.dateText}${evidence.timeText ? `; ${evidence.timeText}` : ""}) jer ga parser nije vratio; provjerite.`);
         }
         if (dates.length > 1 || (!allDay && times.length > 1)) {
-          warnings.push(`Izvor navodi više termina (${dates.join(", ")}${times.length > 1 ? `; ${times.join(", ")}` : ""}); provjerite odabrani.`);
+          // A stated range lists every day; past a few, name its ends.
+          const listed = dates.length > 4 ? `${dates[0]} – ${dates[dates.length - 1]} (${dates.length} dana)` : dates.join(", ");
+          warnings.push(`Izvor navodi više termina (${listed}${times.length > 1 ? `; ${times.join(", ")}` : ""}); provjerite odabrani.`);
         }
         const normalized = parseZagrebWallTime(date, time);
         if (!normalized) warnings.push("Nevažeće ili dvosmisleno vrijeme pri promjeni sata; potreban je pregled.");
