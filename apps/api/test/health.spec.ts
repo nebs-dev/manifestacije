@@ -6,6 +6,7 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
 import { initLangfuse, resetLangfuseForTests } from "../src/observability/langfuse";
 import { initSentry } from "../src/observability/sentry";
 import { initPosthog, resetPosthogForTests } from "../src/observability/posthog";
+import { MonitoredSourcesService, resetSchedulerTickForTests } from "../src/monitored-sources/monitored-sources.service";
 
 describe("HealthController", () => {
   let controller: HealthController;
@@ -122,5 +123,34 @@ describe("HealthController", () => {
       return [{ ready: true, count: 3 }];
     });
     expect(await controller.health()).toMatchObject({ ok: false, db: "ok", emailTracking: "unavailable" });
+  });
+
+  describe("monitored-source scheduler", () => {
+    afterEach(() => resetSchedulerTickForTests());
+
+    it("says when the cron last ran and when the next source is due, so a silent scheduler is visible", async () => {
+      // The cron logs only when something is due: without this, a source on a
+      // long interval and a scheduler that stopped looked exactly the same.
+      expect((await controller.health()).scheduler.monitoredSources.lastTickAt).toBeNull();
+      const service = new MonitoredSourcesService({ monitoredSource: { findMany: jest.fn().mockResolvedValue([]) } } as never, null as never, null as never);
+      await service.runDueChecks();
+      prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+        strings.join("?").includes('"MonitoredSource"')
+          ? [{ active: 1, nextCheckAt: new Date("2026-12-21T15:50:00Z") }]
+          : [{ "?column?": 1, ready: true, count: 3 }]);
+      const result = await controller.health();
+      expect(result.scheduler.monitoredSources).toEqual({ lastTickAt: expect.stringMatching(/^\d{4}-/), active: 1, nextCheckAt: "2026-12-21T15:50:00.000Z" });
+      expect(result.ok).toBe(true);
+    });
+
+    it("never fails the health check over the scheduler probe", async () => {
+      prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+        if (strings.join("?").includes('"MonitoredSource"')) throw new Error("missing table");
+        return [{ "?column?": 1, ready: true, count: 3 }];
+      });
+      const result = await controller.health();
+      expect(result.ok).toBe(true);
+      expect(result.scheduler.monitoredSources).toMatchObject({ active: null, nextCheckAt: null });
+    });
   });
 });

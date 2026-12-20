@@ -43,6 +43,12 @@ import { randomUUID } from "node:crypto";
 
 const MAX_CONSECUTIVE_FAILURES_BEFORE_DISABLE = 10;
 const MAX_BACKOFF_MULTIPLIER = 8;
+/** When the cron last fired, for /api/health. The tick itself logs nothing
+ *  unless a source is due, so this is the only sign that it is running. */
+let lastSchedulerTick: Date | null = null;
+export function schedulerLastTick(): Date | null { return lastSchedulerTick; }
+export function resetSchedulerTickForTests() { lastSchedulerTick = null; }
+
 const STALE_LOCK_MINUTES = 60;
 // Run at most this many checks concurrently per cron tick — keeps outbound
 // fetches spread out instead of hammering several domains at once.
@@ -157,6 +163,7 @@ export class MonitoredSourcesService {
   // this tick just decides "is anything due right now."
   @Cron(CronExpression.EVERY_5_MINUTES)
   async runDueChecks() {
+    lastSchedulerTick = new Date();
     try {
       await this.runDueChecksOnce();
     } catch (err) {

@@ -28,7 +28,7 @@ import { OrganizerClaimController } from "./organizer-claims/organizer-claim.con
 import { OrganizerClaimService } from "./organizer-claims/organizer-claim.service";
 import { ResendWebhookController } from "./webhooks/resend-webhook.controller";
 import { MonitoredSourcesController } from "./monitored-sources/monitored-sources.controller";
-import { MonitoredSourcesService } from "./monitored-sources/monitored-sources.service";
+import { MonitoredSourcesService, schedulerLastTick } from "./monitored-sources/monitored-sources.service";
 
 import { NotificationsService } from "./admin/notifications.service";
 import { NotificationsController } from "./admin/notifications.controller";
@@ -80,6 +80,18 @@ export class HealthController {
         emailTracking = "ready";
       } catch { /* Schema-only probe; never reads email records. */ }
     }
+    // Aggregates only: how many sources are active and when the next one is due.
+    // Never a URL, name, error or ID; this endpoint is public.
+    const monitoredSources: { lastTickAt: string | null; active: number | null; nextCheckAt: string | null } = {
+      lastTickAt: schedulerLastTick()?.toISOString() ?? null, active: null, nextCheckAt: null,
+    };
+    if (db === "ok") {
+      try {
+        const [row] = await this.prisma.$queryRaw<{ active: number; nextCheckAt: Date | null }[]>`SELECT COUNT(*)::int AS active, MIN("nextCheckAt") AS "nextCheckAt" FROM "MonitoredSource" WHERE "isActive"`;
+        monitoredSources.active = row?.active ?? null;
+        monitoredSources.nextCheckAt = row?.nextCheckAt ? new Date(row.nextCheckAt).toISOString() : null;
+      } catch { /* Diagnostic only; never fails the health check. */ }
+    }
     return {
       emailTracking,
       notifications,
@@ -89,6 +101,7 @@ export class HealthController {
       uptime: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
       env: process.env.NODE_ENV ?? "development",
+      scheduler: { monitoredSources },
       // Whether monitoring is configured and started, readable without
       // access to the variables. States only: never a DSN, key or host.
       // "on" is not proof of delivery; only an event arriving in Sentry,

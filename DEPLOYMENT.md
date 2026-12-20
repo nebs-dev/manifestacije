@@ -223,6 +223,18 @@ or host:
   `LANGFUSE_BASE_URL` (the API logs which, by variable name only).
 - `aiContentCapture` must stay `false` in production.
 
+The same response carries the monitored-source scheduler, aggregates only:
+
+```json
+"scheduler": { "monitoredSources": { "lastTickAt": "2026-12-21T07:05:00.012Z", "active": 1, "nextCheckAt": "2026-12-21T15:50:00.000Z" } }
+```
+
+`lastTickAt` is when the five-minute cron last fired in this process (`null`
+until the first tick after a start). The cron logs only when a source is due,
+so a `lastTickAt` more than five minutes old is the only sign of a stopped
+scheduler; a `nextCheckAt` in the past with a recent `lastTickAt` means a due
+source is not being picked up.
+
 Delivery is proven only by an event arriving:
 
 - API: the first unexpected 5xx appears as an issue in `manifestacije-api`
