@@ -281,6 +281,15 @@ numbers, contact lines such as `Kontakt osoba: …` and URL query strings, but
 from a performer's name). Turn it on only for a debugging window you accept
 that for.
 
+Even with the flag on, only the operators' own parsing carries text: model
+calls whose operation starts with `admin.` (pasted text, uploaded posters,
+URL and re-parse) or `monitored_source.` (public pages a monitored source
+reads). An organizer's submission (`organizer.submission`) is an outside
+user's content and stays structure-only. Each candidate remembers whether its
+trace captured text (`_ai.contentCaptured`), and editor feedback copies source
+text into the corrections dataset only from such a trace. Candidates parsed
+before this rule have no flag and are treated as not captured.
+
 Never sent, whatever the setting: screenshots and their base64 (media upload
 is off), API keys, authorization headers and cookies.
 

@@ -248,7 +248,9 @@ export const CORRECTIONS_DATASET = "manifestacije-extraction-corrections";
 const FREE_TEXT_FIELDS = new Set<string>(["title", "venue"]);
 
 /** Where a candidate came from: its model call's Langfuse trace and generation. */
-export type AiTraceRef = { traceId: string; observationId?: string };
+/** `contentCaptured`: the trace was allowed free text. A candidate stored
+ *  before this existed has none, and is treated as not captured. */
+export type AiTraceRef = { traceId: string; observationId?: string; contentCaptured?: boolean };
 
 function feedbackKey(ai: AiTraceRef, candidateIndex: number) {
   return `${ai.traceId}-c${candidateIndex}`;
@@ -307,7 +309,9 @@ export function sendExtractionFeedback(input: {
       client.score.create({ traceId: target.traceId, observationId: target.observationId, id: `${feedbackKey(target, input.ids.candidateIndex)}-${field}`, name: `field_${field}`, value: value.verdict, dataType: "CATEGORICAL" });
     }
     if (feedback.confirmedErrors.length) {
-      const capture = langfuseCapturesContent();
+      // Text only from a trace that was itself allowed it: never an
+      // organizer's submission, and never a trace from before the flag.
+      const capture = langfuseCapturesContent() && ai.contentCaptured === true;
       // Title and venue are the candidate's own wording; without content
       // capture the example keeps their verdicts (in metadata) but not the words.
       const value = (field: string, v: unknown) => (capture || !FREE_TEXT_FIELDS.has(field) ? v ?? null : null);

@@ -1,6 +1,6 @@
 import { propagateAttributes, startObservation } from "@langfuse/tracing";
 import type { LangfuseGeneration } from "@langfuse/tracing";
-import { langfuseCapturesContent, langfuseEnabled } from "./langfuse";
+import { capturesContentFor, langfuseEnabled } from "./langfuse";
 import { redactDeep, redactString } from "./redact";
 import { currentRequestContext, currentRequestId, setLangfuseTraceId } from "./request-context";
 
@@ -75,6 +75,8 @@ export type ExtractionTraceEnd = {
 export type ExtractionTrace = {
   traceId?: string;
   observationId?: string;
+  /** Whether this trace carries free text; feedback copies text only from one that does. */
+  contentCaptured?: boolean;
   succeeded(result: ExtractionTraceEnd): void;
   failed(reason: string, details?: { rawOutput?: string; usage?: ProviderUsage; providerStatus?: number }): void;
 };
@@ -115,7 +117,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     // from the trace an engineer can open the editor's session replay.
     const posthogSessionId = currentRequestContext()?.posthogSessionId;
     const ids = { ...cleanIds(start.telemetry?.ids), ...(posthogSessionId ? { posthogSessionId } : {}) };
-    const capture = langfuseCapturesContent();
+    const capture = capturesContentFor(operation);
     const generation: LangfuseGeneration = propagateAttributes(
       {
         traceName: operation,
@@ -156,6 +158,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     return {
       traceId: generation.traceId,
       observationId: generation.id,
+      contentCaptured: capture,
       succeeded(result) {
         reportUsage(result.usage, replyOf(result));
         try {

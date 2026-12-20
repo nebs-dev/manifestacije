@@ -97,6 +97,19 @@ export function langfuseCapturesContent(): boolean {
   return process.env.LANGFUSE_CAPTURE_CONTENT === "true";
 }
 
+/**
+ * The operators' own parsing: what an admin pastes, uploads or re-parses, and
+ * the public pages a monitored source reads. An organizer's submission
+ * (`organizer.submission`) is an outside user's content and is never
+ * captured, whatever the flag says.
+ */
+export const CONTENT_CAPTURE_OPERATIONS = ["admin.", "monitored_source."] as const;
+
+/** Whether this model call may carry free text: the flag, and an operator's operation. */
+export function capturesContentFor(operation: string): boolean {
+  return langfuseCapturesContent() && CONTENT_CAPTURE_OPERATIONS.some((prefix) => operation.startsWith(prefix));
+}
+
 /** Scores and dataset items; undefined when Langfuse is off. */
 export function langfuseClient(): LangfuseClient | undefined {
   return client;

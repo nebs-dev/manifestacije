@@ -92,7 +92,7 @@ describe("AI extraction traces sent to Langfuse", () => {
       await flushLangfuse();
 
       // The candidate carries its trace, for the editor's later decision.
-      expect(result.candidates[0]._ai).toEqual({ traceId: expect.any(String), observationId: expect.any(String), model: "claude-haiku-4-5" });
+      expect(result.candidates[0]._ai).toEqual({ traceId: expect.any(String), observationId: expect.any(String), model: "claude-haiku-4-5", contentCaptured: false });
 
       const traces = exported();
       for (const kept of ["event-extraction", "admin.manual_source", "claude-haiku-4-5", "approxBytes", "1200", "event_source_id", "Osijek", "glazba", "textChars", "end_turn", "https://example.org"]) {
@@ -128,6 +128,57 @@ describe("AI extraction traces sent to Langfuse", () => {
       for (const leaked of [SCREENSHOT_BASE64.slice(0, 40), "Andrijana Horvat", "urednica@example.com", "091 234 5678", "abc123secret", "sk-ant-api03", "sk-lf-test-secret"]) {
         expect(everything).not.toContain(leaked);
       }
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("with content capture on, still records no text from an organizer's submission", async () => {
+    // Capture is for the operators' own parsing (admin.*, monitored_source.*).
+    // An organizer is an outside user: their submission stays structure only,
+    // and its candidates carry that, so feedback later cannot copy the text.
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl, true, { LANGFUSE_CAPTURE_CONTENT: "true" });
+      const organizer = await new AiEventParserService().parseBatchWithLlm({ rawText: SOURCE, telemetry: { operation: "organizer.submission", ids: { event_source_id: 78 } } });
+      const operator = await extract();
+      await flushLangfuse();
+
+      const [organizerSpan, operatorSpan] = spans.getFinishedSpans().map((span) => JSON.stringify(span.attributes));
+      expect(organizerSpan).toContain("organizer.submission");
+      expect(organizerSpan).not.toContain("Queen & ABBA");
+      expect(organizerSpan).not.toContain("Koncert 20.12.");
+      expect(organizerSpan).toContain("textChars");
+      expect(operatorSpan).toContain("Queen & ABBA");
+      expect(organizer.candidates[0]._ai).toMatchObject({ contentCaptured: false });
+      expect(operator.candidates[0]._ai).toMatchObject({ contentCaptured: true });
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("files source text in a dataset example only when the candidate's own trace captured content", async () => {
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl, true, { LANGFUSE_CAPTURE_CONTENT: "true" });
+      const ai = { title: "Božićni koncert Tamburaša", startsAt: "2027-01-05T20:00:00+01:00", city: "Osijek" };
+      const feedback = compareExtraction({ ai, final: { ...ai, startsAt: "2026-12-05T20:00:00+01:00" }, decision: "approved_auto", sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek" });
+      sendExtractionFeedback({ feedback, ai: { traceId: "c".repeat(32), observationId: "d".repeat(16), contentCaptured: false }, ids: { eventSourceId: 78, candidateIndex: 0 }, sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek" });
+      await new Promise((resolve) => setImmediate(resolve));
+      for (let i = 0; i < 20 && !langfuse.received.some((r) => r.path.includes("dataset-items")); i++) await new Promise((r) => setTimeout(r, 25));
+
+      const item = langfuse.received.find((r) => r.path.includes("dataset-items"));
+      expect(item?.body).toContain("2026-12-05");
+      expect(item?.body).not.toContain("Tamburaša");
+      expect(item?.body).not.toContain("5. prosinca");
+
+      // The same correction from an operator's captured trace keeps the text, redacted.
+      sendExtractionFeedback({ feedback, ai: { traceId: "e".repeat(32), observationId: "f".repeat(16), contentCaptured: true }, ids: { eventSourceId: 79, candidateIndex: 0 }, sourceText: "Božićni koncert Tamburaša 5. prosinca, Osijek. urednica@example.com" });
+      for (let i = 0; i < 20 && langfuse.received.filter((r) => r.path.includes("dataset-items")).length < 2; i++) await new Promise((r) => setTimeout(r, 25));
+      const captured = langfuse.received.filter((r) => r.path.includes("dataset-items")).find((r) => r.body.includes("e".repeat(32)));
+      expect(captured?.body).toContain("5. prosinca");
+      expect(captured?.body).toContain("Tamburaša");
+      expect(captured?.body).not.toContain("urednica@example.com");
     } finally {
       await langfuse.close();
     }
