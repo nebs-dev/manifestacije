@@ -2,9 +2,13 @@ import * as Sentry from "@sentry/nestjs";
 import type { ErrorEvent } from "@sentry/nestjs";
 import { redactDeep, redactString } from "./redact";
 
+type InitOptions = NonNullable<Parameters<typeof Sentry.init>[0]>;
+type SamplingContext = Parameters<NonNullable<InitOptions["tracesSampler"]>>[0];
+type StreamedSpanJSON = Parameters<NonNullable<InitOptions["beforeSendSpan"]>>[0];
+
 /**
- * Error monitoring only. Tracing, profiling and replay stay off: they are not
- * needed to find a failing request and they spend the free quota.
+ * Error monitoring, plus sampled performance tracing of API requests (see
+ * sampleTrace). Profiling and replay stay off.
  *
  * Returns false (and does nothing) without SENTRY_DSN, so local runs, tests
  * and CI never send anything.
@@ -33,6 +37,8 @@ export function initSentry(): boolean {
     },
     includeLocalVariables: false,
     maxBreadcrumbs: 30,
+    tracesSampler: (context) => sampleTrace(context, readSampleRate(process.env.SENTRY_TRACES_SAMPLE_RATE)),
+    beforeSendSpan: scrubSpan,
     beforeSend: scrubEvent,
     beforeBreadcrumb: (breadcrumb) => (breadcrumb.message ? { ...breadcrumb, message: redactString(breadcrumb.message) } : breadcrumb),
   });
@@ -67,4 +73,59 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
   if (event.contexts) event.contexts = redactDeep(event.contexts);
   if (event.breadcrumbs) event.breadcrumbs = redactDeep(event.breadcrumbs);
   return event;
+}
+
+/** Share of public reads traced when SENTRY_TRACES_SAMPLE_RATE is unset. */
+export const DEFAULT_READ_SAMPLE_RATE = 0.05;
+
+export function readSampleRate(value: string | undefined): number {
+  const rate = Number(value);
+  return value?.trim() && Number.isFinite(rate) && rate >= 0 && rate <= 1 ? rate : DEFAULT_READ_SAMPLE_RATE;
+}
+
+/**
+ * Which requests are traced. Writes (event saves, approvals, uploads, AI
+ * parsing) are few, slow and exactly what needs explaining, so all of them
+ * are kept; reads are the bulk of the traffic, mostly the public feed served
+ * to Vercel, so only a sample. Health probes and preflights never.
+ * Login, registration and password reset are not traced: there is nothing to
+ * gain there worth a span about an account action.
+ *
+ * Only incoming requests start a trace: an outgoing call with no request
+ * around it (an analytics or AI-trace flush) is never one. An upstream
+ * sampling decision is ignored on purpose: the sentry-trace header comes from
+ * the caller, and any public client could set it to have every read traced.
+ */
+export function sampleTrace(context: Pick<SamplingContext, "name" | "normalizedRequest" | "attributes">, readRate: number): number {
+  if (context.attributes?.["sentry.kind"] !== "server" && context.attributes?.["sentry.op"] !== "http.server") return 0;
+  const method = String(context.normalizedRequest?.method ?? context.attributes?.["http.request.method"] ?? context.attributes?.["http.method"] ?? context.name.split(" ")[0] ?? "").toUpperCase();
+  const path = String(context.normalizedRequest?.url ?? context.attributes?.["url.path"] ?? context.attributes?.["http.target"] ?? context.name.split(" ")[1] ?? "");
+  const pathname = path.replace(/^https?:\/\/[^/]+/, "").split("?")[0];
+  if (!pathname.startsWith("/api/")) return 0;
+  if (pathname.startsWith("/api/health") || pathname.startsWith("/api/auth/") || method === "OPTIONS" || method === "HEAD") return 0;
+  return method === "GET" ? readRate : 1;
+}
+
+/** Span attributes that may carry a query string, a body, a header, a user or SQL. */
+const DROPPED_SPAN_ATTRIBUTE = /(^|\.)(query|body|header|headers|cookie|cookies|user|username|email|statement|db\.query\.text|url\.query|request\.body|response\.body|user_agent|client_ip)($|\.)|^(client\.address|network\.peer\.address|user_agent\.original)$/i;
+const URL_ATTRIBUTE = /(^|\.)(url|target|route|path|full)$/i;
+
+/**
+ * Last pass over every span before it leaves: a span keeps its timing, route
+ * and status, and loses anything that could hold submitted or personal data.
+ * Query strings are cut (an outgoing geocoding call carries a venue address in
+ * its query), suspicious attributes are dropped and every other string is
+ * redacted like an error event's.
+ */
+export function scrubSpan(span: StreamedSpanJSON): StreamedSpanJSON {
+  const stripQuery = (value: string) => value.replace(/\?[^\s#]*/g, "");
+  const attributes: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(span.attributes ?? {})) {
+    if (DROPPED_SPAN_ATTRIBUTE.test(key)) continue;
+    const value = raw && typeof raw === "object" && "value" in (raw as object) ? (raw as { value: unknown }).value : raw;
+    if (typeof value !== "string") { attributes[key] = raw; continue; }
+    const cleaned = redactString(URL_ATTRIBUTE.test(key) ? stripQuery(value) : value, 500);
+    attributes[key] = raw && typeof raw === "object" && "value" in (raw as object) ? { ...(raw as object), value: cleaned } : cleaned;
+  }
+  return { ...span, name: redactString(stripQuery(span.name), 300), attributes: attributes as StreamedSpanJSON["attributes"] };
 }

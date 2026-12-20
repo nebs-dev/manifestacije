@@ -7,7 +7,7 @@ import { IsString } from "class-validator";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import * as Sentry from "@sentry/nestjs";
-import { initSentry } from "../src/observability/sentry";
+import { initSentry, readSampleRate, sampleTrace, scrubSpan, DEFAULT_READ_SAMPLE_RATE } from "../src/observability/sentry";
 import { configureObservability } from "../src/observability/http";
 import { resetReportRateLimit } from "../src/observability/report";
 import Anthropic from "@anthropic-ai/sdk";
@@ -329,5 +329,90 @@ describe("production error reporting", () => {
     } finally {
       await app.close();
     }
+  });
+
+  it("traces a write without its query string, body or credentials", async () => {
+    const sentry = await fakeSentry();
+    process.env = { ...originalEnv, SENTRY_DSN: sentry.dsn, SENTRY_ENVIRONMENT: "test" };
+    initSentry();
+    const app = await boot();
+    try {
+      const res = await fetch(`${app.base}/probe/validate?contact=andrijana@example.com&token=${SECRET_TOKEN}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${SECRET_TOKEN}` },
+        body: JSON.stringify({ title: SUBMITTED_TEXT }),
+      });
+      expect(res.status).toBe(201);
+      await Sentry.flush(2000);
+      const raw = sentry.envelopes.map((e) => e.raw).join("\n");
+      // A trace was sent: an empty envelope list would pass every check below.
+      expect(raw).toMatch(/"type":"(span|transaction)"/);
+      expect(raw).toContain("/api/probe/validate");
+      expect(raw).not.toContain(SECRET_TOKEN);
+      expect(raw).not.toContain("andrijana@example.com");
+      expect(raw).not.toContain("Andrijana");
+      expect(raw).not.toContain("091 234 5678");
+      expect(raw).not.toContain("contact=");
+      expect(raw).not.toContain("user_agent.original");
+    } finally {
+      await app.close();
+      await sentry.close();
+    }
+  });
+});
+
+describe("which requests are traced", () => {
+  const request = (method: string, url: string) => ({ name: `${method} ${url}`, normalizedRequest: { method, url }, attributes: { "sentry.kind": "server", "sentry.op": "http.server" } });
+
+  it("keeps every write, samples reads, and never traces health checks, preflights or account actions", () => {
+    expect(sampleTrace(request("POST", "/api/organizer/events"), 0.05)).toBe(1);
+    expect(sampleTrace(request("PUT", "/api/admin/events/12"), 0.05)).toBe(1);
+    expect(sampleTrace(request("GET", "/api/public/events?search=jazz"), 0.05)).toBe(0.05);
+    expect(sampleTrace(request("GET", "/api/health"), 0.05)).toBe(0);
+    expect(sampleTrace(request("OPTIONS", "/api/organizer/events"), 0.05)).toBe(0);
+    expect(sampleTrace(request("POST", "/api/auth/login"), 0.05)).toBe(0);
+    expect(sampleTrace(request("POST", "/api/auth/forgot-password"), 0.05)).toBe(0);
+    expect(sampleTrace(request("GET", "/favicon.ico"), 0.05)).toBe(0);
+  });
+
+  it("ignores a sampling decision sent by the caller, which any client could forge", () => {
+    expect(sampleTrace({ ...request("GET", "/api/public/events"), parentSampled: true } as never, 0)).toBe(0);
+    expect(sampleTrace({ ...request("POST", "/api/organizer/events"), parentSampled: false } as never, 0)).toBe(1);
+  });
+
+  it("never starts a trace from an outgoing call, such as an analytics or AI-trace flush", () => {
+    const flush = { name: "POST cloud.langfuse.com", attributes: { "sentry.kind": "client", "sentry.op": "http.client", "url.path": "/api/public/otel/v1/traces", "http.request.method": "POST" } };
+    expect(sampleTrace(flush as never, 1)).toBe(0);
+  });
+
+  it("reads the read sample rate from the environment and falls back on nonsense", () => {
+    expect(readSampleRate("0.2")).toBe(0.2);
+    expect(readSampleRate("0")).toBe(0);
+    for (const bad of [undefined, "", "abc", "2", "-1"]) expect(readSampleRate(bad)).toBe(DEFAULT_READ_SAMPLE_RATE);
+  });
+
+  it("strips query strings and drops attributes that could hold submitted data", () => {
+    const span = scrubSpan({
+      trace_id: "t", span_id: "s", name: "GET https://nominatim.openstreetmap.org/search?q=Ulica+Ivane+Horvat+3", start_timestamp: 1, end_timestamp: 2, status: "ok", is_segment: false,
+      attributes: {
+        "url.full": { type: "string", value: "https://nominatim.openstreetmap.org/search?q=Ulica+Ivane+Horvat+3" },
+        "url.query": { type: "string", value: "q=Ulica+Ivane+Horvat+3" },
+        "db.query.text": { type: "string", value: "SELECT * FROM \"User\" WHERE email = $1" },
+        "http.request.header.authorization": { type: "string", value: `Bearer ${SECRET_TOKEN}` },
+        "http.response.status_code": { type: "integer", value: 200 },
+        "note": { type: "string", value: "pisati na andrijana@example.com" },
+        "client.address": { type: "string", value: "93.137.232.90" },
+        "user_agent.original": { type: "string", value: "Mozilla/5.0 (iPhone; CPU iPhone OS 27_2_1)" },
+      },
+    } as never);
+    const out = JSON.stringify(span);
+    expect(out).not.toContain("Horvat");
+    expect(out).not.toContain("andrijana@example.com");
+    expect(out).not.toContain(SECRET_TOKEN);
+    expect(out).not.toContain("SELECT");
+    expect(out).not.toContain("93.137.232.90");
+    expect(out).not.toContain("iPhone");
+    expect(out).toContain("https://nominatim.openstreetmap.org/search");
+    expect(out).toContain("http.response.status_code");
   });
 });

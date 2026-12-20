@@ -123,8 +123,20 @@ pnpm build
 
 ## Error Monitoring (Sentry)
 
-Errors only, on the free Developer plan: tracing, profiling and session replay
-are off. With no DSN set, nothing is initialised and nothing is sent.
+Errors on both apps, plus sampled performance tracing on the API only, on the
+free Developer plan. Profiling and session replay are off, and the web app does
+not trace. With no DSN set, nothing is initialised and nothing is sent.
+
+API tracing (`sampleTrace` in `apps/api/src/observability/sentry.ts`) keeps
+every write (POST, PUT, PATCH, DELETE under `/api/`), samples reads at
+`SENTRY_TRACES_SAMPLE_RATE` (default `0.05`), and never traces `/api/health`,
+`/api/auth/*`, preflights or outgoing calls made outside a request. A
+`sentry-trace` header sent by a caller is ignored, so no client can raise the
+rate. Each trace shows where a request spent its time: the handler, each
+Prisma query and each outgoing call (Resend, geocoding, cache revalidation).
+`scrubSpan` cuts every query string, drops SQL text, headers, bodies, user
+agent and client address, and redacts every remaining string as error events
+are.
 
 What is reported:
 
@@ -146,6 +158,7 @@ API service (Railway):
 ```text
 SENTRY_DSN=<DSN of the Sentry project "manifestacije-api">
 SENTRY_ENVIRONMENT=production
+SENTRY_TRACES_SAMPLE_RATE=0.05   # optional: share of reads traced, 0 to 1
 ```
 
 Web service (Vercel, Production and Preview):

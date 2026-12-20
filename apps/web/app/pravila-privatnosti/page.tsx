@@ -66,6 +66,12 @@ export default function PravilaPrivatnostiPage() {
             podataka ne šaljemo. Takva poruka ipak može sadržavati dio upisanog teksta, primjerice naslov
             događaja. Ti se zapisi koriste isključivo za pronalaženje i otklanjanje grešaka.
           </p>
+          <p>
+            Da bismo pronašli spore dijelove sustava, poslužitelj Sentryju šalje i mjerenja trajanja
+            za sve izmjene i mali uzorak čitanja: putanju zahtjeva, status, trajanje te trajanje
+            pojedinih upita bazi i poziva vanjskim servisima. Ta mjerenja ne sadrže upisani sadržaj,
+            parametre iz adrese, IP adresu ni podatke o pregledniku.
+          </p>
 
           <h3>e) Analitika i snimanje sesija (samo uz privolu)</h3>
           <p>
