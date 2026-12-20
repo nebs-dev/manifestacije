@@ -54,7 +54,7 @@ describe("HealthController", () => {
     beforeEach(() => { for (const key of keys) { saved[key] = process.env[key]; delete process.env[key]; } });
     afterEach(async () => {
       jest.restoreAllMocks();
-      resetLangfuseForTests();
+      await resetLangfuseForTests();
       await resetPosthogForTests();
       await Sentry.close(0);
       for (const key of keys) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; }

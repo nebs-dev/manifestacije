@@ -120,11 +120,19 @@ export async function flushLangfuse(): Promise<void> {
   await Promise.allSettled([processor?.forceFlush(), client?.flush()]);
 }
 
-/** Test hook: forget the configured exporter. */
-export function resetLangfuseForTests() {
+/**
+ * Test hook: stop and forget the configured exporter. Stopped, not just
+ * dropped: a queued score keeps the client's flush timer alive, and a timer
+ * left behind fires after the test file is done (late logging, Jest held
+ * open, and a later spec's fetch mock spent). Delivery failures here are the
+ * fake server already being gone, and are ignored.
+ */
+export async function resetLangfuseForTests() {
+  const [stoppingClient, stoppingProcessor] = [client, processor];
   setLangfuseTracerProvider(null);
   processor = undefined;
   client = undefined;
   misconfigured = false;
+  await Promise.allSettled([stoppingClient?.shutdown(), stoppingProcessor?.shutdown()]);
 }
 

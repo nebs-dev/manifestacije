@@ -58,7 +58,7 @@ describe("AI extraction traces sent to Langfuse", () => {
     jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
   });
-  afterEach(() => { process.env = originalEnv; resetLangfuseForTests(); jest.restoreAllMocks(); });
+  afterEach(async () => { process.env = originalEnv; await resetLangfuseForTests(); jest.restoreAllMocks(); });
 
   let spans: InMemorySpanExporter;
   const exported = () => JSON.stringify(spans.getFinishedSpans().map((span) => ({ name: span.name, attributes: span.attributes })));
@@ -155,6 +155,32 @@ describe("AI extraction traces sent to Langfuse", () => {
       expect(JSON.parse(String(attributes["langfuse.observation.metadata.validation"]))).toMatchObject({ startsRejected: 1 });
     } finally {
       await langfuse.close();
+    }
+  });
+
+  it("sends nothing after a test resets the client, even with scores still queued", async () => {
+    // A queued score is flushed by a 1-second timer. Dropped without a
+    // shutdown, the client flushed during whichever spec ran next: it logged
+    // "Cannot log after tests are done", held Jest open (exit 1) and, in a
+    // full run, spent the fetch mock of the email specs, failing 32 of them.
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl);
+      const ai = { title: "Koncert", startsAt: "2027-01-05T20:00:00+01:00", city: "Osijek" };
+      const feedback = compareExtraction({ ai, final: { ...ai, startsAt: "2026-12-05T20:00:00+01:00" }, decision: "approved_auto", sourceText: "Koncert 5. prosinca, Osijek" });
+      sendExtractionFeedback({ feedback, ai: { traceId: "9".repeat(32) }, ids: { eventSourceId: 80, candidateIndex: 0 } });
+      await resetLangfuseForTests();
+    } finally {
+      await langfuse.close();
+    }
+    const later = jest.fn(async () => new Response("{}"));
+    const realFetch = global.fetch;
+    global.fetch = later as unknown as typeof fetch;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect(later).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = realFetch;
     }
   });
 
