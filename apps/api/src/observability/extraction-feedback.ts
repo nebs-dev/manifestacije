@@ -1,4 +1,4 @@
-import { langfuseCapturesContent, langfuseClient } from "./langfuse";
+import { langfuseCapturesContent, langfuseClient, trackLangfuseRequest } from "./langfuse";
 import { redactDeep, redactString } from "./redact";
 import { sourceDates, sourceTimes } from "../ai-parser/date-evidence";
 
@@ -325,7 +325,7 @@ export function sendExtractionFeedback(input: {
       const expected = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, value(k, v?.final)]));
       const actual = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, value(k, v?.ai)]));
       const verdicts = Object.fromEntries(Object.entries(feedback.fields).map(([k, v]) => [k, v?.verdict]));
-      void ensureDataset(client).then(() => client.dataset.createItem({
+      trackLangfuseRequest(ensureDataset(client).then(() => client.dataset.createItem({
         datasetName: CORRECTIONS_DATASET,
         id: key,
         input: !capture
@@ -335,7 +335,7 @@ export function sendExtractionFeedback(input: {
         metadata: redactDeep({ modelOutput: actual, verdicts, confirmedErrors: feedback.confirmedErrors, contentCaptured: capture, ...input.ids }),
         sourceTraceId: ai.traceId,
         sourceObservationId: ai.observationId,
-      })).catch(() => undefined);
+      })));
     }
   } catch {
     /* feedback is advisory: never affects the editor's action */

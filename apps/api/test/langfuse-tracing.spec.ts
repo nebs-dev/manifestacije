@@ -35,7 +35,10 @@ async function fakeLangfuse(): Promise<{ baseUrl: string; received: Received[]; 
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
-  return { baseUrl: `http://127.0.0.1:${port}`, received, close: () => new Promise((resolve) => server.close(() => resolve())) };
+  // Flushed before it stops listening: a request sent to a closed port fails,
+  // and the SDK keeps a failed request's timeout timer (up to 60 s) running.
+  const close = async () => { await flushLangfuse(); await new Promise<void>((resolve) => server.close(() => resolve())); };
+  return { baseUrl: `http://127.0.0.1:${port}`, received, close };
 }
 
 const SCREENSHOT_BASE64 = Buffer.from("PNG-bytes-of-a-private-poster ".repeat(40)).toString("base64");
@@ -231,6 +234,26 @@ describe("AI extraction traces sent to Langfuse", () => {
       expect(captured?.body).toContain("5. prosinca");
       expect(captured?.body).toContain("Tamburaša");
       expect(captured?.body).not.toContain("urednica@example.com");
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it("waits for a dataset example still being sent when flushed", async () => {
+    // Dataset examples are sent fire and forget. A flush that returned before
+    // them let a test close its stand-in server under a request still being
+    // made: the request failed, and the SDK, which clears its 60-second
+    // request timer only on a reply, kept Jest from exiting.
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl);
+      const ai = { title: "Koncert", startsAt: "2027-01-05T20:00:00+01:00", city: "Osijek" };
+      const feedback = compareExtraction({ ai, final: { ...ai, startsAt: "2026-12-05T20:00:00+01:00" }, decision: "approved_auto", sourceText: "Koncert 5. prosinca, Osijek" });
+      sendExtractionFeedback({ feedback, ai: { traceId: "7".repeat(32) }, ids: { eventSourceId: 81, candidateIndex: 0 } });
+
+      await flushLangfuse();
+
+      expect(langfuse.received.some((r) => r.path.includes("dataset-items"))).toBe(true);
     } finally {
       await langfuse.close();
     }
