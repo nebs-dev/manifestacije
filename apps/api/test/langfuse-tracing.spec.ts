@@ -7,7 +7,7 @@ import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import { Logger } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
-import { flushLangfuse, initLangfuse, resetLangfuseForTests } from "../src/observability/langfuse";
+import { flushLangfuse, initLangfuse, resetLangfuseForTests, setContentLedger, type ContentLedger } from "../src/observability/langfuse";
 import { compareExtraction, sendExtractionFeedback } from "../src/observability/extraction-feedback";
 import { CONTENT_OBSERVATION_NAME, purgeExpiredContent } from "../src/observability/langfuse-content-retention";
 import { currentLangfuseTraceId, runWithRequestContext } from "../src/observability/request-context";
@@ -70,6 +70,14 @@ describe("AI extraction traces sent to Langfuse", () => {
   afterEach(async () => { process.env = originalEnv; await resetLangfuseForTests(); jest.restoreAllMocks(); });
 
   let spans: InMemorySpanExporter;
+  /** Content traces recorded before any text is sent, as the API's database ledger does. */
+  let recordedTraces: string[];
+  const ledger = (record: ContentLedger["record"] = async (traceId) => { recordedTraces.push(traceId); }): ContentLedger => ({
+    record,
+    due: async () => [],
+    markSent: async () => undefined,
+    forget: async () => undefined,
+  });
   const exported = () => JSON.stringify(spans.getFinishedSpans().map((span) => ({ name: span.name, attributes: span.attributes })));
   const configure = (baseUrl: string, inMemory = true, extraEnv: Record<string, string> = {}) => {
     spans = new InMemorySpanExporter();
@@ -83,6 +91,8 @@ describe("AI extraction traces sent to Langfuse", () => {
       ...extraEnv,
     };
     expect(initLangfuse(inMemory ? spans : undefined)).toBe(true);
+    recordedTraces = [];
+    setContentLedger(ledger());
   };
 
   const SOURCE = "Koncert 20.12. u 19h, Kino Urania.\nKontakt osoba: Andrijana Horvat, urednica@example.com, 091 234 5678";
@@ -149,6 +159,7 @@ describe("AI extraction traces sent to Langfuse", () => {
       for (const free of ["Queen & ABBA", "Kino Urania", "Koncert 20.12."]) expect(structural).not.toContain(free);
       expect(structural).toContain(content.spanContext().traceId);
       expect(result.candidates[0]._ai).toMatchObject({ contentCaptured: true, contentTraceId: content.spanContext().traceId });
+      expect(recordedTraces).toEqual([content.spanContext().traceId]);
 
       const traces = exported();
 
@@ -239,6 +250,23 @@ describe("AI extraction traces sent to Langfuse", () => {
       context.disable();
       trace.disable();
       propagation.disable();
+      await langfuse.close();
+    }
+  });
+
+  it("puts no text on the content trace when the ledger could not record it", async () => {
+    // A trace the ledger does not know could not be found to delete later.
+    const langfuse = await fakeLangfuse();
+    try {
+      configure(langfuse.baseUrl, true, CAPTURE_FOR_OPERATOR);
+      expect((await purgeExpiredContent()).ok).toBe(true);
+      setContentLedger(ledger(async () => { throw new Error("database unavailable"); }));
+      await extractAs(OPERATOR);
+      await flushLangfuse();
+
+      expect(exported()).not.toContain("Queen & ABBA");
+      expect(exported()).not.toContain("Koncert 20.12.");
+    } finally {
       await langfuse.close();
     }
   });

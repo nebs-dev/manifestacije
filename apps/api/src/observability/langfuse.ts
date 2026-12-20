@@ -107,6 +107,41 @@ export function contentCaptureUserIds(): ReadonlySet<number> {
   return new Set(ids.filter((id) => /^[1-9]\d*$/.test(id)).map(Number));
 }
 
+/** A content trace in the ledger (IDs and times only). */
+export type ContentLedgerRow = { traceId: string; createdAt: Date; deleteSentAt: Date | null };
+
+/**
+ * Where content traces are recorded before any text is sent, so deletion
+ * never depends on what Langfuse still lists. The API registers a database
+ * ledger at start-up; without one, nothing is captured.
+ */
+export type ContentLedger = {
+  record(traceId: string, at: Date): Promise<void>;
+  /** Rows created before `before`, oldest first. */
+  due(before: Date, limit: number): Promise<ContentLedgerRow[]>;
+  markSent(traceIds: string[], at: Date): Promise<void>;
+  forget(traceIds: string[]): Promise<void>;
+};
+let contentLedger: ContentLedger | undefined;
+
+export function setContentLedger(ledger: ContentLedger | undefined): void {
+  contentLedger = ledger;
+}
+
+export function currentContentLedger(): ContentLedger | undefined {
+  return contentLedger;
+}
+
+/** Records a content trace; false (and so no text) when it could not be recorded. Never rejects. */
+export function recordContentTrace(traceId: string, at: Date = new Date()): Promise<boolean> {
+  if (!contentLedger) return Promise.resolve(false);
+  try {
+    return contentLedger.record(traceId, at).then(() => true, () => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 /**
  * Deletion runs hourly (langfuse-content-retention.ts). Without a run that
  * cleared everything due for this long, captured text could outlive its
@@ -129,7 +164,7 @@ export function contentPurgeFresh(now: Date = new Date()): boolean {
  * Whether this model call may carry free text. All of: the flag is on, the
  * signed-in user (recorded by JwtAuthGuard from the database, never from a
  * header) is an ADMIN, their ID is on the list, the text did not come from an
- * organizer, and deletion of old text is working. So an organizer's
+ * organizer, a ledger can record the trace, and deletion of old text is working. So an organizer's
  * submission is never captured, not even when an operator re-parses it;
  * neither is a scheduled run with no user behind it. What the operation is
  * called plays no part: a renamed or new operation cannot widen capture.
@@ -137,7 +172,7 @@ export function contentPurgeFresh(now: Date = new Date()): boolean {
 export function capturesContentFor(actor: { userId: number; role: string } | undefined, organizerContent = false, now: Date = new Date()): boolean {
   if (!langfuseCapturesContent() || organizerContent || !actor) return false;
   if (actor.role !== "ADMIN" || !contentCaptureUserIds().has(actor.userId)) return false;
-  return contentPurgeFresh(now);
+  return contentLedger !== undefined && contentPurgeFresh(now);
 }
 
 /** Scores and dataset items; undefined when Langfuse is off. */
@@ -156,7 +191,10 @@ export function trackLangfuseRequest(request: Promise<unknown>): void {
 
 /** For scripts and tests. Never awaited on a request path. */
 export async function flushLangfuse(): Promise<void> {
-  await Promise.allSettled([processor?.forceFlush(), client?.flush(), ...inFlight]);
+  // Pending requests first: a content observation ends only once its ledger
+  // row is written, and a span that ends after the flush would be left behind.
+  await Promise.allSettled([...inFlight]);
+  await Promise.allSettled([processor?.forceFlush(), client?.flush()]);
 }
 
 /**
@@ -173,6 +211,7 @@ export async function resetLangfuseForTests() {
   client = undefined;
   misconfigured = false;
   lastContentPurge = undefined;
+  contentLedger = undefined;
   await Promise.allSettled([stoppingClient?.shutdown(), stoppingProcessor?.shutdown()]);
 }
 

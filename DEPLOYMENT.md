@@ -239,9 +239,9 @@ or host:
   `LANGFUSE_BASE_URL` (the API logs which, by variable name only).
 - `aiContentCapture` is the `LANGFUSE_CAPTURE_CONTENT` flag. It stays
   `false` in production until content capture is approved.
-- `aiContentPurge`: `ok` when the hourly deletion of old captured text last
-  succeeded within three hours; `stale` holds capture back (even with the flag
-  on) until a run succeeds; `off` without Langfuse.
+- `aiContentPurge`: `ok` when an hourly deletion run of old captured text
+  found nothing overdue within the last three hours; `stale` holds capture
+  back (even with the flag on) until one does; `off` without Langfuse.
 
 The same response carries the monitored-source scheduler, aggregates only:
 
@@ -310,27 +310,41 @@ from a performer's name).
 model call's own trace. It goes into a separate *content trace* (one
 `event-extraction-content` observation, named `<operation>.content`), linked
 both ways by ID (`contentTraceId` on the call, `extractionTraceId` on the
-content). Langfuse's free plan has no retention setting (its 30-day window
-hides older data, it does not delete it), so the API deletes it itself:
-`LangfuseContentRetentionService` runs at start-up and every hour, lists the
-content observations that started more than `LANGFUSE_CONTENT_RETENTION_DAYS`
-ago, and deletes their traces (`DELETE /api/public/traces`, at most two
-batches of 1000 a run: 48 a day against Hobby's 50). With capture on and
-nothing due, a run deletes an ID no trace has, which proves the key may still
-delete. Langfuse completes a
-deletion within about 15 minutes, so text lives at most the retention period
-plus about 75 minutes. The call's own trace, with the editors' scores and the
-quality metrics, is never deleted.
+content). The call's own trace, with the editors' scores and the quality
+metrics, is never deleted.
 
-Capture fails closed: with the flag on, text is sent only while a deletion run
-that cleared everything due succeeded within the last three hours. A failed
-run (a key without delete rights, Langfuse down, a 429, a backlog bigger than
-one run) is reported to Sentry as `langfuse.content_purge`, and capture stays
-off until a run succeeds. Runs continue with the flag off, so text captured
-before it was turned off is still deleted. `LANGFUSE_SECRET_KEY` must
-therefore belong to a key that may delete traces ("Full access"). The key on
-Railway on 2026-12-20 could list but not delete (`403 traces:delete`); with it,
-capture would never start.
+Langfuse's free plan has no retention setting (its 30-day window hides older
+data, it does not delete it), so the API deletes content traces itself:
+
+- **Ledger first.** Each content trace is recorded in the `LangfuseContentTrace`
+  table (ID and time only) before any text is put on it; if that write fails,
+  the trace carries no text. What to delete therefore never depends on what
+  Langfuse still lists (on Hobby the API may only reach the last 30 days).
+- **Hourly runs** (`LangfuseContentRetentionService`, also at start-up) send
+  deletion for every ledger row older than `LANGFUSE_CONTENT_RETENTION_DAYS`,
+  plus any content trace Langfuse lists that the ledger lacks
+  (`DELETE /api/public/traces`, at most two batches of 1000 a run: 48 a day
+  against Hobby's 50).
+- **Confirmed, not assumed.** Langfuse accepts a deletion and completes it
+  later (usually within 15 minutes), without confirmation. A row is removed
+  only when a run at least 30 minutes after its deletion was sent no longer
+  lists the trace; until then it is sent again each run.
+- **Timing, while runs and deletions succeed:** text lives at most the
+  retention period plus about two and a half hours. During a failure (no
+  delete permission, Langfuse down, a backlog) it can stay longer: capture
+  stops, but text already sent stays until deletion works again.
+
+Capture fails closed: with the flag on, text is sent only while a ledger is
+registered and a run found nothing overdue within the last three hours.
+Overdue means a trace still not confirmed deleted 150 minutes after it fell
+due, a run that could not send everything due, or a trace too old for the
+listing to confirm (29 days). A failed or overdue run is reported to Sentry as
+`langfuse.content_purge`. With capture on and nothing due, a run deletes an ID
+no trace has, which proves the key may still delete. Runs continue with the
+flag off, so text captured before it was turned off is still deleted.
+`LANGFUSE_SECRET_KEY` must therefore belong to a key that may delete traces
+("Full access"). The key on Railway on 2026-12-20 could list but not delete
+(`403 traces:delete`); with it, capture would never start.
 
 Even with the flag on, a model call carries text only when all of these hold:
 - the signed-in user is an `ADMIN`. `JwtAuthGuard` records the user's ID and

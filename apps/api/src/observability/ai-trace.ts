@@ -1,7 +1,7 @@
 import { ROOT_CONTEXT, context } from "@opentelemetry/api";
 import { propagateAttributes, startObservation } from "@langfuse/tracing";
 import type { LangfuseGeneration, LangfuseSpan } from "@langfuse/tracing";
-import { capturesContentFor, langfuseEnabled } from "./langfuse";
+import { capturesContentFor, langfuseEnabled, recordContentTrace, trackLangfuseRequest } from "./langfuse";
 import { CONTENT_OBSERVATION_NAME } from "./langfuse-content-retention";
 import { redactDeep, redactString } from "./redact";
 import { currentRequestContext, currentRequestId, setLangfuseTraceId } from "./request-context";
@@ -131,15 +131,25 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     // context so it is not part of this request's trace. The API deletes it
     // after the retention period; the model call's trace below stays
     // structure only, and keeps the editors' scores after the text is gone.
+    // The trace is recorded in the ledger first, and text is put on it only
+    // once that succeeded: nothing is sent that could not be found to delete.
     const content: LangfuseSpan | undefined = capture
       ? context.with(ROOT_CONTEXT, () => propagateAttributes(
         { traceName: `${operation}.content`, tags: ["event-extraction-content", operation] },
-        () => startObservation(CONTENT_OBSERVATION_NAME, {
-          input: { text: redactString(start.promptText, 12_000), sourceUrl: bareUrl(start.sourceUrl) },
-          metadata: { operation, inputKind: start.inputKind, requestId },
-        }),
+        () => startObservation(CONTENT_OBSERVATION_NAME, { metadata: { operation, inputKind: start.inputKind, requestId } }),
       ))
       : undefined;
+    const recorded = content ? recordContentTrace(content.traceId) : undefined;
+    const contentInput = content ? { text: redactString(start.promptText, 12_000), sourceUrl: bareUrl(start.sourceUrl) } : undefined;
+    const finishContent = (attributes: { output?: unknown; level?: "ERROR"; statusMessage?: string }) => {
+      if (!content || !recorded) return;
+      trackLangfuseRequest(recorded.then((ok) => {
+        try {
+          if (ok) content.update({ input: contentInput, ...attributes });
+          content.end();
+        } catch { /* tracing never fails the extraction */ }
+      }));
+    };
     const generation: LangfuseGeneration = propagateAttributes(
       {
         traceName: operation,
@@ -209,8 +219,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
             },
           });
           generation.end();
-          content?.update({ output: { raw: redactString(result.rawOutput, 20_000), candidates: redactDeep(result.candidates.map(trackedFields)) } });
-          content?.end();
+          finishContent({ output: { raw: redactString(result.rawOutput, 20_000), candidates: redactDeep(result.candidates.map(trackedFields)) } });
         } catch { /* tracing never fails the extraction */ }
       },
       failed(reason, details) {
@@ -226,8 +235,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
             metadata: { providerStatus: details?.providerStatus },
           });
           generation.end();
-          content?.update({ output: details?.rawOutput === undefined ? undefined : { raw: redactString(details.rawOutput, 20_000) }, level: "ERROR", statusMessage: reason });
-          content?.end();
+          finishContent({ output: details?.rawOutput === undefined ? undefined : { raw: redactString(details.rawOutput, 20_000) }, level: "ERROR", statusMessage: reason });
         } catch { /* tracing never fails the extraction */ }
       },
     };
