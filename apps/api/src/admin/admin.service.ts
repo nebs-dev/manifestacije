@@ -1154,7 +1154,9 @@ export class AdminService {
         // kept behind another one. Only then are the other slugs read: one
         // small query, and only for feedback.
         const categories = categoryIds && categoryIds.length > 1 && primaryCategory !== originalCandidate.category
-          ? (await db.category.findMany({ where: { id: { in: categoryIds } }, select: { slug: true } })).map((c) => c.slug)
+          // Primary first, as the editor ordered them; findMany has no order of its own.
+          ? (await db.category.findMany({ where: { id: { in: categoryIds } }, select: { id: true, slug: true } }))
+            .sort((a, b) => categoryIds.indexOf(a.id) - categoryIds.indexOf(b.id)).map((c) => c.slug)
           : undefined;
         feedback = {
           feedback: compareExtraction({

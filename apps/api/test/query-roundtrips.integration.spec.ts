@@ -92,8 +92,7 @@ integration("database round-trips per request", () => {
     await measure("GET /api/admin/events/:id", () => admin.event(eventId));
     await measure("GET /api/public/events", () => feed.events({}));
     await measure("GET /api/public/events/:slug", () => feed.event("rt-koncert-3"));
-    // eslint-disable-next-line no-console
-    if (process.env.ROUNDTRIP_REPORT) console.log(JSON.stringify({ roundTrips: report, ms: timings }, null, 2));
+    if (process.env.ROUNDTRIP_REPORT) process.stdout.write(`${JSON.stringify({ roundTrips: report, ms: timings }, null, 2)}\n`);
     const overBudget = Object.entries(BUDGET).filter(([label, budget]) => report[label] > budget).map(([label, budget]) => `${label}: ${report[label]} > ${budget}`);
     expect(overBudget).toEqual([]);
   });

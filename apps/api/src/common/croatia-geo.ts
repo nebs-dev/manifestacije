@@ -108,7 +108,8 @@ async function geoFetch(url: string, init: RequestInit): Promise<Response> {
     const response = await fetch(url, { ...init, signal: controller.signal });
     // The body is read after the headers arrive, so it needs the same deadline.
     const body = await response.text();
-    return new Response(body, { status: response.status, headers: response.headers });
+    // A 204 or 304 may not carry a body, and the Response constructor throws if given one.
+    return new Response([204, 304].includes(response.status) ? null : body, { status: response.status, headers: response.headers });
   } finally {
     clearTimeout(timer);
   }

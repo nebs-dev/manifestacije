@@ -165,7 +165,8 @@ describe("AI extraction traces sent to Langfuse", () => {
     // full run, spent the fetch mock of the email specs, failing 32 of them.
     const langfuse = await fakeLangfuse();
     try {
-      configure(langfuse.baseUrl);
+      // A 50 ms flush interval instead of the 1-second default, to keep the wait short.
+      configure(langfuse.baseUrl, true, { LANGFUSE_FLUSH_INTERVAL: "0.05" });
       const ai = { title: "Koncert", startsAt: "2027-01-05T20:00:00+01:00", city: "Osijek" };
       const feedback = compareExtraction({ ai, final: { ...ai, startsAt: "2026-12-05T20:00:00+01:00" }, decision: "approved_auto", sourceText: "Koncert 5. prosinca, Osijek" });
       sendExtractionFeedback({ feedback, ai: { traceId: "9".repeat(32) }, ids: { eventSourceId: 80, candidateIndex: 0 } });
@@ -177,7 +178,7 @@ describe("AI extraction traces sent to Langfuse", () => {
     const realFetch = global.fetch;
     global.fetch = later as unknown as typeof fetch;
     try {
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await new Promise((resolve) => setTimeout(resolve, 300));
       expect(later).not.toHaveBeenCalled();
     } finally {
       global.fetch = realFetch;
