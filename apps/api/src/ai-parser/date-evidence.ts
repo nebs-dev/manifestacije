@@ -143,7 +143,13 @@ export function sourceTimes(text: string): string[] {
   for (const match of masked.matchAll(pattern)) {
     // "19,30 h" is a clock; "12,50" alone is as likely a price. A comma needs
     // the hour word after it or "u/od/do" before it.
-    if (match[2] === "," && !match[4] && !/(?:\bu|\bod|\bdo|pocetkom|vrijeme\s*:)\s*$/.test(masked.slice(Math.max(0, match.index! - 15), match.index))) continue;
+    if (match[2] === "," && !match[4]) {
+      const before = masked.slice(Math.max(0, match.index! - 15), match.index);
+      const after = masked.slice(match.index! + match[0].length);
+      if (!/(?:\bu|\bod|\bdo|pocetkom|vrijeme\s*:)\s*$/.test(before)) continue;
+      // "od 12,50 EUR", "od 10,00 do 15,00 kn": prices read the same way.
+      if (/^\s*(?:(?:do|[-–—])\s*\d{1,4}(?:,\d{1,2})?\s*)?(?:eur\b|€|kn\b|kuna|hrk\b)/.test(after)) continue;
+    }
     if (match[2] === "." && !match[4] && +match[1] <= 31 && +match[3] >= 1 && +match[3] <= 12) {
       const before = masked.slice(Math.max(0, match.index! - 15), match.index);
       const after = masked.slice(match.index! + match[0].length);

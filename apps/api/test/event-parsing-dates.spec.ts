@@ -141,7 +141,7 @@ describe("Zagreb parser regressions", () => {
   it("does not read a range of days as opening hours", () => {
     expect(sourceTimes("od 10. do 18.12.")).toEqual([]);
   });
-  it.each(["cijena 19,30 EUR", "ulaznica 12,50", "19,30 kn"])("does not read the amount %s as a time", (text) => {
+  it.each(["cijena 19,30 EUR", "ulaznica 12,50", "19,30 kn", "Ulaznice od 12,50 EUR", "od 10,00 do 15,00 EUR", "ulaz do 5,00 €", "od 12,50 kn"])("does not read the amount %s as a time", (text) => {
     expect(sourceTimes(text)).toEqual([]);
   });
   it.each(["12.10.", "12.10.2027.", "2027-10-12", "12.10", "31.12.2027.", "20:99", "24:00"])("never uses date/invalid token %s as a time", (text) => {
