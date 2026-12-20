@@ -88,6 +88,24 @@ describe("scoring", () => {
     expect(compareRuns(wrongYear, good).regressed).toBe(false);
     expect(compareRuns(good, good).regressed).toBe(false);
   });
+
+  it("calls a run regressed when it covered fewer cases, such as one stopped early by its budget", () => {
+    const right = { title: "Koncert", startsAt: "2026-12-05T20:00:00+01:00", venueName: "Kino Urania", city: "Osijek" };
+    const other = { ...testCase, id: "y" };
+    const full = summarize([scoreCase(testCase, [right]), scoreCase(other, [right])]);
+    const stoppedEarly = summarize([scoreCase(testCase, [right])]);
+    expect(compareRuns(full, stoppedEarly)).toMatchObject({ missingCases: ["y"], regressed: true });
+  });
+
+  it("shows latency, tokens and cost side by side without gating on them", () => {
+    const right = { title: "Koncert", startsAt: "2026-12-05T20:00:00+01:00", venueName: "Kino Urania", city: "Osijek" };
+    const before = { ...summarize([scoreCase(testCase, [right])]), latencyMs: { p50: 900, max: 1200 }, tokens: { input: 5000, output: 400 }, spentUsdEstimate: 0.01 };
+    const after = { ...summarize([scoreCase(testCase, [right])]), latencyMs: { p50: 1800, max: 2500 }, tokens: { input: 9000, output: 800 }, spentUsdEstimate: 0.02 };
+    expect(compareRuns(before, after)).toMatchObject({
+      latencyP50Ms: { before: 900, after: 1800 }, tokens: { before: { input: 5000, output: 400 }, after: { input: 9000, output: 800 } },
+      spentUsdEstimate: { before: 0.01, after: 0.02 }, regressed: false,
+    });
+  });
 });
 
 /**

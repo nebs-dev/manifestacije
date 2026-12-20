@@ -88,25 +88,38 @@ export function summarize(results: CaseResult[], meta: { promptVersion?: string;
   };
 }
 
-/** Two runs side by side, e.g. the current prompt against a changed one. */
+/** What a live run adds to the summary; absent from a replayed one. */
+type RunCost = { latencyMs?: { p50: number; max: number }; tokens?: { input: number; output: number }; spentUsdEstimate?: number };
+
 /**
- * Case by case. `regressed` is the gate for a prompt or model change: a case
- * that passed now fails, or any field's error count, missed events or
- * invented events went up, even inside a case that was already failing.
+ * Two runs side by side, e.g. the current prompt against a changed one, case
+ * by case. `regressed` is the gate for a prompt or model change: a case that
+ * passed now fails, a case of the first run is missing from the second (a
+ * run stopped early by its budget has fewer cases and so fewer errors), fewer
+ * cases pass, or any field's error count, missed events or invented events
+ * went up, even inside a case that was already failing. Latency, tokens and
+ * cost are shown but do not gate: one live run is too noisy for that.
  */
-export function compareRuns(before: EvalSummary, after: EvalSummary) {
+export function compareRuns(before: EvalSummary & RunCost, after: EvalSummary & RunCost) {
   const fields = [...new Set([...Object.keys(before.fieldErrors), ...Object.keys(after.fieldErrors)])] as TrackedField[];
   const byId = new Map(before.results.map((r) => [r.id, r]));
   const fieldErrors = Object.fromEntries(fields.map((f) => [f, { before: before.fieldErrors[f] ?? 0, after: after.fieldErrors[f] ?? 0 }]));
   const newlyFailing = after.results.filter((r) => !r.passed && byId.get(r.id)?.passed).map((r) => r.id);
+  const afterIds = new Set(after.results.map((r) => r.id));
+  const missingCases = before.results.filter((r) => !afterIds.has(r.id)).map((r) => r.id);
   const worse = Object.values(fieldErrors).some((c) => c.after > c.before)
-    || after.missedEvents > before.missedEvents || after.extraEvents > before.extraEvents;
+    || after.missedEvents > before.missedEvents || after.extraEvents > before.extraEvents
+    || after.passedCases < before.passedCases;
   return {
     promptVersions: { before: before.promptVersion, after: after.promptVersion },
     passedCases: { before: before.passedCases, after: after.passedCases, of: after.cases },
     fieldErrors,
     newlyFailing,
     newlyPassing: after.results.filter((r) => r.passed && byId.get(r.id) && !byId.get(r.id)!.passed).map((r) => r.id),
-    regressed: newlyFailing.length > 0 || worse,
+    missingCases,
+    latencyP50Ms: { before: before.latencyMs?.p50, after: after.latencyMs?.p50 },
+    tokens: { before: before.tokens, after: after.tokens },
+    spentUsdEstimate: { before: before.spentUsdEstimate, after: after.spentUsdEstimate },
+    regressed: newlyFailing.length > 0 || missingCases.length > 0 || worse,
   };
 }
