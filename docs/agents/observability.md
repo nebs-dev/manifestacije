@@ -54,8 +54,14 @@ python3 scripts/observability/obs.py parser-quality 7            # AI parser qua
 python3 scripts/observability/obs.py parser-trace <traceId>      # one model call, its candidates and verdicts
 ```
 
-`parser-quality` and `parser-trace` read Langfuse only and return structure and
-counts, never candidate wording. `parser-quality` counts an editor's change as
+`parser-quality` and `parser-trace` read Langfuse only. `parser-quality`
+returns structure and counts, never candidate wording. `parser-trace` prints
+each candidate as the trace stores it: structure only while
+`LANGFUSE_CAPTURE_CONTENT` is off (production), but redacted titles, venues and
+addresses for a call that captured content, so treat its output like the
+trace itself and keep it out of reports. The undecided count is an
+approximation: candidates the API dropped as past after the trace was written
+(organizer submissions, URL parses, re-parses) count as undecided. `parser-quality` counts an editor's change as
 an error only for the confirmed verdicts (`missing`, `extraction_error`,
 `fabricated`); `editorial` and `uncertain` are reported apart. Its aggregation
 is checked offline by `python3 -I scripts/observability/test_obs.py`.
