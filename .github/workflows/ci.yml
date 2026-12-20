@@ -26,9 +26,15 @@ on:
 permissions:
   contents: read
 
+# Only a superseded pull-request run is cancelled. A run on main is never
+# cancelled by a newer push: each main commit keeps its own result, and the
+# group key for main includes the SHA so two quick merges do not queue-cancel.
+# (Railway and Vercel deploy from a push to main on their own; this workflow
+# does not deploy anything, so cancelling here could never stop a deployment,
+# but a main commit without a finished CI result is a hole in the history.)
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Matches what the API actually runs. Railway builds this service with
@@ -41,11 +47,64 @@ env:
   PNPM_VERSION: "11.9.0"
 
 jobs:
+  # Decides whether the application jobs are needed at all. The three jobs
+  # below are the repository ruleset's required checks; a job skipped by `if`
+  # is reported by GitHub as skipped, which satisfies a required check, whereas
+  # a workflow-level `paths:` filter would leave the check pending forever.
+  # Only a pull request that changes nothing but documentation skips them.
+  # Everything else (push to main, manual runs, any code, config, lockfile,
+  # workflow, Prisma, e2e or unknown path) runs the full pipeline, and so does
+  # a failure of this job or of the diff: the application jobs run unless this
+  # job positively says `app=false`.
+  changes:
+    name: Detect application changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The pull_request checkout is a merge commit whose first parent is
+          # the base branch tip, so HEAD^1..HEAD is exactly the PR's change.
+          fetch-depth: 2
+      - id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "Not a pull request: running everything."
+            exit 0
+          fi
+          files="$(git diff --name-only HEAD^1 HEAD)"
+          echo "Changed files:"; echo "$files"
+          if [ -z "$files" ]; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "No files listed: running everything to be safe."
+            exit 0
+          fi
+          # Documentation only: anything under docs/ or a Markdown file in the
+          # repository root. No test reads these files (checked: the only
+          # docs/ strings in apps/ are URLs). Every other path counts as
+          # application, including .github/**, package.json, the lockfile,
+          # pnpm-workspace.yaml, prisma/**, apps/**, e2e/**, packages/**,
+          # scripts/**, playwright config and .coderabbit.yaml.
+          if grep -Evq '^(docs/.*|[^/]+\.md)$' <<<"$files"; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+            echo "Documentation only: application jobs are skipped."
+          fi
+
   # Fast feedback: the two unit suites plus both typechecks. Nothing here needs
   # a database or a browser, so it finishes in a couple of minutes and catches
   # most mistakes before the slower job starts.
   checks:
     name: Typecheck, lint and unit tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -93,6 +152,8 @@ jobs:
   # break rather than hiding inside the E2E job's setup.
   build:
     name: Production build
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -125,6 +186,8 @@ jobs:
   # than the critical path. Run them locally with `pnpm e2e`.
   e2e:
     name: E2E (Chromium, full suite)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
