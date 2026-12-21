@@ -3,8 +3,8 @@
 A daily, encrypted, logical backup of the production PostgreSQL database
 into a private Railway Bucket in the EU, independent of the database volume.
 
-**Status: not provisioned.** The scripts are tested locally (below). Nothing
-runs in production until the owner approves provisioning.
+**Status: running in production since 2026-12-21** (owner-approved). What
+exists, the first run and the restore drill: see Provisioning below.
 
 ## Design
 
@@ -16,7 +16,7 @@ Railway cron service "db-backup" (europe-west4, same project, daily 02:30 UTC)
   fingerprint.sql on the restored copy                row count + md5 per table
   age --encrypt -r <public key>      the private key never reaches Railway
   PUT  bucket/postgres/daily/<stamp>.fingerprint.age, then <stamp>.dump.age
-       (also under monthly/ on the first successful run of each month)
+       (also under monthly/ by the first run of each month that stores a dump)
   HEAD each object: stored size == local size
   check-in ok | error                Sentry cron monitor alerts on error or a missed run;
                                      a refused ok check-in fails the run
@@ -28,7 +28,7 @@ Railway cron service "db-backup" (europe-west4, same project, daily 02:30 UTC)
 | Private EU storage | Railway Bucket, region `ams` (EU West); buckets are private, public buckets are not supported |
 | Independent of the volume | A logical dump in object storage; deleting or wiping the Postgres volume does not touch it |
 | Encryption, restricted access | age public-key encryption before upload; the bucket also encrypts at rest. The private key is kept offline by the owner and is set on Railway only for the duration of a restore |
-| Retention, cleanup | Bucket lifecycle rules: `postgres/daily/` deleted after 35 days, `postgres/monthly/` after 400 days. A monthly copy is made by the first run of the month that succeeds, so a failed run on the 1st does not lose the month |
+| Retention, cleanup | Bucket lifecycle rules: `postgres/daily/` deleted after 35 days, `postgres/monthly/` after 400 days. The monthly copy comes from the first run of the month that stores a complete pair (fingerprint and dump), so a run that fails before storing on the 1st does not lose the month; a run that stored the pair but whose final check-in was refused still counts |
 | Failure detection | `BACKUP_CHECKIN_URL` (required; `none` disables it on purpose): Sentry cron monitor (in_progress, ok, error); a missed or failed run alerts by email. The cron run's own exit status shows in Railway |
 | Tested restore | Every run restores its own dump into a throwaway cluster before uploading it, so a dump that cannot be restored fails the run and alerts. `restore.sh` restores only into an empty database and compares the result with the fingerprint stored next to the dump (exact, not "plausible"). `test-local.sh` covers both |
 | No laptop copies | Dump, upload and restore all run on Railway; the local test uses synthetic data only |

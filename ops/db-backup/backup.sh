@@ -142,7 +142,7 @@ upload "$dump.age" "$prefix/daily/$stamp.dump.age"
 # One monthly copy per calendar month: the first run of the month that stores
 # a monthly dump. A run that failed half-way left at most a fingerprint, so a
 # month counts as covered only once a dump is there.
-month="$(date -u +%Y-%m)"
+month="${stamp%%-??T*}" # the stamp's own month, even if the run crosses midnight UTC at a month end
 monthly="$(s3_list "$prefix/monthly/$month")"
 if ! printf '%s\n' "$monthly" | grep -q '\.dump\.age$'; then
   upload "$work/fingerprint.age" "$prefix/monthly/$stamp.fingerprint.age"

@@ -150,8 +150,10 @@ if run_env "${s3_env[@]}" -e DATABASE_URL="$src_url" -e BACKUP_AGE_RECIPIENT="$r
      -e BACKUP_MIN_TABLES=3 -e BACKUP_CHECKIN_URL=http://hook:8000/broken "$img" >/dev/null 2>&1; then
   fail "a backup whose ok check-in failed exited 0"
 fi
+grep -q 'CHECKIN /broken?status=ok' <<<"$(docker logs "$id-hook" 2>/dev/null)" || fail "run stopped before its ok check-in"
+[ "$(list postgres/daily/ | grep -c '\.dump\.age$')" = 3 ] || fail "run with a refused ok check-in stored no daily dump"
 key="$(list postgres/daily/ | grep '\.dump\.age$' | tail -n 1)"
-ok "refused ok check-in fails the run"
+ok "refused ok check-in fails the run (after storing its dump)"
 
 # 2d. A restore of a dump without a stored fingerprint is refused by default.
 nofp="postgres/daily/0000-orphan.dump.age"
