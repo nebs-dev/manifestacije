@@ -175,6 +175,65 @@
         }
       ],
       "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Božićni sajam rukotvorina\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2026-12-20T10:00:00\",\n      \"dateText\": \"u nedjelju, 20. prosinca\",\n      \"timeText\": \"od 10 do 18 sati\",\n      \"endsAt\": \"2026-12-20T18:00:00\",\n      \"endDateText\": \"20. prosinca\",\n      \"endTimeText\": \"od 10 do 18 sati\",\n      \"isAllDay\": false,\n      \"occurrences\": [],\n      \"venueName\": \"Trg Ante Starčevića\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"sajmovi\",\n      \"isFree\": true,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+    },
+    {
+      "id": "weekly-cinema-programme",
+      "note": "Shape of a monitored cinema programme (2026-12-19 check): day headings, then a time and a film per line; a film's screenings move between hours from day to day. Every screening is a term of that film, at its own hour.",
+      "input": {
+        "rawText": "Kino Urania, Osijek: program 17.12.2026.-19.12.2026. četvrtak 17.12.2026. 18:40 Kino klub: Snježna kraljica (82 min) 20:15 Ljetni vjetar (150 min) petak 18.12.2026. 21:00 Kino klub: Snježna kraljica (82 min) subota 19.12.2026. 18:40 Kino klub: Snježna kraljica (82 min) 20:15 Ljetni vjetar (150 min)"
+      },
+      "expected": [
+        {
+          "title": "Snježna kraljica",
+          "startsAt": "2026-12-17T18:40:00+01:00",
+          "venueName": "Kino Urania",
+          "city": "Osijek",
+          "category": "film",
+          "occurrences": [
+            {
+              "startsAt": "2026-12-17T18:40:00+01:00"
+            },
+            {
+              "startsAt": "2026-12-18T21:00:00+01:00"
+            },
+            {
+              "startsAt": "2026-12-19T18:40:00+01:00"
+            }
+          ]
+        },
+        {
+          "title": "Ljetni vjetar",
+          "startsAt": "2026-12-17T20:15:00+01:00",
+          "venueName": "Kino Urania",
+          "city": "Osijek",
+          "category": "film",
+          "occurrences": [
+            {
+              "startsAt": "2026-12-17T20:15:00+01:00"
+            },
+            {
+              "startsAt": "2026-12-19T20:15:00+01:00"
+            }
+          ]
+        }
+      ],
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Snježna kraljica\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2026-12-17T18:40:00\",\n      \"dateText\": \"četvrtak 17.12.2026.\",\n      \"timeText\": \"18:40\",\n      \"endsAt\": \"\",\n      \"endDateText\": \"\",\n      \"endTimeText\": \"\",\n      \"isAllDay\": false,\n      \"occurrences\": [\n        {\n          \"startsAt\": \"2026-12-17T18:40:00\",\n          \"endsAt\": null,\n          \"dateText\": \"četvrtak 17.12.2026.\",\n          \"timeText\": \"18:40\",\n          \"endDateText\": \"\",\n          \"endTimeText\": \"\",\n          \"isAllDay\": false\n        },\n        {\n          \"startsAt\": \"2026-12-18T21:00:00\",\n          \"endsAt\": null,\n          \"dateText\": \"petak 18.12.2026.\",\n          \"timeText\": \"21:00\",\n          \"endDateText\": \"\",\n          \"endTimeText\": \"\",\n          \"isAllDay\": false\n        },\n        {\n          \"startsAt\": \"2026-12-19T18:40:00\",\n          \"endsAt\": null,\n          \"dateText\": \"subota 19.12.2026.\",\n          \"timeText\": \"18:40\",\n          \"endDateText\": \"\",\n          \"endTimeText\": \"\",\n          \"isAllDay\": false\n        }\n      ],\n      \"venueName\": \"Kino Urania\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"film\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.8,\n      \"missingFields\": [],\n      \"warnings\": []\n    },\n    {\n      \"title\": \"Ljetni vjetar\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2026-12-17T20:15:00\",\n      \"dateText\": \"četvrtak 17.12.2026.\",\n      \"timeText\": \"20:15\",\n      \"endsAt\": \"\",\n      \"endDateText\": \"\",\n      \"endTimeText\": \"\",\n      \"isAllDay\": false,\n      \"occurrences\": [\n        {\n          \"startsAt\": \"2026-12-17T20:15:00\",\n          \"endsAt\": null,\n          \"dateText\": \"četvrtak 17.12.2026.\",\n          \"timeText\": \"20:15\",\n          \"endDateText\": \"\",\n          \"endTimeText\": \"\",\n          \"isAllDay\": false\n        },\n        {\n          \"startsAt\": \"2026-12-19T20:15:00\",\n          \"endsAt\": null,\n          \"dateText\": \"subota 19.12.2026.\",\n          \"timeText\": \"20:15\",\n          \"endDateText\": \"\",\n          \"endTimeText\": \"\",\n          \"isAllDay\": false\n        }\n      ],\n      \"venueName\": \"Kino Urania\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"film\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.8,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+    },
+    {
+      "id": "film-page-without-screenings",
+      "note": "A film's own page, as enrichment fetches it (2026-12-19): synopsis and running time, no screening dates. The start must stay empty; the listing supplies it.",
+      "input": {
+        "rawText": "Snježna kraljica. Kino klub. Trajanje: 82 min. Žanr: drama. Redatelj vraća se u rodno selo nakon dvadeset godina i zatječe obitelj podijeljenu oko očeve zemlje. Raspored prikazivanja Kino Urania, Osijek."
+      },
+      "expected": [
+        {
+          "title": "Snježna kraljica",
+          "venueName": "Kino Urania",
+          "city": "Osijek",
+          "category": "film"
+        }
+      ],
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Snježna kraljica\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"\",\n      \"dateText\": \"\",\n      \"timeText\": \"\",\n      \"endsAt\": \"\",\n      \"isAllDay\": false,\n      \"occurrences\": [],\n      \"venueName\": \"Kino Urania\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"film\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.6,\n      \"missingFields\": [\n        \"startsAt\"\n      ],\n      \"warnings\": [\n        \"Stranica ne navodi termine prikazivanja.\"\n      ]\n    }\n  ]\n}"
     }
   ]
 }
