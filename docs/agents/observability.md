@@ -251,6 +251,14 @@ of their records to one `jq -s` run (never merge per-deployment
 percentiles). Always pass `-s manifestacije`: a checkout may be linked to
 another service in the project (Postgres, `pg-move-copy`).
 
+In an interactive session, group the deployments into one run as below. The
+scheduled job cannot: Claude Code refuses a `{ …; }` group or a `( … )`
+subshell before it runs ("can't be checked before it runs", tested
+2026-12-21), so the job runs the pipeline once per deployment
+(`railway logs -s manifestacije <id> … | jq -s -r '…'`), reports each
+deployment's figures with its `n`, and takes the whole-window view from
+Sentry's sampled spans above.
+
 ```bash
 { railway logs -s manifestacije <deploymentId1> --http --since 7d --lines 5000 --json;
   railway logs -s manifestacije <deploymentId2> --http --since 7d --lines 5000 --json; } | jq -s -r '

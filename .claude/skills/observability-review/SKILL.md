@@ -50,8 +50,10 @@ not answer and continue with the rest. Then gather, excluding synthetic traffic:
    --since 7d --lines 5000 --json`, more windows if capped; `--since` covers
    only the current deployment, so query every deployment live at any point in
    the window, including the one active when it began, with IDs from
-   `railway deployment list -s manifestacije --limit 1000 --json`, and feed
-   them all to one `jq -s` run): requests, p50/p95
+   `railway deployment list -s manifestacije --limit 1000 --json`; run the
+   pipeline once per deployment, because a grouped `{ …; }` or `( … )`
+   command is refused here, and report each deployment's figures with its
+   `n` rather than merging percentiles): requests, p50/p95
    per route, 4xx/5xx and 499s, slowest routes. Cross-check with Sentry's
    sampled spans (the `dataset=spans` recipe). Aggregate with the `jq` recipe
    in `docs/agents/observability.md`: the scheduled job's shell allows only
