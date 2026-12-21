@@ -101,15 +101,21 @@ export default function PravilaPrivatnostiPage() {
             kategoriju).
           </p>
           <p>
-            Bilježenje sadržaja u Langfuseu trenutačno je isključeno. Ako ga uključimo, sadržaj ćemo
-            bilježiti samo kad obradu pokrene jedna od dvije imenovane članice našeg uredničkog
-            tima: tada Langfuse prima i poslani tekst, adresu izvora (bez parametara upita) i rezultat obrade,
+            Bilježenje sadržaja u Langfuseu trenutačno je isključeno. Ako ga uključimo, bilježit ćemo
+            samo sadržaj koji jedna od dvije određene članice našeg uredničkog tima, sa svog
+            organizatorskog korisničkog računa (popis tih računa određen je u kodu aplikacije),
+            sama napiše ili priloži kao sliku pri slanju događaja, bez poveznice. Ne bilježimo
+            sadržaj preuzet s poveznice ili web-stranice, tuđe poruke koje netko zalijepi (npr.
+            proslijeđeni e-mail), ponovnu obradu već spremljenih izvora, dopune postojećih događaja
+            ni automatsko preuzimanje događaja s praćenih stranica, bez obzira na to tko ih pokrene.
+            Tada Langfuse prima i poslani tekst i rezultat obrade,
             uključujući tekst koji je model pročitao sa slike, nakon što iz njih uklonimo e-mail
             adrese, brojeve telefona, kontaktne retke i pristupne ključeve. Imena osoba spomenuta
-            u tekstu izvan kontaktnih redaka ne uklanjamo. Same slike ne šaljemo. Taj sadržaj
-            automatski brišemo nakon 7 dana, a u sigurnosnim kopijama pružatelja može ostati još do
-            30 dana. Ako brisanje ne radi, prestajemo ga slati. Sadržaj koji pošalju drugi
-            organizatori nikad se ne šalje Langfuseu.
+            u tekstu izvan kontaktnih redaka ne uklanjamo. Same slike ne šaljemo. Taj sadržaj naša
+            aplikacija automatski briše nakon 7 dana (rok je određen u kodu i ne može se produljiti
+            postavkom), a u sigurnosnim kopijama pružatelja može ostati još do 30 dana. Ako brisanje
+            ne radi, prestajemo ga slati. Sadržaj koji pošalju drugi organizatori nikad se ne šalje
+            Langfuseu.
           </p>
 
           <h3>f) Analitika i snimanje sesija (samo uz privolu)</h3>
@@ -216,7 +222,7 @@ export default function PravilaPrivatnostiPage() {
           <ul>
             <li>Tehnički zapisi poslužitelja: 30 dana.</li>
             <li>Snimke sesija (uz privolu): do 30 dana.</li>
-            <li>Tekst i rezultati automatske obrade u Langfuseu (samo ako je bilježenje sadržaja uključeno, vidi 2.e): 7 dana, uz do 30 dana u sigurnosnim kopijama pružatelja.</li>
+            <li>Tekst i rezultati automatske obrade u Langfuseu (samo ako je bilježenje sadržaja uključeno, vidi 2.e): naša ih aplikacija briše nakon 7 dana; u sigurnosnim kopijama pružatelja mogu ostati još do 30 dana.</li>
             <li>Tehnički zapisi automatske obrade u Langfuseu (bez poslanog teksta i slika): za njih zasad nije određen rok čuvanja i ne brišu se automatski.</li>
             <li>Ostali zapisi radnji i grešaka u alatima za dijagnostiku: do 12 mjeseci.</li>
             <li>Podaci računa organizatora: čuvaju se dok je račun aktivan. Na zahtjev brišemo račun i sve vezane osobne podatke u roku od 30 dana.</li>
