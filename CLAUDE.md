@@ -6,8 +6,9 @@
 
 ## Agent skills
 
-Five of the skills below come from the `mattpocock-skills` plugin; the sixth,
-`retro-after-incident`, is this repo's own and travels with it in
+Five of the skills below come from the `mattpocock-skills` plugin; the other
+four (`retro-after-incident`, `investigate-bug`, `analyze-ux`,
+`observability-review`) are this repo's own and travel with it in
 `.claude/skills/`. The plugin is installed **per machine, not through this
 repo**, so a fresh clone has the routing rules but not the plugin until
 someone runs:
@@ -33,6 +34,9 @@ mean.
 | `mattpocock-skills:tdd` | model-invocable | new business logic, or changing existing behaviour |
 | `mattpocock-skills:pr` | model-invocable | writing a PR body |
 | `retro-after-incident` | model-invocable, in this repo | a production incident, a serious regression, a defect both tests and review missed, or the same class of mistake twice |
+| `investigate-bug` | model-invocable, in this repo | a production problem to reconstruct from telemetry: a user report, a Referentni broj, a Sentry issue, a failed AI parse |
+| `analyze-ux` | model-invocable, in this repo | how organizers, admins or visitors really use a workflow in production: friction, abandonment, slow steps |
+| `observability-review` | model-invocable, in this repo | a periodic production review (errors, workflows, UX, AI parser, performance) ending in a backlog; also run weekly by a scheduled job |
 | `mattpocock-skills:retro` | **you invoke it**: `/mattpocock-skills:retro` | a retrospective on a whole working session |
 
 Nobody has to name any of these. Every row except the last fires from its own
@@ -256,3 +260,9 @@ and the working tree as `git status --short` shows it.
   sends real mail.
 - Commit locally only after the local gate is green; push, open or update a
   PR, merge or deploy only on explicit approval — see **Finishing a change**.
+- Production telemetry (PostHog, Sentry, Langfuse) is read through
+  `scripts/observability/obs.py` and the `posthog-eu` / `langfuse-eu` MCP
+  servers with read-only credentials from the macOS Keychain — never by asking
+  the user to open a dashboard, and never with a write. Access, identifiers,
+  recipes and the rules on credentials and personal data:
+  `docs/agents/observability.md`.
