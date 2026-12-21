@@ -34,7 +34,7 @@ Railway cron service "db-backup" (europe-west4, same project, daily 02:30 UTC)
 | No laptop copies | Dump, upload and restore all run on Railway; the local test uses synthetic data only |
 
 **Recovery objectives.** RPO: up to 24 hours (one dump a day; writes after
-the last dump are lost). Railway's daily volume backups (not enabled, see
+the last dump are lost). Railway's daily volume backups (Pro only, see
 step 5) would add a faster volume-level restore with the same RPO. RTO:
 about 30 minutes for a restore into a new database (create the database,
 deploy the restore service, check, point the API at it); the dump itself
@@ -63,7 +63,7 @@ Known limits:
   this change.
 - The container's shell is PID 1: a run stopped by Railway (SIGTERM) checks
   in `error` only after `pg_dump` exits, or shows in Sentry as a missed run.
-- There is one copy, in one bucket. Railway's volume backups (not enabled,
+- There is one copy, in one bucket. Railway's volume backups (Pro only,
   Provisioning step 5) would be a second, separate copy; an off-Railway copy
   (Backblaze B2 or AWS S3 with Object Lock, same script) is the next step if
   the same-account risk matters.
@@ -140,9 +140,13 @@ What exists in project `exquisite-wonder`, environment `production`:
    `https://<ingest host>/api/<project>/cron/db-backup/<public key>/`).
    The code is deployed from `main`, root `ops/db-backup`, watch paths
    `ops/db-backup/**`, so other changes do not rebuild it.
-5. **Railway volume backups: not enabled.** Measured cost put them over the
-   approved budget (below). Enabling them is one switch: Postgres → Backups →
-   daily.
+5. **Railway volume backups: not available.** The owner approved the cost on
+   2026-12-22, but Railway refuses a schedule on this workspace:
+   `volumeInstanceBackupScheduleUpdate` answers "Manual backups and backup
+   schedules are only available for Pro workspaces" (Hobby plan). Pro costs
+   at least $20 a month, so the bucket dump stays the only automatic backup.
+   The one volume backup that exists is a manual one from 2026-12-12 (146 MB),
+   expiring 2027-01-11.
 6. **First run** (2026-12-21 22:29 UTC, triggered with `railway cron run`):
    `BACKUP OK 2026-12-21T222915Z (28 tables, restore verified)`, dump
    11,981,999 bytes encrypted, daily and monthly objects stored, Sentry
@@ -159,9 +163,9 @@ billed in whole GB-months, so $0.015 a month until the retained dumps pass
 1 GB (about 50 dumps of 12 MB are 0.6 GB); uploads count as public egress at
 $0.05/GB, about 0.37 GB a month, so about $0.02; compute about 11 s a day,
 under $0.005. Total about $0.04 a month. Sentry: $0 (the included monitor).
-Railway daily volume backups would add the 148 MB volume plus daily
-increments at $0.15 per GB-month, about $0.02 to $0.04, taking the total
-over the approved $0.05.
+Railway volume backups would have added about $0.02 to $0.04 (the 148 MB
+volume plus daily increments at $0.15 per GB-month), but need a Pro
+workspace (step 5).
 
 ## Alternatives considered
 
