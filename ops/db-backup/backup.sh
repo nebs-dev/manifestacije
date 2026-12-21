@@ -18,7 +18,7 @@
 #                          creates or updates the monitor itself
 #   BACKUP_PREFIX          object key prefix; default "postgres"
 #   BACKUP_MIN_TABLES      fewest tables the dump must contain; default 10
-#                          (production has 29), so a wrong database fails
+#                          (production has 28), so a wrong database fails
 #
 # Objects, every run: <prefix>/daily/<stamp>.fingerprint.age (the restored
 # copy's fingerprint, for an exact comparison during a restore), then

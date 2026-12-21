@@ -34,8 +34,8 @@ Railway cron service "db-backup" (europe-west4, same project, daily 02:30 UTC)
 | No laptop copies | Dump, upload and restore all run on Railway; the local test uses synthetic data only |
 
 **Recovery objectives.** RPO: up to 24 hours (one dump a day; writes after
-the last dump are lost). With Railway's daily volume backups enabled as well
-(step 5), a volume-level restore loses at most a day too, but is faster. RTO:
+the last dump are lost). Railway's daily volume backups (not enabled, see
+step 5) would add a faster volume-level restore with the same RPO. RTO:
 about 30 minutes for a restore into a new database (create the database,
 deploy the restore service, check, point the API at it); the dump itself
 restores in seconds at today's size (36 MB). Both assume the owner can reach
@@ -62,9 +62,11 @@ Known limits:
   the production database, so it is a provisioning decision, not part of
   this change.
 - The container's shell is PID 1: a run stopped by Railway (SIGTERM) checks
-  in `error` only after `pg_dump` exits, or shows in Sentry as a missed run. Railway's own volume
-backups (below) are a second, separate copy; an off-Railway copy (Backblaze B2
-or AWS S3 with Object Lock, same script) is the next step if that risk matters.
+  in `error` only after `pg_dump` exits, or shows in Sentry as a missed run.
+- There is one copy, in one bucket. Railway's volume backups (not enabled,
+  Provisioning step 5) would be a second, separate copy; an off-Railway copy
+  (Backblaze B2 or AWS S3 with Object Lock, same script) is the next step if
+  the same-account risk matters.
 
 ## Files
 
@@ -90,7 +92,8 @@ exit. Checks:
 
 0. a backup without `BACKUP_CHECKIN_URL` refuses to run;
 1. a backup below its table minimum exits non-zero, uploads nothing and checks in `error`;
-2. a backup restores its own dump, uploads dump + fingerprint, makes the month's copy and checks in `ok`; a second run adds a daily but no second monthly; a refused `ok` check-in fails the run; restoring a dump without a stored fingerprint is refused (unless `ALLOW_NO_FINGERPRINT=1`);
+1b. a `BACKUP_CRON_SCHEDULE` that is not a crontab expression is refused;
+2. a backup restores its own dump, uploads dump + fingerprint, makes the month's copy, sends the monitor's schedule with its `in_progress` check-in and checks in `ok`; a second run adds a daily but no second monthly; a refused `ok` check-in fails the run; restoring a dump without a stored fingerprint is refused (unless `ALLOW_NO_FINGERPRINT=1`);
 3. the object is age ciphertext: no `PGDMP` header, no plaintext;
 4. restoring it confirms the stored fingerprint and reproduces the source fingerprint exactly, table by table;
 5. restoring over a non-empty database is refused;
@@ -102,48 +105,63 @@ internet.
 
 Not covered locally: Railway's virtual-hosted bucket URLs (`S3_URL_STYLE`
 default `virtual`; the test uses `path`), Railway's cron runner, and the Sentry
-check-in endpoint. The first production run is the check for those (step 6
-below).
+check-in endpoint. The first production run and the restore drill covered
+those (Provisioning, steps 6 and 7).
 
-## Provisioning (after approval)
+## Provisioning (done 2026-12-21, owner-approved)
 
-1. **Key pair (owner, offline):** `age-keygen -o manifestacije-backup.key`
-   (`brew install age`). Keep the file in a password manager. Only the
-   `age1…` public key goes to Railway.
-2. **Bucket:** Railway project → Create → Bucket, region **EU West (ams)**,
-   name `db-backups`. Add lifecycle rules: prefix `postgres/daily/` 35 days,
-   `postgres/monthly/` 400 days. Create the second, read-only credential set
-   for restores and checks.
-3. **Sentry cron monitor:** Crons → Add monitor `db-backup`, schedule
-   `30 2 * * *` UTC, margin 60 min, max runtime 30 min, alert by e-mail.
-   Copy its check-in URL without `?status=`.
-4. **Service:** New service from this repo, root directory `ops/db-backup`,
-   Dockerfile builder, region europe-west4, watch paths `ops/db-backup/**`,
-   cron schedule `30 2 * * *`, no public domain. Variables (add them to
-   DEPLOYMENT.md's Railway section when the service exists):
-   `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `BACKUP_AGE_RECIPIENT`,
-   `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`,
-   `S3_SECRET_ACCESS_KEY` (read-write set), `BACKUP_CHECKIN_URL`.
-   Old buckets may need `S3_URL_STYLE=path` (Railway's docs).
-5. **Volume backups (second layer):** Postgres → Backups → enable the daily
-   schedule (Railway keeps daily backups 6 days). These die with the volume,
-   so they are a quick-restore layer, not the backup. Availability on Hobby:
-   the volume already holds a manual backup (2026-12-12), so backups work on
-   this workspace; check that the schedule option is offered before relying
-   on it.
-6. **First run:** trigger the cron once; expect `BACKUP OK` in its log, one
-   object under `postgres/daily/`, and an `ok` check-in in Sentry. Then do
-   the restore drill below once.
+What exists in project `exquisite-wonder`, environment `production`:
 
-Cost estimate: the database is 36 MB; a compressed dump is a few MB, so about
-50 retained dumps (plus their small fingerprints) stay well under 1 GB: under
-$0.02 a month at $0.015 per GB-month, plus about a minute of cron runtime a
-day. Both count against the Hobby plan's included $5 usage. Sentry: the
-organisation has no cron monitor yet; Sentry's pricing lists one monitor as
-included, but confirm on the organisation's subscription page before step 3
-that adding it changes no bill. If it would, skip step 3, set
-`BACKUP_CHECKIN_URL=none` and rely on Railway's failed-run status instead
-(weaker: a run that never starts raises nothing).
+1. **Key pair:** a post-quantum hybrid age key (`age-keygen`, age 1.4; the
+   image's age is 1.4 too). The private key is in the owner's macOS Keychain
+   (`manifestacije-backup-age-identity`; the public key is
+   `manifestacije-backup-age-recipient`). The owner still has to put a second
+   copy somewhere offline: losing it makes every backup unreadable. Only the
+   public key is on Railway.
+2. **Bucket `db-backups`**, region ams (EU West), created with
+   `railway bucket create db-backups --region ams`. Lifecycle rules, set
+   through the S3 API (`PUT ?lifecycle`) and read back: `postgres/daily/`
+   35 days, `postgres/monthly/` 400 days. Only the read-write credential set
+   exists; a read-only set can be added under the bucket's Credentials tab.
+3. **Sentry cron monitor `db-backup`** (project manifestacije-api), created
+   by the first run's `in_progress` check-in, which carries
+   `BACKUP_CRON_SCHEDULE` as Sentry's `monitor_config` (upsert): schedule
+   `30 2 * * *` UTC, margin 60 min, max runtime 30 min. It is the
+   organisation's only cron monitor; every Sentry plan includes one.
+4. **Service `db-backup`**: region europe-west4 (set before the first
+   deploy; a new service defaults to a US region), cron `30 2 * * *`,
+   restart policy never, Dockerfile builder, no public domain. Variables are
+   references, so no secret was copied by hand:
+   `DATABASE_URL=${{Postgres.DATABASE_URL}}`,
+   `S3_ENDPOINT/S3_BUCKET/S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY=${{db-backups.ENDPOINT/BUCKET/ACCESS_KEY_ID/SECRET_ACCESS_KEY}}`,
+   `S3_REGION=auto`, `S3_URL_STYLE=virtual`, `BACKUP_PREFIX=postgres`,
+   `BACKUP_CRON_SCHEDULE=30 2 * * *`, `BACKUP_AGE_RECIPIENT`,
+   `BACKUP_CHECKIN_URL` (built from the API's `SENTRY_DSN`:
+   `https://<ingest host>/api/<project>/cron/db-backup/<public key>/`).
+   The code is deployed from `main`, root `ops/db-backup`, watch paths
+   `ops/db-backup/**`, so other changes do not rebuild it.
+5. **Railway volume backups: not enabled.** Measured cost put them over the
+   approved budget (below). Enabling them is one switch: Postgres → Backups →
+   daily.
+6. **First run** (2026-12-21 22:29 UTC, triggered with `railway cron run`):
+   `BACKUP OK 2026-12-21T222915Z (28 tables, restore verified)`, dump
+   11,981,999 bytes encrypted, daily and monthly objects stored, Sentry
+   check-in `ok` (11 s).
+7. **Restore drill** (same evening): a temporary service from the same image
+   restored the newest daily dump into a scratch cluster inside its own
+   container and ended in `FINGERPRINT MATCH` (28 tables, row counts equal to
+   production's 28 tables and 30 migrations). `AGE_IDENTITY` was set on that
+   service for the drill only; the variable and the service were deleted
+   right after.
+
+Measured cost (Railway prices on 2026-12-21): storage $0.015 per GB-month,
+billed in whole GB-months, so $0.015 a month until the retained dumps pass
+1 GB (about 50 dumps of 12 MB are 0.6 GB); uploads count as public egress at
+$0.05/GB, about 0.37 GB a month, so about $0.02; compute about 11 s a day,
+under $0.005. Total about $0.04 a month. Sentry: $0 (the included monitor).
+Railway daily volume backups would add the 148 MB volume plus daily
+increments at $0.15 per GB-month, about $0.02 to $0.04, taking the total
+over the approved $0.05.
 
 ## Alternatives considered
 
@@ -169,10 +187,12 @@ empty database, check it, and only then decide on a cut-over.
 1. Railway → Create → Database → PostgreSQL, region europe-west4, name
    `pg-restore`.
 2. New service from this repo (root `ops/db-backup`), **no cron**, custom
-   start command `restore.sh`. Variables: `TARGET_DATABASE_URL=${{pg-restore.DATABASE_URL}}`,
-   the read-only `S3_*` credentials, optional `BACKUP_KEY` (default: newest
-   daily), and `AGE_IDENTITY` (contents of the private key file, as a sealed
-   variable).
+   start command `restore.sh`. Set its region to europe-west4 before the
+   first deploy (a new service defaults to a US region). Variables:
+   `TARGET_DATABASE_URL=${{pg-restore.DATABASE_URL}}`, the `S3_*` variables
+   as on `db-backup` (the read-only set, if one was created), optional
+   `BACKUP_KEY` (default: newest daily), and `AGE_IDENTITY` (the private
+   key, as a sealed variable).
 3. Deploy once. The log ends with `Restored <key>. FINGERPRINT MATCH.
    Fingerprint:` and one `table|rows|md5` line per table. Any difference
    between the restored data and the fingerprint stored with the backup ends
@@ -191,3 +211,13 @@ empty database, check it, and only then decide on a cut-over.
 Drill: repeat steps 1–4 monthly and record the result; delete `pg-restore`
 afterwards. Nothing alerts on a skipped drill: put it in the calendar. The
 daily in-container restore check is what proves each dump between drills.
+
+**Drill without a new database.** To prove a backup restores without
+creating `pg-restore`, give the temporary service this start command instead,
+which restores into a scratch cluster inside its own container and exits:
+
+```sh
+sh -c 'set -e; d=$(mktemp -d); initdb --pgdata=$d/pg --username=postgres --auth=trust --encoding=UTF8 --locale=C.UTF-8 >/dev/null; mkdir $d/sock; pg_ctl --pgdata=$d/pg --options="-c listen_addresses= -c unix_socket_directories=$d/sock -c fsync=off" --wait start >/dev/null; TARGET_DATABASE_URL="postgresql://postgres@/postgres?host=$d/sock" /usr/local/bin/restore.sh'
+```
+
+Then delete `AGE_IDENTITY` and the service, as in step 4.
