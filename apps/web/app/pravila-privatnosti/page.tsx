@@ -16,7 +16,7 @@ export default function PravilaPrivatnostiPage() {
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
         <h1 className="font-heading text-3xl font-bold text-foreground">Politika privatnosti</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 20. prosinca 2026.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 21. prosinca 2026.</p>
 
         <div className="prose prose-neutral mt-10 max-w-none dark:prose-invert">
 
@@ -80,8 +80,11 @@ export default function PravilaPrivatnostiPage() {
             Kada urednik ili organizator pošalje izvor događaja (tekst, poveznicu ili sliku) na
             automatsku obradu, njegov sadržaj šaljemo tvrtki Anthropic (model Claude), koja iz njega
             izdvaja podatke o događaju (naziv, datum, mjesto). Anthropic te podatke obrađuje kao naš
-            izvršitelj obrade, samo radi izvršenja tog zahtjeva. Obrada se odvija izvan Europske unije
-            (u SAD-u), uz zaštitne mjere iz Anthropicovih uvjeta obrade podataka.
+            izvršitelj obrade, prema našim uputama i ugovoru o obradi podataka, i ne koristi ih za
+            treniranje svojih modela. Anthropic ih briše u roku od 30 dana; dulje ih smije čuvati
+            samo ako to traži zakon ili ako ih njegovi automatski sustavi označe kao kršenje pravila
+            korištenja (tada do 2 godine). Obrada se odvija izvan Europske unije (u SAD-u), uz
+            standardne ugovorne klauzule Europske komisije.
           </p>
           <p>
             Za praćenje kvalitete te obrade Langfuse (EU) prima tehničke podatke o svakom pozivu:
