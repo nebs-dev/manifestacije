@@ -29,6 +29,18 @@ Railway cron service "db-backup" (europe-west4, same project, daily 02:30 UTC)
 | Tested restore | `restore.sh` + `test-local.sh` below; restores only into an empty database |
 | No laptop copies | Dump, upload and restore all run on Railway; the local test uses synthetic data only |
 
+**Recovery objectives.** RPO: up to 24 hours (one dump a day; writes after
+the last dump are lost). With Railway's daily volume backups enabled as well
+(step 5), a volume-level restore loses at most a day too, but is faster. RTO:
+about 30 minutes for a restore into a new database (create the database,
+deploy the restore service, check, point the API at it); the dump itself
+restores in seconds at today's size (36 MB). Both assume the owner can reach
+the age private key.
+
+**The private key is the single point of failure.** Lose it and every backup
+is unreadable. Keep it in two places the owner controls (for example the
+password manager and an offline copy), and test it in every restore drill.
+
 Known limits: Railway bucket credentials are read-write (there is no
 upload-only role) and buckets have no object lock or versioning, so whoever
 holds the backup service's credentials could delete backups. The age
