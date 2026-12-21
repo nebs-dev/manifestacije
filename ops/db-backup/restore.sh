@@ -1,6 +1,8 @@
 #!/bin/sh
-# Restore one encrypted backup into an EMPTY database, then print its
-# fingerprint. It never restores over a database that already has tables:
+# Restore one encrypted backup into an EMPTY database, compare the result with
+# the fingerprint the backup job stored next to it (exits non-zero on any
+# difference), then print the fingerprint. It never restores over a database
+# that already has tables:
 # an old backup must never overwrite newer production writes. Restore into a
 # new Postgres service, verify, and only then point the API at it.
 #
@@ -8,8 +10,8 @@
 #   TARGET_DATABASE_URL    the new, empty database
 #   AGE_IDENTITY           the age private key (AGE-SECRET-KEY-1...), set only
 #                          for the duration of a restore and removed afterwards
-#   BACKUP_KEY             object key to restore; default: the newest object
-#                          under BACKUP_PREFIX/daily/
+#   BACKUP_KEY             .dump.age object key to restore; default: the newest
+#                          dump under BACKUP_PREFIX/daily/
 #   BACKUP_PREFIX          default "postgres"
 set -eu
 
@@ -29,10 +31,13 @@ fi
 
 key="${BACKUP_KEY:-}"
 if [ -z "$key" ]; then
-  # Stamps sort chronologically, so the last key is the newest.
-  key="$(s3_list "$prefix/daily/" | sort | tail -n 1)"
+  # Stamps sort chronologically, so the last dump key is the newest.
+  keys="$(s3_list "$prefix/daily/")"
+  key="$(printf '%s\n' "$keys" | grep '\.dump\.age$' | sort | tail -n 1 || true)"
   [ -n "$key" ] || { echo "no backups under $prefix/daily/" >&2; exit 1; }
 fi
+case "$key" in *.dump.age) ;; *) echo "BACKUP_KEY must name a .dump.age object" >&2; exit 1 ;; esac
+fingerprint_key="${key%.dump.age}.fingerprint.age"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -49,6 +54,27 @@ pg_restore --list "$work/db.dump" > /dev/null
 pg_restore --no-owner --no-acl --exit-on-error --single-transaction \
   --dbname="$TARGET_DATABASE_URL" "$work/db.dump"
 
-echo "Restored $key. Fingerprint:"
-psql --no-psqlrc --quiet --tuples-only --no-align --dbname="$TARGET_DATABASE_URL" \
-  --file=/usr/local/bin/fingerprint.sql
+psql --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+  --dbname="$TARGET_DATABASE_URL" --file=/usr/local/bin/fingerprint.sql > "$work/restored.txt"
+
+# Compare with the fingerprint the backup job took of its own test restore.
+# Backups made before fingerprints existed have none; say so, do not fail.
+fingerprint_found="$(s3_list "$fingerprint_key")"
+if [ -n "$fingerprint_found" ]; then
+  s3_get "$fingerprint_key" "$work/expected.age"
+  printf '%s\n' "$AGE_IDENTITY" > "$work/identity"
+  age --decrypt --identity "$work/identity" --output "$work/expected.txt" "$work/expected.age"
+  rm -f "$work/identity"
+  if cmp -s "$work/expected.txt" "$work/restored.txt"; then
+    verdict="FINGERPRINT MATCH"
+  else
+    echo "restored data differs from the fingerprint stored with the backup:" >&2
+    diff "$work/expected.txt" "$work/restored.txt" | cut -d'|' -f1-2 | head -n 20 >&2 || true
+    exit 1
+  fi
+else
+  verdict="no stored fingerprint for this backup; compare row counts by hand"
+fi
+
+echo "Restored $key. $verdict. Fingerprint:"
+cat "$work/restored.txt"

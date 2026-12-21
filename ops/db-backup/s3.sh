@@ -45,14 +45,21 @@ s3_put() { s3_curl --upload-file "$1" "$(s3_url "$2")" -o /dev/null; }
 # s3_get <key> <file>
 s3_get() { s3_curl "$(s3_url "$1")" -o "$2"; }
 
+# The two readers below capture curl's output before parsing it, so a failed
+# request fails the function instead of looking like an empty answer (POSIX sh
+# has no pipefail).
+
 # s3_size <key> -> Content-Length of the stored object
 s3_size() {
-  s3_curl --head "$(s3_url "$1")" | tr -d '\r' |
+  s3_headers="$(s3_curl --head "$(s3_url "$1")")" || return 1
+  printf '%s\n' "$s3_headers" | tr -d '\r' |
     awk 'tolower($1) == "content-length:" { print $2 }'
 }
 
-# s3_list <prefix> -> object keys under prefix, one per line (first 1000)
+# s3_list <prefix> -> object keys under prefix, one per line (first 1000;
+# lifecycle rules keep each prefix far below that)
 s3_list() {
-  s3_curl --get --data-urlencode "list-type=2" --data-urlencode "prefix=$1" "$(s3_url "")" |
-    tr '<' '\n' | sed -n 's/^Key>//p'
+  s3_body="$(s3_curl --get --data-urlencode "list-type=2" --data-urlencode "prefix=$1" "$(s3_url "")")" ||
+    return 1
+  printf '%s\n' "$s3_body" | tr '<' '\n' | sed -n 's/^Key>//p'
 }

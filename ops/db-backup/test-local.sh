@@ -4,9 +4,12 @@
 #   a source PostgreSQL 18 with every Prisma migration applied and synthetic
 #   rows, Versity S3 Gateway standing in for the bucket, a stub receiving the check-ins,
 #   and an empty target database for the restore.
-# It checks that the stored object is encrypted, that the restore reproduces
-# the source's fingerprint exactly, that a restore over a non-empty database
-# is refused, and that a failing backup uploads nothing and checks in "error".
+# It checks that the stored objects are encrypted, that the job verifies its
+# own dump by restoring it, that a restore reproduces the source's fingerprint
+# exactly and checks it against the stored one, that one monthly copy is kept
+# per month, that a restore over a non-empty database or with a mismatching
+# fingerprint is refused, and that a failing backup uploads nothing and checks
+# in "error". The Docker network is internal: nothing here reaches the internet.
 # Everything it starts is removed on exit.
 set -euo pipefail
 
@@ -30,7 +33,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok - $*"; }
 
 docker build --quiet --tag "$img" "$here" >/dev/null
-docker network create "$net" >/dev/null
+docker network create --internal "$net" >/dev/null
 
 for db in src dst; do
   docker run -d --name "$id-$db" --network "$net" --network-alias "$db" \
@@ -91,6 +94,12 @@ printf 'user = "testaccess:testsecret123"\n' |
 src_url="postgresql://postgres:$pass@src:5432/postgres"
 dst_url="postgresql://postgres:$pass@dst:5432/postgres"
 
+# 0. Monitoring cannot be left out by accident.
+if run_env "${s3_env[@]}" -e DATABASE_URL="$src_url" -e BACKUP_AGE_RECIPIENT="$recipient" "$img" >/dev/null 2>&1; then
+  fail "a backup without BACKUP_CHECKIN_URL ran"
+fi
+ok "backup without BACKUP_CHECKIN_URL refused"
+
 # 1. A backup that cannot meet its minimum uploads nothing and checks in error.
 if run_env "${s3_env[@]}" -e DATABASE_URL="$src_url" -e BACKUP_AGE_RECIPIENT="$recipient" \
      -e BACKUP_MIN_TABLES=500 -e BACKUP_CHECKIN_URL=http://hook:8000/cron "$img" >/dev/null 2>&1; then
@@ -104,10 +113,23 @@ ok "failing backup: non-zero exit, nothing uploaded, error check-in"
 # 2. A real backup.
 run_env "${s3_env[@]}" -e DATABASE_URL="$src_url" -e BACKUP_AGE_RECIPIENT="$recipient" \
   -e BACKUP_MIN_TABLES=3 -e BACKUP_CHECKIN_URL=http://hook:8000/cron "$img" | tail -n 2
-key="$(run_env "${s3_env[@]}" --entrypoint sh "$img" -c '. /usr/local/bin/s3.sh; s3_list postgres/daily/' | tail -n 1)"
-[ -n "$key" ] || fail "no object after backup"
+list() { run_env "${s3_env[@]}" --entrypoint sh "$img" -c ". /usr/local/bin/s3.sh; s3_list '$1'"; }
+daily="$(list postgres/daily/)"
+key="$(grep '\.dump\.age$' <<<"$daily" | tail -n 1)"
+[ -n "$key" ] || fail "no dump after backup"
+grep -qx "${key%.dump.age}.fingerprint.age" <<<"$daily" || fail "no fingerprint stored next to $key"
 grep -q 'status=ok' <<<"$(docker logs "$id-hook" 2>/dev/null)" || fail "no ok check-in"
-ok "backup stored $key and checked in ok"
+[ "$(list postgres/monthly/ | wc -l | tr -d ' ')" = 2 ] || fail "first backup of the month made no monthly copy"
+ok "backup verified its restore, stored $key with its fingerprint, made the month's copy, checked in ok"
+
+# 2b. A second backup in the same month adds a daily, not another monthly.
+sleep 1
+run_env "${s3_env[@]}" -e DATABASE_URL="$src_url" -e BACKUP_AGE_RECIPIENT="$recipient" \
+  -e BACKUP_MIN_TABLES=3 -e BACKUP_CHECKIN_URL=http://hook:8000/cron "$img" >/dev/null
+[ "$(list postgres/daily/ | grep -c '\.dump\.age$')" = 2 ] || fail "second backup stored no new daily dump"
+[ "$(list postgres/monthly/ | wc -l | tr -d ' ')" = 2 ] || fail "second backup of the month made another monthly copy"
+key="$(list postgres/daily/ | grep '\.dump\.age$' | tail -n 1)"
+ok "second backup: new daily, monthly unchanged"
 
 # 3. The stored object is age ciphertext, not a readable dump.
 head="$(run_env "${s3_env[@]}" --entrypoint sh "$img" -c ". /usr/local/bin/s3.sh; s3_get '$key' /tmp/o; head -c 21 /tmp/o")"
@@ -118,8 +140,10 @@ ok "stored object is encrypted"
 
 # 4. Restore into the empty target; fingerprints must match exactly.
 expected="$(psql_src --tuples-only --no-align < "$here/fingerprint.sql")"
-restored="$(run_env "${s3_env[@]}" -e TARGET_DATABASE_URL="$dst_url" -e AGE_IDENTITY="$identity" \
-  --entrypoint restore.sh "$img" | sed '1,/Fingerprint:/d')"
+restore_out="$(run_env "${s3_env[@]}" -e TARGET_DATABASE_URL="$dst_url" -e AGE_IDENTITY="$identity" \
+  --entrypoint restore.sh "$img")"
+grep -q "^Restored $key\. FINGERPRINT MATCH\." <<<"$restore_out" || fail "restore did not confirm the stored fingerprint: $(head -n 3 <<<"$restore_out")"
+restored="$(sed '1,/Fingerprint:/d' <<<"$restore_out")"
 grep -q '^backup_probe|5000|' <<<"$expected" || fail "source fingerprint lacks the synthetic rows"
 grep -q '^_prisma_migrations|[1-9]' <<<"$expected" || fail "source fingerprint lacks the migration history"
 [ "$(wc -l <<<"$expected")" -ge 20 ] || fail "source fingerprint covers fewer than 20 tables"
@@ -127,7 +151,7 @@ if [ "$expected" != "$restored" ]; then
   diff <(echo "$expected") <(echo "$restored") | head -20
   fail "restored fingerprint differs from source"
 fi
-ok "restore reproduces the source exactly ($(wc -l <<<"$expected" | tr -d ' ') tables, fingerprints identical)"
+ok "restore matches the stored fingerprint and reproduces the source exactly ($(wc -l <<<"$expected" | tr -d ' ') tables, fingerprints identical)"
 
 # 5. Restoring again, over the now non-empty target, is refused.
 if run_env "${s3_env[@]}" -e TARGET_DATABASE_URL="$dst_url" -e AGE_IDENTITY="$identity" \
@@ -139,10 +163,22 @@ ok "restore over a non-empty database refused"
 # 6. The wrong private key cannot decrypt.
 other="$(run age-keygen 2>/dev/null | grep '^AGE-SECRET-KEY-')"
 docker exec -e PGPASSWORD="$pass" "$id-dst" psql -X -q -U postgres -d postgres -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public' >/dev/null
-if run_env "${s3_env[@]}" -e TARGET_DATABASE_URL="$dst_url" -e AGE_IDENTITY="$other" \
-     --entrypoint restore.sh "$img" >/dev/null 2>&1; then
+if wrong="$(run_env "${s3_env[@]}" -e TARGET_DATABASE_URL="$dst_url" -e AGE_IDENTITY="$other" \
+     --entrypoint restore.sh "$img" 2>&1)"; then
   fail "restore with the wrong private key succeeded"
 fi
+grep -q 'no identity matched' <<<"$wrong" || fail "wrong-key restore failed for another reason: $(tail -n 2 <<<"$wrong")"
 ok "wrong private key cannot decrypt"
+
+# 7. A restore whose data differs from the stored fingerprint fails.
+run_env "${s3_env[@]}" -e R="$recipient" -e K="${key%.dump.age}.fingerprint.age" --entrypoint sh "$img" -c \
+  '. /usr/local/bin/s3.sh; printf "tampered|1|x\n" | age -r "$R" -o /tmp/f; s3_put /tmp/f "$K"'
+docker exec -e PGPASSWORD="$pass" "$id-dst" psql -X -q -U postgres -d postgres -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public' >/dev/null
+if mismatch="$(run_env "${s3_env[@]}" -e TARGET_DATABASE_URL="$dst_url" -e AGE_IDENTITY="$identity" \
+     --entrypoint restore.sh "$img" 2>&1)"; then
+  fail "restore with a mismatching stored fingerprint succeeded"
+fi
+grep -q 'differs from the fingerprint' <<<"$mismatch" || fail "mismatch restore failed for another reason: $(tail -n 2 <<<"$mismatch")"
+ok "fingerprint mismatch detected"
 
 echo "ALL BACKUP TESTS PASSED"
