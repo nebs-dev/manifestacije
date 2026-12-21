@@ -191,8 +191,10 @@ in for one, and a push is never the way to get one of them to run.
 1. **Self-review the whole diff** — `git diff origin/main...HEAD` plus
    anything uncommitted — line by line, as a hostile reviewer would. Then the
    two-axis `mattpocock-skills:code-review` described above.
-2. **Run the local gate.** It mirrors `.github/workflows/ci.yml` job for job;
-   read that file for the exact commands and the build's env values:
+2. **Run the local gate.** It covers every job in `.github/workflows/ci.yml`
+   and is deliberately stricter: CI runs E2E on Chromium only and skips the
+   PostgreSQL suites, the local gate does not. Read that file for the exact
+   commands and the build's env values:
    - ESLint (web) and the three typechecks (api, web, e2e)
    - `pnpm --filter api test` and `pnpm --filter web test`
    - the opt-in PostgreSQL suites (`*.integration.spec.ts`, skipped unless
@@ -218,6 +220,22 @@ in for one, and a push is never the way to get one of them to run.
 5. **Stop at the boundary of the machine.** Pushing, creating or updating a
    PR, merging and deploying each need the user's explicit approval for that
    action, in the current turn. Earlier approval does not carry over.
+
+**CI and pushing.** CI is three required jobs (`Typecheck, lint and unit
+tests`, `Production build`, `E2E (Chromium, full suite)`). A pull request
+that changes only `docs/**` or root `*.md` files skips them by design (the
+`changes` job); never add a workflow-level `paths:` filter, which leaves a
+required check pending forever. A newer push to a pull request cancels its
+older run, a run on `main` is never cancelled. Batch a branch's work into one
+push: every push to an open pull request runs CI again (the full pipeline
+unless it is docs-only) and, when the pull request is not a draft, a new
+CodeRabbit review, which is rate-limited. Never wait on CodeRabbit to call a change ready.
+
+**Parallel agents.** Each agent works in its own `git worktree` with its own
+`pnpm install` and `prisma generate`; two agents never edit the same files.
+The E2E database (`127.0.0.1:5443`) and the PostgreSQL suites' database
+(`5442`) are single instances: only one agent at a time runs `pnpm e2e` or
+the integration suites, and it stops what it started.
 
 **CodeRabbit findings** are a reviewer's opinion, not orders. Check each one
 against the code and decide it on its merits; batch every finding you accept
