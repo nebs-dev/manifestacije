@@ -13,6 +13,9 @@
 #   BACKUP_CHECKIN_URL     Sentry cron check-in URL without ?status=; gets
 #                          in_progress, then ok or error. Required: set it to
 #                          "none" to run without monitoring on purpose
+#   BACKUP_CRON_SCHEDULE   optional; the service's crontab schedule (UTC). When
+#                          set, the in_progress check-in carries it, so Sentry
+#                          creates or updates the monitor itself
 #   BACKUP_PREFIX          object key prefix; default "postgres"
 #   BACKUP_MIN_TABLES      fewest tables the dump must contain; default 10
 #                          (production has 29), so a wrong database fails
@@ -37,10 +40,25 @@ s3_require
 prefix="${BACKUP_PREFIX:-postgres}"
 min_tables="${BACKUP_MIN_TABLES:-10}"
 
+schedule="${BACKUP_CRON_SCHEDULE:-}"
+case "$schedule" in
+  *[!0-9\ \*/,-]*) echo "BACKUP_CRON_SCHEDULE is not a crontab expression" >&2; exit 1 ;;
+esac
+
 checkin() { # checkin <status>: non-zero if the monitor did not accept it
   [ "$BACKUP_CHECKIN_URL" != "none" ] || return 0
-  curl --silent --fail --max-time 10 --output /dev/null "${BACKUP_CHECKIN_URL}?status=$1" || {
-    echo "check-in '$1' could not be sent" >&2
+  if [ "$1" = in_progress ] && [ -n "$schedule" ]; then
+    # Sentry creates or updates the monitor from this payload (upsert), so the
+    # monitor's schedule lives here, next to the cron schedule it must match.
+    set -- "$1" -X POST -H 'Content-Type: application/json' --data "$(printf \
+      '{"status":"in_progress","monitor_config":{"schedule":{"type":"crontab","value":"%s"},"checkin_margin":60,"max_runtime":30,"timezone":"UTC"}}' \
+      "$schedule")" "$BACKUP_CHECKIN_URL"
+  else
+    set -- "$1" "${BACKUP_CHECKIN_URL}?status=$1"
+  fi
+  status="$1"; shift
+  curl --silent --fail --max-time 10 --output /dev/null "$@" || {
+    echo "check-in '$status' could not be sent" >&2
     return 1
   }
 }

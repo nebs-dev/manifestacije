@@ -41,12 +41,16 @@ for db in src dst; do
 done
 docker run -d --name "$id-s3" --network "$net" --network-alias s3 versity/versitygw:latest \
   --access testaccess --secret testsecret123 --port :9000 posix /tmp >/dev/null
-# Check-in stub: logs each request line, answers 200 (500 for paths under /broken).
+# Check-in stub: logs each request (and a POST's body), answers 200 (500 for
+# paths under /broken).
 docker run -d --name "$id-hook" --network "$net" --network-alias hook python:3-alpine \
   python -u -c 'import http.server as h
 class R(h.BaseHTTPRequestHandler):
     def do_GET(s):
         print("CHECKIN", s.path); s.send_response(500 if s.path.startswith("/broken") else 200); s.end_headers()
+    def do_POST(s):
+        body = s.rfile.read(int(s.headers.get("Content-Length", 0))).decode()
+        print("CHECKIN POST", s.path, body); s.send_response(500 if s.path.startswith("/broken") else 200); s.end_headers()
 h.HTTPServer(("", 8000), R).serve_forever()' >/dev/null
 
 wait_for() { # wait_for <what> <command...>: polls readiness, up to 60 tries
@@ -110,17 +114,27 @@ listing="$(run_env "${s3_env[@]}" --entrypoint sh "$img" -c '. /usr/local/bin/s3
 grep -q 'status=error' <<<"$(docker logs "$id-hook" 2>/dev/null)" || fail "failed backup sent no error check-in"
 ok "failing backup: non-zero exit, nothing uploaded, error check-in"
 
-# 2. A real backup.
+# 1b. A schedule that is not a crontab expression is refused before anything runs.
+if run_env "${s3_env[@]}" -e DATABASE_URL="$src_url" -e BACKUP_AGE_RECIPIENT="$recipient" \
+     -e BACKUP_CRON_SCHEDULE='0 3 * * *","x":"y' -e BACKUP_CHECKIN_URL=http://hook:8000/cron "$img" >/dev/null 2>&1; then
+  fail "a backup with a malformed BACKUP_CRON_SCHEDULE ran"
+fi
+ok "malformed BACKUP_CRON_SCHEDULE refused"
+
+# 2. A real backup; its in_progress check-in carries the monitor's schedule.
 run_env "${s3_env[@]}" -e DATABASE_URL="$src_url" -e BACKUP_AGE_RECIPIENT="$recipient" \
-  -e BACKUP_MIN_TABLES=3 -e BACKUP_CHECKIN_URL=http://hook:8000/cron "$img" | tail -n 2
+  -e BACKUP_MIN_TABLES=3 -e BACKUP_CRON_SCHEDULE='30 2 * * *' \
+  -e BACKUP_CHECKIN_URL=http://hook:8000/cron "$img" | tail -n 2
 list() { run_env "${s3_env[@]}" --entrypoint sh "$img" -c ". /usr/local/bin/s3.sh; s3_list '$1'"; }
 daily="$(list postgres/daily/)"
 key="$(grep '\.dump\.age$' <<<"$daily" | tail -n 1)"
 [ -n "$key" ] || fail "no dump after backup"
 grep -qx "${key%.dump.age}.fingerprint.age" <<<"$daily" || fail "no fingerprint stored next to $key"
 grep -q 'status=ok' <<<"$(docker logs "$id-hook" 2>/dev/null)" || fail "no ok check-in"
+grep -qF 'CHECKIN POST /cron {"status":"in_progress","monitor_config":{"schedule":{"type":"crontab","value":"30 2 * * *"}' \
+  <<<"$(docker logs "$id-hook" 2>/dev/null)" || fail "in_progress check-in did not carry the monitor schedule"
 [ "$(list postgres/monthly/ | wc -l | tr -d ' ')" = 2 ] || fail "first backup of the month made no monthly copy"
-ok "backup verified its restore, stored $key with its fingerprint, made the month's copy, checked in ok"
+ok "backup verified its restore, stored $key with its fingerprint, made the month's copy, upserted the monitor, checked in ok"
 
 # 2b. A second backup in the same month adds a daily, not another monthly.
 sleep 1
