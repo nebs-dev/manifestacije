@@ -288,7 +288,7 @@ Off unless both keys are set. Set them on **Railway only**:
 | `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` (EU; the default when empty) |
 | `LANGFUSE_TRACING_ENVIRONMENT` | optional, e.g. `production` (defaults to the Railway environment name) |
 | `LANGFUSE_CAPTURE_CONTENT` | leave unset. `true` adds free text, see below |
-| `LANGFUSE_CAPTURE_CONTENT_USER_IDS` | leave unset. The admins whose parsing may carry text, as user IDs (`12,15`) |
+| `LANGFUSE_CAPTURE_CONTENT_USER_IDS` | leave unset. The operators whose own parsing may carry text, as user IDs (`12,15`): admins, or organizer accounts of an operator without an admin role |
 | `LANGFUSE_CONTENT_RETENTION_DAYS` | optional. Days captured text is kept before the API deletes it: 1 to 14, default 7 |
 
 **By default no free text is sent.** A trace carries the input's length and
@@ -349,14 +349,20 @@ flag off, so text captured before it was turned off is still deleted.
 (`403 traces:delete`); with it, capture would never start.
 
 Even with the flag on, a model call carries text only when all of these hold:
-- the signed-in user is an `ADMIN`. `JwtAuthGuard` records the user's ID and
-  role from the database row it loads, once the request passed its role
-  check; no header can set it.
-- their user ID is on `LANGFUSE_CAPTURE_CONTENT_USER_IDS`. Anything that is not
-  a positive whole number is ignored, so a typo narrows the list.
-- the text is not an organizer's. An organizer's submission stays
-  structure-only, and so does an admin's re-parse of one (`organizerContent`
-  on the call's telemetry), even if an organizer's ID were listed by mistake.
+- the signed-in user's ID is on `LANGFUSE_CAPTURE_CONTENT_USER_IDS`.
+  `JwtAuthGuard` records the user's ID and role from the database row it
+  loads, once the request passed its role check; no header can set it.
+  Anything that is not a positive whole number is ignored, so a typo narrows
+  the list.
+- by role:
+  - an `ADMIN` on the list: only their own parsing. An organizer's text stays
+    structure-only even when a listed admin re-parses it (`organizerContent`
+    on the call's telemetry).
+  - an `ORGANIZER` on the list: only their own submissions. This is for an
+    operator who works through organizer accounts and has no admin role; list
+    each of her organizer user IDs. Every organizer not on the list stays
+    structure-only.
+  - any other role: never.
 
 What the operation is called plays no part, so a renamed or new operation
 cannot widen capture. A scheduled monitored-source run has no user behind it

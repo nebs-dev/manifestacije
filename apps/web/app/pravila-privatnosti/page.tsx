@@ -16,7 +16,7 @@ export default function PravilaPrivatnostiPage() {
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
         <h1 className="font-heading text-3xl font-bold text-foreground">Politika privatnosti</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 18. prosinca 2026.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 21. prosinca 2026.</p>
 
         <div className="prose prose-neutral mt-10 max-w-none dark:prose-invert">
 
@@ -75,7 +75,28 @@ export default function PravilaPrivatnostiPage() {
             parametre iz adrese, IP adresu ni podatke o pregledniku.
           </p>
 
-          <h3>e) Analitika i snimanje sesija (samo uz privolu)</h3>
+          <h3>e) Automatska obrada izvora događaja</h3>
+          <p>
+            Kada urednik ili organizator pošalje izvor događaja (tekst, poveznicu ili sliku) na
+            automatsku obradu, njegov sadržaj šaljemo tvrtki Anthropic (model Claude), koja iz njega
+            izdvaja podatke o događaju (naziv, datum, mjesto). Anthropic te podatke obrađuje kao naš
+            izvršitelj obrade, prema našim uputama i ugovoru o obradi podataka, i ne koristi ih za
+            treniranje svojih modela. Anthropic ih briše u roku od 30 dana; dulje ih smije čuvati
+            samo ako to traži zakon ili ako ih njegovi automatski sustavi označe kao kršenje pravila
+            korištenja (tada do 2 godine). Obrada se odvija izvan Europske unije (u SAD-u), uz
+            standardne ugovorne klauzule Europske komisije.
+          </p>
+          <p>
+            Za praćenje kvalitete te obrade Langfuse (EU) prima tehničke podatke o svakom pozivu:
+            trajanje, broj znakova, ishod i strukturu rezultata, bez poslanog teksta i bez slika.
+            Samo kad obradu pokrene jedna od dvije imenovane članice našeg uredničkog tima, Langfuse
+            prima i poslani tekst i rezultat obrade, nakon što iz njih uklonimo e-mail adrese, brojeve
+            telefona, kontaktne retke i pristupne ključeve. Taj sadržaj automatski brišemo nakon
+            7 dana, a ako brisanje ne radi, prestajemo ga slati. Sadržaj koji pošalju drugi
+            organizatori nikad se ne šalje Langfuseu.
+          </p>
+
+          <h3>f) Analitika i snimanje sesija (samo uz privolu)</h3>
           <p>
             Ako na to pristanete, preglednik šalje podatke o korištenju stranice i greškama (PostHog,
             Google Analytics), a uz zasebnu privolu i snimku kretanja po stranici (PostHog). Za greške
@@ -119,6 +140,13 @@ export default function PravilaPrivatnostiPage() {
                 </td>
               </tr>
               <tr>
+                <td>Automatska obrada izvora događaja (Anthropic) i praćenje njezine kvalitete (Langfuse)</td>
+                <td>
+                  Legitimni interes (čl. 6. st. 1. f): brža i točnija objava događaja. Sadržaj šalje
+                  samo osoba koja je izvor sama predala na obradu.
+                </td>
+              </tr>
+              <tr>
                 <td>Analitika i dijagnostika u pregledniku (PostHog, Google Analytics)</td>
                 <td>Privola (čl. 6. st. 1. a), koju možete povući u bilo kojem trenutku</td>
               </tr>
@@ -141,8 +169,12 @@ export default function PravilaPrivatnostiPage() {
               vezani su ugovorom o obradi podataka.
             </li>
             <li>
+              <strong>Automatska obrada izvora događaja</strong> — Anthropic (SAD), kao izvršitelj
+              obrade, za sadržaj poslan na automatsku obradu (vidi 2.e).
+            </li>
+            <li>
               <strong>Dijagnostika i praćenje grešaka</strong> — PostHog (podaci se pohranjuju u EU),
-              Sentry te Langfuse (EU) za praćenje automatske obrade izvora događaja.
+              Sentry te Langfuse (EU) za praćenje automatske obrade izvora događaja (vidi 2.e).
             </li>
             <li>
               <strong>Analitika uz privolu</strong> — Google Analytics, samo ako ste na to pristali.
