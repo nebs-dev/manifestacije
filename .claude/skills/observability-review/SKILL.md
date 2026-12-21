@@ -47,8 +47,15 @@ not answer and continue with the rest. Then gather, excluding synthetic traffic:
    (`ingestion_check`). Drill into any single call with `obs.py parser-trace
    <traceId>`.
 5. **Performance.** Railway HTTP log (`railway logs -s manifestacije --http
-   --since 7d --lines 5000 --json`, more windows if capped): requests, p50/p95
-   per route, 4xx/5xx and 499s, slowest routes. Aggregate with the `jq` recipe
+   --since 7d --lines 5000 --json`, more windows if capped; `--since` covers
+   only the current deployment, so query every deployment live at any point in
+   the window, including the one active when it began, with IDs from
+   `railway deployment list -s manifestacije --limit 1000 --json`; run the
+   pipeline once per deployment, because a grouped `{ …; }` or `( … )`
+   command is refused here, and report each deployment's figures with its
+   `n` rather than merging percentiles): requests, p50/p95
+   per route, 4xx/5xx and 499s, slowest routes. Cross-check with Sentry's
+   sampled spans (the `dataset=spans` recipe). Aggregate with the `jq` recipe
    in `docs/agents/observability.md`: the scheduled job's shell allows only
    `obs.py`, `railway logs`, `jq` and `date`, so never reach for an inline
    Python script, and never reuse an earlier review's figures as this week's.

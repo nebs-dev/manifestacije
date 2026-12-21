@@ -213,6 +213,16 @@ production has such events).
 python3 scripts/observability/obs.py sentry get "organizations/loadiq-w0/events/?dataset=errors&field=id&field=issue&field=timestamp&field=release&query=transaction%3A%2Fadmin%2Fsources%2F%3Aid&statsPeriod=30d&project=4512612461903952&project=4512612456202320"
 ```
 
+Sentry: API latency per route. The `transactions`, `discover` and `events`
+datasets now answer HTTP 410; ask the `spans` dataset for transaction spans
+instead. The API samples traces (about 5 %), so these are sampled numbers;
+the Railway HTTP log below is unsampled. The web project sends no
+transactions.
+
+```bash
+python3 scripts/observability/obs.py sentry get "organizations/loadiq-w0/events/?dataset=spans&field=transaction&field=count()&field=p50(span.duration)&field=p95(span.duration)&query=is_transaction%3Atrue&statsPeriod=24h&project=4512612461903952&sort=-count()&per_page=20"
+```
+
 Langfuse: the v1 `traces` and `sessions` endpoints were removed (HTTP 410);
 use v2 observations. Ask for the field groups you need, and filter by time or
 by metadata (the filter is URL-encoded JSON).
@@ -231,10 +241,27 @@ means a truncated extraction), `metadata.structuredOutput`, `latency`,
 Railway: per-route latency and server errors from the HTTP log (the CLI
 returns at most 5,000 lines per call; narrow `--since` / `--until` and repeat
 for a longer window). `requestId` in this log is the same value as PostHog's
-`request_id`.
+`request_id`. **`--since` reads only the current deployment:** a window that
+crosses a redeploy silently misses the older ones. List them with
+`railway deployment list -s manifestacije --limit 1000 --json` (the default
+is the newest 20) and query **every deployment that was live at any point in
+the window**: the one active when the window began, every one created during
+it, and the current one. Pass each ID as the positional argument and feed all
+of their records to one `jq -s` run (never merge per-deployment
+percentiles). Always pass `-s manifestacije`: a checkout may be linked to
+another service in the project (Postgres, `pg-move-copy`).
+
+In an interactive session, group the deployments into one run as below. The
+scheduled job cannot: Claude Code refuses a `{ …; }` group or a `( … )`
+subshell before it runs ("can't be checked before it runs", tested
+2026-12-21), so the job runs the pipeline once per deployment
+(`railway logs -s manifestacije <id> … | jq -s -r '…'`), reports each
+deployment's figures with its `n`, and takes the whole-window view from
+Sentry's sampled spans above.
 
 ```bash
-railway logs -s manifestacije --http --since 24h --lines 5000 --json | jq -s -r '
+{ railway logs -s manifestacije <deploymentId1> --http --since 7d --lines 5000 --json;
+  railway logs -s manifestacije <deploymentId2> --http --since 7d --lines 5000 --json; } | jq -s -r '
   [.[] | select(.path) | {k: (.method + " " + (.path | sub("\\?.*";"") | gsub("/[0-9]+(?=/|$)";"/:id")
       | sub("^/api/public/(?<r>events|organizers|seo)/[^/]+$";"/api/public/\(.r)/:slug"))),
     d: .totalDuration, s: .httpStatus}]
@@ -243,14 +270,15 @@ railway logs -s manifestacije --http --since 24h --lines 5000 --json | jq -s -r 
   | sort_by(-.p95) | .[:15][] | "\(.route)\tn=\(.n)\tp50=\(.p50)\tp95=\(.p95)\tmax=\(.max)\t5xx=\(.e5xx)"'
 ```
 
-## Known gaps (2026-12-20)
+## Known gaps (2026-12-21)
 
 - **Web stack traces are minified.** Vercel builds log "No auth token
-  provided. Will not create release": `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and
-  `SENTRY_PROJECT` are not set on the Vercel project, so no source maps are
-  uploaded (`apps/web/next.config.js`). API stack traces are readable.
-- **No performance spans.** Sentry tracing is not enabled, so a slow request
-  shows its total duration (`duration_ms` in PostHog) but not where the time went.
+  provided. Will not create release": `SENTRY_ORG` and `SENTRY_PROJECT` are
+  set on the Vercel project, but `SENTRY_AUTH_TOKEN` is not, so no source maps
+  are uploaded (`apps/web/next.config.js`). API stack traces are readable.
+- **Performance spans are API-only and sampled.** The API sends about 5 % of
+  transactions with their child spans (database, outgoing HTTP); the web app
+  does not trace.
 - **Dead clicks** are not captured; **heatmap** availability depends on a
   PostHog project setting the key cannot read (`project:read` missing).
 - **Admin UI** is invisible in PostHog unless the admin consents to analytics.
@@ -263,12 +291,19 @@ headlessly every Monday at 07:00 local time and writes the report to Google
 Drive: `My Drive/AI Workspace/Manifestacije/observability/weekly/<date>.md`
 and `…/observability/latest.md`.
 
-- It runs in its own worktree of `chore/observability-workflow`,
-  `manifestacije-observability` beside the main checkout, so whatever branch
-  the main checkout is on, `obs.py` and the skills are there. Create it with
-  `git worktree add ../manifestacije-observability chore/observability-workflow`
-  from the main checkout; `git -C ../manifestacije-observability pull` picks
-  up tooling changes once that branch is merged.
+- It runs in its own worktree, `manifestacije-observability` beside the main
+  checkout, detached at `origin/main`, so whatever branch the main checkout is
+  on, `obs.py` and the skills are there. Create it with
+  `git worktree add --detach ../manifestacije-observability origin/main`
+  from the main checkout. Before each run the job fetches `main` and checks
+  out `origin/main` in that worktree, so merged tooling changes apply on the
+  next run; if the fetch fails it runs on the code it has.
+- Railway: the worktree is linked to the API service
+  (`railway link --project <id> --environment production --service manifestacije`,
+  run inside it), so `railway logs` reads the API.
+- Vercel: the job may call three read-only Vercel MCP tools
+  (`get_runtime_errors`, `get_runtime_logs`, `list_deployments`); its prompt
+  carries the team and project IDs.
 - Job: `~/Library/LaunchAgents/hr.manifestacije.observability-weekly.plist`
   (label `hr.manifestacije.observability-weekly`), log
   `~/Library/Logs/manifestacije-observability-weekly.log`.
@@ -277,7 +312,9 @@ and `…/observability/latest.md`.
 - It only runs while the Mac is awake and logged in (the Keychain must be
   unlocked); a Monday missed while asleep runs at the next wake.
 - Its tools are granted on its own command line (`--allowedTools`): the skill,
-  read-only file tools, `obs.py`, `railway logs`, `jq`, `date`, and file
+  read-only file tools, `obs.py`, `railway logs`, `railway deployment list`,
+  `jq`, `date`, the three
+  Vercel tools above, and file
   writes only under the Drive `observability/` folder (an `Edit(//…/**)` rule:
   a `Write(…)` path rule is not honoured for file permissions). It sets
   `AIW_DISABLE=1` so the session report hook leaves `claude/latest-report.md`
