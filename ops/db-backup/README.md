@@ -15,10 +15,11 @@ Railway cron service "db-backup" (europe-west4, same project, daily 02:30 UTC)
   restore into a throwaway cluster   inside the container, one transaction, stop on error
   fingerprint.sql on the restored copy                row count + md5 per table
   age --encrypt -r <public key>      the private key never reaches Railway
-  PUT  bucket/postgres/daily/<stamp>.dump.age  + <stamp>.fingerprint.age
+  PUT  bucket/postgres/daily/<stamp>.fingerprint.age, then <stamp>.dump.age
        (also under monthly/ on the first successful run of each month)
   HEAD each object: stored size == local size
-  check-in ok | error                Sentry cron monitor alerts on error or a missed run
+  check-in ok | error                Sentry cron monitor alerts on error or a missed run;
+                                     a refused ok check-in fails the run
 ```
 
 | Requirement | How |
@@ -89,7 +90,7 @@ exit. Checks:
 
 0. a backup without `BACKUP_CHECKIN_URL` refuses to run;
 1. a backup below its table minimum exits non-zero, uploads nothing and checks in `error`;
-2. a backup restores its own dump, uploads dump + fingerprint, makes the month's copy and checks in `ok`; a second run adds a daily but no second monthly;
+2. a backup restores its own dump, uploads dump + fingerprint, makes the month's copy and checks in `ok`; a second run adds a daily but no second monthly; a refused `ok` check-in fails the run; restoring a dump without a stored fingerprint is refused (unless `ALLOW_NO_FINGERPRINT=1`);
 3. the object is age ciphertext: no `PGDMP` header, no plaintext;
 4. restoring it confirms the stored fingerprint and reproduces the source fingerprint exactly, table by table;
 5. restoring over a non-empty database is refused;

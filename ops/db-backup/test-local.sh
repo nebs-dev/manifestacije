@@ -23,7 +23,7 @@ s3_env=(-e S3_ENDPOINT=http://s3:9000 -e S3_BUCKET=backups -e S3_REGION=us-east-
         -e S3_URL_STYLE=path -e S3_ACCESS_KEY_ID=testaccess -e S3_SECRET_ACCESS_KEY=testsecret123)
 
 cleanup() {
-  docker rm -f "$id-src" "$id-dst" "$id-s3" "$id-hook" >/dev/null 2>&1 || true
+  docker rm -fv "$id-src" "$id-dst" "$id-s3" "$id-hook" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   docker image rm "$img" >/dev/null 2>&1 || true
 }
@@ -41,12 +41,12 @@ for db in src dst; do
 done
 docker run -d --name "$id-s3" --network "$net" --network-alias s3 versity/versitygw:latest \
   --access testaccess --secret testsecret123 --port :9000 posix /tmp >/dev/null
-# Check-in stub: logs each request line, answers 200.
+# Check-in stub: logs each request line, answers 200 (500 for paths under /broken).
 docker run -d --name "$id-hook" --network "$net" --network-alias hook python:3-alpine \
   python -u -c 'import http.server as h
 class R(h.BaseHTTPRequestHandler):
     def do_GET(s):
-        print("CHECKIN", s.path); s.send_response(200); s.end_headers()
+        print("CHECKIN", s.path); s.send_response(500 if s.path.startswith("/broken") else 200); s.end_headers()
 h.HTTPServer(("", 8000), R).serve_forever()' >/dev/null
 
 wait_for() { # wait_for <what> <command...>: polls readiness, up to 60 tries
@@ -130,6 +130,26 @@ run_env "${s3_env[@]}" -e DATABASE_URL="$src_url" -e BACKUP_AGE_RECIPIENT="$reci
 [ "$(list postgres/monthly/ | wc -l | tr -d ' ')" = 2 ] || fail "second backup of the month made another monthly copy"
 key="$(list postgres/daily/ | grep '\.dump\.age$' | tail -n 1)"
 ok "second backup: new daily, monthly unchanged"
+
+# 2c. A backup whose ok check-in is refused is a failed run, not a success.
+if run_env "${s3_env[@]}" -e DATABASE_URL="$src_url" -e BACKUP_AGE_RECIPIENT="$recipient" \
+     -e BACKUP_MIN_TABLES=3 -e BACKUP_CHECKIN_URL=http://hook:8000/broken "$img" >/dev/null 2>&1; then
+  fail "a backup whose ok check-in failed exited 0"
+fi
+key="$(list postgres/daily/ | grep '\.dump\.age$' | tail -n 1)"
+ok "refused ok check-in fails the run"
+
+# 2d. A restore of a dump without a stored fingerprint is refused by default.
+nofp="postgres/daily/0000-orphan.dump.age"
+run_env "${s3_env[@]}" -e K="$key" -e N="$nofp" --entrypoint sh "$img" -c \
+  '. /usr/local/bin/s3.sh; s3_get "$K" /tmp/d; s3_put /tmp/d "$N"' >/dev/null
+if orphan="$(run_env "${s3_env[@]}" -e TARGET_DATABASE_URL="$dst_url" -e AGE_IDENTITY="$identity" \
+     -e BACKUP_KEY="$nofp" --entrypoint restore.sh "$img" 2>&1)"; then
+  fail "restore of a dump without a fingerprint succeeded"
+fi
+grep -q 'no stored fingerprint' <<<"$orphan" || fail "fingerprint-less restore failed for another reason: $(tail -n 2 <<<"$orphan")"
+docker exec -e PGPASSWORD="$pass" "$id-dst" psql -X -q -U postgres -d postgres -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public' >/dev/null
+ok "restore without a stored fingerprint refused"
 
 # 3. The stored object is age ciphertext, not a readable dump.
 head="$(run_env "${s3_env[@]}" --entrypoint sh "$img" -c ". /usr/local/bin/s3.sh; s3_get '$key' /tmp/o; head -c 21 /tmp/o")"

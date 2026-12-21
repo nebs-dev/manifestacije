@@ -13,6 +13,8 @@
 #   BACKUP_KEY             .dump.age object key to restore; default: the newest
 #                          dump under BACKUP_PREFIX/daily/
 #   BACKUP_PREFIX          default "postgres"
+#   ALLOW_NO_FINGERPRINT   set to 1 to restore a backup that has no stored
+#                          fingerprint (none older than this script exist)
 set -eu
 
 . /usr/local/bin/s3.sh
@@ -72,8 +74,11 @@ if [ -n "$fingerprint_found" ]; then
     diff "$work/expected.txt" "$work/restored.txt" | cut -d'|' -f1-2 | head -n 20 >&2 || true
     exit 1
   fi
+elif [ "${ALLOW_NO_FINGERPRINT:-}" = "1" ]; then
+  verdict="no stored fingerprint for this backup (allowed); compare row counts by hand"
 else
-  verdict="no stored fingerprint for this backup; compare row counts by hand"
+  echo "no stored fingerprint $fingerprint_key; set ALLOW_NO_FINGERPRINT=1 to restore without the check" >&2
+  exit 1
 fi
 
 echo "Restored $key. $verdict. Fingerprint:"

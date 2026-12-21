@@ -17,10 +17,11 @@
 #   BACKUP_MIN_TABLES      fewest tables the dump must contain; default 10
 #                          (production has 29), so a wrong database fails
 #
-# Objects, every run: <prefix>/daily/<stamp>.dump.age and
-# <prefix>/daily/<stamp>.fingerprint.age (the restored copy's fingerprint, for
-# an exact comparison during a restore). The first successful run of each
-# calendar month also stores both under <prefix>/monthly/. Deletion is not
+# Objects, every run: <prefix>/daily/<stamp>.fingerprint.age (the restored
+# copy's fingerprint, for an exact comparison during a restore), then
+# <prefix>/daily/<stamp>.dump.age. The fingerprint is uploaded first, so a dump
+# in the bucket always has its fingerprint. The first run of each calendar
+# month that stores a monthly dump also stores both under <prefix>/monthly/. Deletion is not
 # this job's business: bucket lifecycle rules expire each prefix (README.md),
 # and this script never deletes. (Railway's bucket credentials are read-write;
 # there is no upload-only role. README.md covers that risk.)
@@ -36,10 +37,12 @@ s3_require
 prefix="${BACKUP_PREFIX:-postgres}"
 min_tables="${BACKUP_MIN_TABLES:-10}"
 
-checkin() {
+checkin() { # checkin <status>: non-zero if the monitor did not accept it
   [ "$BACKUP_CHECKIN_URL" != "none" ] || return 0
-  curl --silent --fail --max-time 10 --output /dev/null "${BACKUP_CHECKIN_URL}?status=$1" ||
+  curl --silent --fail --max-time 10 --output /dev/null "${BACKUP_CHECKIN_URL}?status=$1" || {
     echo "check-in '$1' could not be sent" >&2
+    return 1
+  }
 }
 
 work="$(mktemp -d)"
@@ -52,13 +55,14 @@ on_exit() {
   rm -rf "$work"
   if [ "$finished" -ne 1 ]; then
     echo "BACKUP FAILED" >&2
-    checkin error
+    checkin error || true
   fi
 }
 trap on_exit EXIT
 trap 'exit 1' INT TERM
 
-checkin in_progress
+# A monitor that is down must not stop the backup; the final check-in decides.
+checkin in_progress || true
 stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
 dump="$work/db.dump"
 
@@ -114,18 +118,24 @@ upload() { # upload <file> <key>
   echo "Stored $2 ($size bytes)"
 }
 
-upload "$dump.age" "$prefix/daily/$stamp.dump.age"
 upload "$work/fingerprint.age" "$prefix/daily/$stamp.fingerprint.age"
+upload "$dump.age" "$prefix/daily/$stamp.dump.age"
 
-# One monthly copy per calendar month: the first run of the month that
-# succeeds, so a failed run on the 1st does not leave the month without one.
+# One monthly copy per calendar month: the first run of the month that stores
+# a monthly dump. A run that failed half-way left at most a fingerprint, so a
+# month counts as covered only once a dump is there.
 month="$(date -u +%Y-%m)"
-existing_monthly="$(s3_list "$prefix/monthly/$month")"
-if [ -z "$existing_monthly" ]; then
-  upload "$dump.age" "$prefix/monthly/$stamp.dump.age"
+monthly="$(s3_list "$prefix/monthly/$month")"
+if ! printf '%s\n' "$monthly" | grep -q '\.dump\.age$'; then
   upload "$work/fingerprint.age" "$prefix/monthly/$stamp.fingerprint.age"
+  upload "$dump.age" "$prefix/monthly/$stamp.dump.age"
 fi
 
+# The backup is stored, but a run the monitor never heard about is a failed
+# run: otherwise Sentry would raise a missed run while Railway shows success.
+if ! checkin ok; then
+  echo "backup $stamp is stored, but the ok check-in failed" >&2
+  exit 1
+fi
 finished=1
-checkin ok
 echo "BACKUP OK $stamp ($tables tables, restore verified)"
