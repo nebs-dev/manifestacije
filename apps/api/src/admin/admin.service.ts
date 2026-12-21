@@ -767,7 +767,7 @@ export class AdminService {
     const screenshots = (dto.screenshots ?? []).map(({ base64, mediaType }) => ({ base64, mediaType }));
     const sourceImageUrls = (dto.screenshots ?? []).map(shot => shot.imageUrl).filter((url): url is string => Boolean(url));
     const parsed = (dto.useLlm || dto.screenshotBase64 || screenshots.length)
-      ? await this.parser.parseBatchWithLlm({ rawText: dto.rawText, sourceUrl: dto.sourceUrl, screenshotBase64: dto.screenshotBase64, screenshotMediaType: dto.screenshotMediaType, screenshots, contextHint: dto.contextHint, telemetry: { operation: "admin.manual_source" } })
+      ? await this.parser.parseBatchWithLlm({ rawText: dto.rawText, sourceUrl: dto.sourceUrl, screenshotBase64: dto.screenshotBase64, screenshotMediaType: dto.screenshotMediaType, screenshots, contextHint: dto.contextHint, telemetry: { operation: "admin.manual_source", contentOrigin: "third_party" } })
       : await this.parser.parseBatch({ rawText: dto.rawText, sourceUrl: dto.sourceUrl });
     // Screenshots stay attached for review and later re-parsing (EVT-07): by
     // URL when uploaded, otherwise inline.
@@ -828,7 +828,7 @@ export class AdminService {
     const effectiveHtml = subPageRawText ? undefined : rawHtml || undefined;
     let result = (effectiveHtml && this.parser.extractJsonLdEvents(effectiveHtml, dto.sourceUrl))
       || (dto.useLlm
-        ? await this.parser.parseBatchWithLlm({ rawText: subPageRawText, rawHtml: effectiveHtml, sourceUrl: dto.sourceUrl, telemetry: { operation: "admin.parse_url" } })
+        ? await this.parser.parseBatchWithLlm({ rawText: subPageRawText, rawHtml: effectiveHtml, sourceUrl: dto.sourceUrl, telemetry: { operation: "admin.parse_url", contentOrigin: "third_party" } })
         : await this.parser.parseBatch({ rawText: subPageRawText, rawHtml: effectiveHtml, sourceUrl: dto.sourceUrl }));
     result = dropPastCandidates(result);
     result = await flagAlreadyImported(this.prisma, this.duplicates, result);
@@ -863,7 +863,7 @@ export class AdminService {
     let result: ParsedSourceResult;
     try {
       result = (!input.screenshots.length && !input.supplementText && input.rawHtml && this.parser.extractJsonLdEvents(input.rawHtml, input.sourceUrl ?? ""))
-        || await this.parser.parseBatchWithLlm({ ...input, telemetry: { operation: "admin.source_reparse", ids: { event_source_id: id }, organizerContent: source.organizerId != null } });
+        || await this.parser.parseBatchWithLlm({ ...input, telemetry: { operation: "admin.source_reparse", ids: { event_source_id: id }, contentOrigin: "stored_source" } });
     } catch (error) {
       // Keep everything (including supplements) and record why, so the editor can retry.
       await this.prisma.$transaction(async tx => {
@@ -958,7 +958,7 @@ export class AdminService {
         supplementText: dto.text,
         screenshots,
         contextHint: "Ovo je dopuna JEDNOG postojećeg događaja: vrati točno jedan kandidat s potpunim, ažuriranim podacima tog događaja.",
-        telemetry: { operation: "admin.event_supplement", ids: { event_id: eventId, event_source_id: row.id } },
+        telemetry: { operation: "admin.event_supplement", ids: { event_id: eventId, event_source_id: row.id }, contentOrigin: "stored_source" },
       });
     } catch (error) {
       await this.prisma.eventSource.update({ where: { id: row.id }, data: { parsedJson: { ...(row.parsedJson as object), parseError: parseFailureReason(error) } as object } });

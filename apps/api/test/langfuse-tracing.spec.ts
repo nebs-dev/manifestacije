@@ -7,7 +7,7 @@ import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import { Logger } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
-import { flushLangfuse, initLangfuse, resetLangfuseForTests, setContentLedger, type ContentLedger } from "../src/observability/langfuse";
+import { contentCaptureUserIds, flushLangfuse, initLangfuse, resetLangfuseForTests, setContentLedger, type ContentLedger } from "../src/observability/langfuse";
 import { compareExtraction, sendExtractionFeedback } from "../src/observability/extraction-feedback";
 import { CONTENT_OBSERVATION_NAME, purgeExpiredContent } from "../src/observability/langfuse-content-retention";
 import { currentLangfuseTraceId, runWithRequestContext } from "../src/observability/request-context";
@@ -100,13 +100,26 @@ describe("AI extraction traces sent to Langfuse", () => {
     rawText: SOURCE,
     sourceUrl: "https://example.org/program/andrijana-horvat?token=abc123secret",
     screenshots: [{ base64: SCREENSHOT_BASE64, mediaType: "image/png" }],
-    telemetry: { operation: "admin.manual_source", ids: { event_source_id: 77 } },
+    telemetry: { operation: "organizer.submission", ids: { event_source_id: 77 }, contentOrigin: "request_input" },
   });
-  /** An admin whose ID is on LANGFUSE_CAPTURE_CONTENT_USER_IDS, as the auth guard records them. */
-  const OPERATOR = { userId: 7, role: "ADMIN" };
-  const CAPTURE_FOR_OPERATOR = { LANGFUSE_CAPTURE_CONTENT: "true", LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7" };
-  const extractAs = (actor: { userId: number; role: string } | undefined, telemetry: Record<string, unknown> = { operation: "admin.manual_source" }) =>
+  /**
+   * An approved operator's organizer account (user 32), on
+   * LANGFUSE_CAPTURE_CONTENT_USER_IDS, as the auth guard records it: the one
+   * case that can be captured, an organizer submission she typed herself.
+   */
+  const OPERATOR = { userId: 32, role: "ORGANIZER" };
+  const CAPTURE_FOR_OPERATOR = { LANGFUSE_CAPTURE_CONTENT: "true", LANGFUSE_CAPTURE_CONTENT_USER_IDS: "32" };
+  const extractAs = (actor: { userId: number; role: string } | undefined, telemetry: Record<string, unknown> = { operation: "organizer.submission", contentOrigin: "request_input" }) =>
     runWithRequestContext("req-capture-test", () => new AiEventParserService().parseBatchWithLlm({ rawText: SOURCE, telemetry: telemetry as never }), actor ? { actor } : {});
+
+  it("keeps only approved operator accounts from LANGFUSE_CAPTURE_CONTENT_USER_IDS", () => {
+    // Configuration can narrow capture, never widen it: an ID outside the
+    // approved operators (users 30, 32, 33) is dropped, as is anything malformed.
+    process.env = { ...originalEnv, LANGFUSE_CAPTURE_CONTENT_USER_IDS: " 7,30, abc,32,-33,33,99,0 " };
+    expect([...contentCaptureUserIds()].sort()).toEqual([30, 32, 33]);
+    process.env = { ...originalEnv, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,12" };
+    expect(contentCaptureUserIds().size).toBe(0);
+  });
 
   it("by default records structure, metrics and IDs, and no free text", async () => {
     const langfuse = await fakeLangfuse();
@@ -119,7 +132,7 @@ describe("AI extraction traces sent to Langfuse", () => {
       expect(result.candidates[0]._ai).toEqual({ traceId: expect.any(String), observationId: expect.any(String), model: "claude-haiku-4-5", contentCaptured: false, candidateIndex: 0 });
 
       const traces = exported();
-      for (const kept of ["event-extraction", "admin.manual_source", "claude-haiku-4-5", "approxBytes", "1200", "event_source_id", "Osijek", "glazba", "textChars", "end_turn", "https://example.org"]) {
+      for (const kept of ["event-extraction", "organizer.submission", "claude-haiku-4-5", "approxBytes", "1200", "event_source_id", "Osijek", "glazba", "textChars", "end_turn", "https://example.org"]) {
         expect({ kept, present: traces.includes(kept) }).toEqual({ kept, present: true });
       }
       expect(traces).toMatch(/extract-[0-9a-f]{10}\\"/);
@@ -137,7 +150,7 @@ describe("AI extraction traces sent to Langfuse", () => {
     }
   });
 
-  it("records redacted text, in a trace of its own, when LANGFUSE_CAPTURE_CONTENT=true and an admin on the capture list is parsing", async () => {
+  it("records redacted text, in a trace of its own, when LANGFUSE_CAPTURE_CONTENT=true and an approved operator on the capture list submits her own text", async () => {
     // The text goes into a separate content trace, which the API deletes after
     // the retention period. The model call's own trace stays structure only:
     // the editors' scores and the quality metrics live on it and outlast the text.
@@ -184,7 +197,7 @@ describe("AI extraction traces sent to Langfuse", () => {
         { title: "Koncert", startsAt: "2026-12-20T19:00:00", dateText: "20.12.", timeText: "u 19h", city: "Osijek", category: "glazba", confidence: 0.9, missingFields: [], warnings: [] },
         { title: "Predstava", startsAt: "2026-12-21T19:00:00", dateText: "", timeText: "", city: "Osijek", category: "predstava", confidence: 0.9, missingFields: [], warnings: [] },
       ] }) }], usage: { input_tokens: 1200, output_tokens: 300 }, stop_reason: "end_turn" });
-      await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert 20.12. u 19h, Osijek. Predstava, Osijek.", telemetry: { operation: "admin.manual_source" } });
+      await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert 20.12. u 19h, Osijek. Predstava, Osijek.", telemetry: { operation: "organizer.submission", contentOrigin: "request_input" } });
       await flushLangfuse();
 
       const attributes = spans.getFinishedSpans()[0].attributes;
@@ -296,9 +309,9 @@ describe("AI extraction traces sent to Langfuse", () => {
     // candidates carry that, so feedback later cannot copy the text.
     const langfuse = await fakeLangfuse();
     try {
-      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,32" });
+      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "30,32" });
       expect((await purgeExpiredContent()).ok).toBe(true);
-      const organizer = await extractAs({ userId: 12, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 78 }, organizerContent: true });
+      const organizer = await extractAs({ userId: 12, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 78 }, contentOrigin: "request_input" });
       await flushLangfuse();
       const organizerSpans = JSON.stringify(spans.getFinishedSpans().map((span) => ({ name: span.name, attributes: span.attributes })));
       const operator = await extractAs(OPERATOR);
@@ -323,9 +336,9 @@ describe("AI extraction traces sent to Langfuse", () => {
     // giving her an admin role.
     const langfuse = await fakeLangfuse();
     try {
-      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,32" });
+      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "30,32" });
       expect((await purgeExpiredContent()).ok).toBe(true);
-      const result = await extractAs({ userId: 32, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 79 }, organizerContent: true });
+      const result = await extractAs({ userId: 32, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 79 }, contentOrigin: "request_input" });
       await flushLangfuse();
 
       expect(exported()).toContain("Queen & ABBA");
@@ -339,18 +352,25 @@ describe("AI extraction traces sent to Langfuse", () => {
 
   it.each([
     ["an admin who is not on the list", { userId: 8, role: "ADMIN" }, undefined],
-    ["an operator on the list re-parsing a listed organizer's submission", { userId: 7, role: "ADMIN" }, { operation: "admin.source_reparse", organizerContent: true }],
-    ["a listed user with a role that is neither admin nor organizer", { userId: 7, role: "VIEWER" }, undefined],
-    ["a scheduled monitored-source run, with no user behind it", undefined, { operation: "monitored_source.enrich" }],
-    ["an operator re-parsing an organizer's submission", { userId: 7, role: "ADMIN" }, { operation: "admin.source_reparse", organizerContent: true }],
+    ["an admin on the configured list who is not an approved operator", { userId: 7, role: "ADMIN" }, undefined],
+    ["the operator re-parsing a stored source (anyone's submission or a discovery row)", { userId: 30, role: "ADMIN" }, { operation: "admin.source_reparse", contentOrigin: "stored_source" }],
+    ["the operator supplementing an existing event, whose stored details may be an organizer's", { userId: 30, role: "ADMIN" }, { operation: "admin.event_supplement", contentOrigin: "stored_source" }],
+    ["the operator pressing Run now on a monitored source (automated ingestion)", { userId: 30, role: "ADMIN" }, { operation: "monitored_source.enrich", contentOrigin: "automated" }],
+    ["the operator on a call that does not say where its text came from", { userId: 30, role: "ADMIN" }, { operation: "admin.manual_source" }],
+    ["the operator's admin account pasting a message into a manual source", { userId: 30, role: "ADMIN" }, { operation: "admin.manual_source", contentOrigin: "third_party" }],
+    ["the operator's admin account parsing a page from a URL", { userId: 30, role: "ADMIN" }, { operation: "admin.parse_url", contentOrigin: "third_party" }],
+    ["the operator's organizer account submitting a URL", { userId: 32, role: "ORGANIZER" }, { operation: "organizer.submission", contentOrigin: "third_party" }],
+    ["a listed user with a role that is neither admin nor organizer", { userId: 32, role: "VIEWER" }, { operation: "organizer.submission", contentOrigin: "request_input" }],
+    ["a scheduled monitored-source run, with no user behind it", undefined, { operation: "monitored_source.enrich", contentOrigin: "automated" }],
   ])("with content capture on, records no text for %s", async (_who, actor, telemetry) => {
-    // Who may be captured is decided by the signed-in user's ID and role, not
-    // by what the operation is called: a renamed operation cannot widen it.
+    // Who may be captured is decided by the signed-in user's ID and role and
+    // by where the text came from, not by what the operation is called.
     const langfuse = await fakeLangfuse();
     try {
       // An organizer account is on the list too: listing one never opens
-      // capture to anyone else's parsing of organizer text.
-      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,32" });
+      // capture to anyone else's parsing of organizer text. User 7 is listed
+      // but not an approved operator, so only the code's list can keep it out.
+      configure(langfuse.baseUrl, true, { ...CAPTURE_FOR_OPERATOR, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7,30,32" });
       // Deletion is working, so only who is parsing can keep the text out.
       expect((await purgeExpiredContent()).ok).toBe(true);
       const result = await extractAs(actor, telemetry);

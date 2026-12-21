@@ -288,8 +288,7 @@ Off unless both keys are set. Set them on **Railway only**:
 | `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` (EU; the default when empty) |
 | `LANGFUSE_TRACING_ENVIRONMENT` | optional, e.g. `production` (defaults to the Railway environment name) |
 | `LANGFUSE_CAPTURE_CONTENT` | leave unset. `true` adds free text, see below |
-| `LANGFUSE_CAPTURE_CONTENT_USER_IDS` | leave unset. The operators whose own parsing may carry text, as user IDs (`12,15`): admins, or organizer accounts of an operator without an admin role |
-| `LANGFUSE_CONTENT_RETENTION_DAYS` | optional. Days captured text is kept before the API deletes it: 1 to 14, default 7 |
+| `LANGFUSE_CAPTURE_CONTENT_USER_IDS` | leave unset. Which approved operators' own parsing may carry text, as user IDs (`30,32,33`). Only IDs in `APPROVED_CONTENT_CAPTURE_USER_IDS` (`apps/api/src/observability/langfuse.ts`) count; any other ID is ignored |
 
 **By default no free text is sent.** A trace carries the input's length and
 the source's site (origin only, no path), the image type and approximate
@@ -321,7 +320,8 @@ data, it does not delete it), so the API deletes content traces itself:
   the trace carries no text and nothing (a correction included) refers to it. What to delete therefore never depends on what
   Langfuse still lists (on Hobby the API may only reach the last 30 days).
 - **Hourly runs** (`LangfuseContentRetentionService`, also at start-up) send
-  deletion for every ledger row older than `LANGFUSE_CONTENT_RETENTION_DAYS`,
+  deletion for every ledger row older than seven days (`CONTENT_RETENTION_DAYS`,
+  fixed in code because the privacy page promises seven; there is no setting),
   plus any content trace Langfuse lists that the ledger lacks
   (`DELETE /api/public/traces`, at most two batches of 1000 a run: 48 a day
   against Hobby's 50).
@@ -349,25 +349,35 @@ flag off, so text captured before it was turned off is still deleted.
 (`403 traces:delete`); with it, capture would never start.
 
 Even with the flag on, a model call carries text only when all of these hold:
-- the signed-in user's ID is on `LANGFUSE_CAPTURE_CONTENT_USER_IDS`.
-  `JwtAuthGuard` records the user's ID and role from the database row it
-  loads, once the request passed its role check; no header can set it.
-  Anything that is not a positive whole number is ignored, so a typo narrows
-  the list.
-- by role:
-  - an `ADMIN` on the list: only their own parsing. An organizer's text stays
-    structure-only even when a listed admin re-parses it (`organizerContent`
-    on the call's telemetry).
-  - an `ORGANIZER` on the list: only their own submissions. This is for an
-    operator who works through organizer accounts and has no admin role; list
-    each of her organizer user IDs. Every organizer not on the list stays
-    structure-only.
-  - any other role: never.
+- the signed-in user is an approved operator: their ID is in
+  `APPROVED_CONTENT_CAPTURE_USER_IDS` (users 30, 32 and 33, the two
+  editorial operators the privacy page describes; checked against production on
+  2026-12-22) **and** on `LANGFUSE_CAPTURE_CONTENT_USER_IDS`. Configuration
+  can only narrow the code's list; adding a person is a code change that
+  updates the privacy page with it. `JwtAuthGuard` records the user's ID and
+  role from the database row it loads, once the request passed its role
+  check; no header can set it. Anything that is not a positive whole number
+  is ignored.
+- their role is `ADMIN` or `ORGANIZER` (any other role: never). No role is
+  changed or raised for capture: user 30 parses as an admin, users 32 and 33
+  through their organizer accounts. No admin operation is `request_input`
+  today, so user 30's parsing is never captured; capturing it would need a
+  code change and a privacy-page change.
+- the text is what that user supplied in this request: every call to the
+  model states `contentOrigin` on its telemetry, and only `request_input`
+  can be captured: text or images an organizer account typed or uploaded in
+  that submission, with no URL. `third_party` (a page fetched from a URL,
+  by an admin's URL parse or an organizer submission with a URL, and a
+  message pasted into an admin's manual source, usually another organizer's
+  email), `stored_source` (a re-parse, a supplement to an existing
+  event, which reads the event's stored details) and `automated` (monitored
+  sources, including an admin's "Run now", and scripts) are never captured,
+  whoever triggers them. TypeScript requires `contentOrigin` whenever a call
+  passes telemetry; a call without telemetry, or without `contentOrigin`, is
+  never captured.
 
 What the operation is called plays no part, so a renamed or new operation
-cannot widen capture. A scheduled monitored-source run has no user behind it
-and is never captured; an admin's own "check now" of a monitored source is.
-To revoke one person, remove their ID and redeploy. Each candidate remembers
+cannot widen capture. To revoke one person, remove their ID and redeploy. Each candidate remembers
 whether its call was captured (`_ai.contentCaptured`, `_ai.contentTraceId`).
 The corrections dataset never holds free text, captured or not, because
 deleting a trace does not delete dataset items: an example from a captured call
