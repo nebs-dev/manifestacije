@@ -243,13 +243,17 @@ returns at most 5,000 lines per call; narrow `--since` / `--until` and repeat
 for a longer window). `requestId` in this log is the same value as PostHog's
 `request_id`. **`--since` reads only the current deployment:** a window that
 crosses a redeploy silently misses the older ones. List them with
-`railway deployment list -s manifestacije --json` and pass each deployment ID
-as the positional argument (`railway logs -s manifestacije <deploymentId>
---http --since 7d …`). Always pass `-s manifestacije`: a checkout may be
-linked to another service in the project (Postgres, `pg-move-copy`).
+`railway deployment list -s manifestacije --limit 1000 --json` (the default
+is the newest 20) and query **every deployment that was live at any point in
+the window**: the one active when the window began, every one created during
+it, and the current one. Pass each ID as the positional argument and feed all
+of their records to one `jq -s` run (never merge per-deployment
+percentiles). Always pass `-s manifestacije`: a checkout may be linked to
+another service in the project (Postgres, `pg-move-copy`).
 
 ```bash
-railway logs -s manifestacije --http --since 24h --lines 5000 --json | jq -s -r '
+{ railway logs -s manifestacije <deploymentId1> --http --since 7d --lines 5000 --json;
+  railway logs -s manifestacije <deploymentId2> --http --since 7d --lines 5000 --json; } | jq -s -r '
   [.[] | select(.path) | {k: (.method + " " + (.path | sub("\\?.*";"") | gsub("/[0-9]+(?=/|$)";"/:id")
       | sub("^/api/public/(?<r>events|organizers|seo)/[^/]+$";"/api/public/\(.r)/:slug"))),
     d: .totalDuration, s: .httpStatus}]

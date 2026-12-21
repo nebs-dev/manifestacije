@@ -48,8 +48,10 @@ not answer and continue with the rest. Then gather, excluding synthetic traffic:
    <traceId>`.
 5. **Performance.** Railway HTTP log (`railway logs -s manifestacije --http
    --since 7d --lines 5000 --json`, more windows if capped; `--since` covers
-   only the current deployment, so repeat with each deployment ID in the window
-   from `railway deployment list -s manifestacije --json`): requests, p50/p95
+   only the current deployment, so query every deployment live at any point in
+   the window, including the one active when it began, with IDs from
+   `railway deployment list -s manifestacije --limit 1000 --json`, and feed
+   them all to one `jq -s` run): requests, p50/p95
    per route, 4xx/5xx and 499s, slowest routes. Cross-check with Sentry's
    sampled spans (the `dataset=spans` recipe). Aggregate with the `jq` recipe
    in `docs/agents/observability.md`: the scheduled job's shell allows only
