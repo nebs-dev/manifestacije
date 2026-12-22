@@ -1,3 +1,5 @@
+import { parseZagrebWallTime } from "../common/zagreb-time";
+
 /**
  * Runs the process as if it were the eval set's reference day, so a live run
  * reads "5. siječnja" or "1. siječnja" exactly as the recorded replay does,
@@ -12,16 +14,19 @@
 export function pinClockTo(referenceDate: string): () => void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(referenceDate)) throw new Error(`referenceDate must be YYYY-MM-DD, got "${referenceDate}"`);
   const RealDate = Date;
-  // Noon in Zagreb (winter offset; the reference days are in December):
-  // far from midnight, so no time zone puts it on another day.
-  const offset = new RealDate(`${referenceDate}T12:00:00+01:00`).getTime() - RealDate.now();
-  class ReferenceDate extends RealDate {
-    constructor(...args: unknown[]) {
-      if (args.length === 0) super(RealDate.now() + offset);
-      else super(...(args as [string | number | Date]));
-    }
-    static now() { return RealDate.now() + offset; }
-  }
-  globalThis.Date = ReferenceDate as DateConstructor;
+  // Noon in Zagreb on that day, summer or winter: far from midnight, so no
+  // time zone puts it on another day.
+  const noon = parseZagrebWallTime(referenceDate, "12:00");
+  if (!noon) throw new Error(`referenceDate is not a real day: "${referenceDate}"`);
+  const offset = RealDate.parse(noon) - RealDate.now();
+  const now = () => RealDate.now() + offset;
+  // A Proxy rather than a subclass: \`Date()\` without \`new\` must still work
+  // (it returns the current time as a string), and a class cannot be called.
+  const ReferenceDate = new Proxy(RealDate, {
+    construct: (target, args, newTarget) => Reflect.construct(target, args.length ? args : [now()], newTarget),
+    apply: () => new RealDate(now()).toString(),
+    get: (target, property, receiver) => property === "now" ? now : Reflect.get(target, property, receiver),
+  });
+  globalThis.Date = ReferenceDate;
   return () => { globalThis.Date = RealDate; };
 }

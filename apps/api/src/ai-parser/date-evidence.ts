@@ -47,10 +47,12 @@ const writtenRange = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s*${RANGE}\\s*(\\d{1
 const numericRange = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s*${RANGE}\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.(?:\\s*(20\\d{2})\\.?)?`, "g");
 /** "12.10.-13.10.2027.", "30.12.-2.1." — a year at the end also dates the
  *  opening day (the year before, when the span crosses the new year). */
-const numericSpan = new RegExp(`(?<![\\d.])(\\d{1,2})\\.\\s*(\\d{1,2})\\.\\s*${RANGE}\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.(?:\\s*(20\\d{2})\\.?)?`, "g");
+const numericSpan = new RegExp(`(?<![\\d.])(?<!\\bdo\\s{0,3})(\\d{1,2})\\.\\s*(\\d{1,2})\\.\\s*${RANGE}\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.(?:\\s*(20\\d{2})\\.?)?`, "g");
 /** "od 28. studenoga do 3. prosinca", "30. prosinca 2026. – 2. siječnja 2027.":
- *  each end has its own month, and either may carry the year. */
-const writtenSpan = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?\\s*${RANGE}\\s*(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
+ *  each end has its own month, and either may carry the year. Neither span
+ *  starts at a date that itself follows "do": "prijave do 5. prosinca do
+ *  1. siječnja" is a deadline and a second date, not four weeks of events. */
+const writtenSpan = new RegExp(`(?<![\\d.])(?<!\\bdo\\s{0,3})(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?\\s*${RANGE}\\s*(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
 
 /** Longest first, so "sept" is not consumed as "sep" and "march" as "mar". */
 const englishNames = Object.keys(englishMonths).sort((a, b) => b.length - a.length).join("|");
@@ -108,8 +110,13 @@ function collectDates(text: string, now: Date): { dated: Set<string>; assumed: S
   // the same day dated elsewhere in the text wins over that assumption.
   const dated = new Set<string>();
   const assumed = new Set<string>();
+  // Days a yearless span has already dated: the same day read again on its
+  // own ("30. prosinca" inside "30. prosinca do 2. siječnja") must not get a
+  // second, guessed year of its own.
+  const spanned = new Set<string>();
   const add = (y: string | undefined, m: number, d: number): string | undefined => {
     if (!m || !d) return undefined;
+    if (!y && spanned.has(`${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`)) return undefined;
     const key = `${y || assumedYear(year, m, d, now)}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
     const date = new Date(`${key}T12:00:00Z`);
     if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== key) return undefined;
@@ -125,13 +132,17 @@ function collectDates(text: string, now: Date): { dated: Set<string>; assumed: S
     for (let t = Date.parse(`${first}T12:00:00Z`) + DAY_MS; t < end; t += DAY_MS) (y ? dated : assumed).add(new Date(t).toISOString().slice(0, 10));
   };
   /** A span whose ends name their own months. Without a year on either end
-   *  the opening day's year is assumed, and a closing month earlier than the
-   *  opening one is the next year: "30. prosinca do 2. siječnja". */
+   *  the closing day's year is assumed, and an opening month later than the
+   *  closing one is the year before: "30. prosinca do 2. siječnja". */
   const addSpan = (fromYear: string | undefined, from: [number, number], toYear: string | undefined, to: [number, number]) => {
     if (!from[0] || !to[0]) return;
     const crosses = to[0] < from[0] ? 1 : 0;
-    const first = fromYear || (toYear ? String(+toYear - crosses) : assumedYear(year, from[0], from[1], now));
-    const last = toYear || String(+first + crosses);
+    // With no year at all, the closing day is dated first: read in January,
+    // "30. prosinca do 2. siječnja" is the run that is ending now, and the
+    // opening day alone would be pushed to next December.
+    const closing = toYear || (fromYear ? String(+fromYear + crosses) : assumedYear(year, to[0], to[1], now));
+    const first = fromYear || String(+closing - crosses);
+    const last = closing;
     const target = fromYear || toYear ? dated : assumed;
     const key = (y: string, [m, d]: [number, number]) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
     const [a, b] = [key(first, from), key(last, to)];
@@ -139,7 +150,11 @@ function collectDates(text: string, now: Date): { dated: Set<string>; assumed: S
     // Impossible days ("31.11.") and reversed or overlong spans state nothing beyond their ends.
     if (!Number.isFinite(start) || !Number.isFinite(end) || new Date(start).toISOString().slice(0, 10) !== a || new Date(end).toISOString().slice(0, 10) !== b) return;
     if (start > end || (end - start) / DAY_MS > MAX_RANGE_DAYS) return;
-    for (let t = start; t <= end; t += DAY_MS) target.add(new Date(t).toISOString().slice(0, 10));
+    for (let t = start; t <= end; t += DAY_MS) {
+      const day = new Date(t).toISOString().slice(0, 10);
+      target.add(day);
+      if (target === assumed) spanned.add(day.slice(5));
+    }
   };
   for (const match of normalized.matchAll(iso)) add(match[1], +match[2], +match[3]);
   for (const match of normalized.matchAll(numericSpan)) addSpan(undefined, [+match[2], +match[1]], match[5], [+match[4], +match[3]]);
@@ -208,15 +223,23 @@ export function candidateNeedsReview(candidate: { missingFields: string[]; warni
   return candidate.missingFields.length > 0 || candidate.warnings.some((warning) => /vrijeme|datum|godin|raspored|termin|promjen.*sata/i.test(warning));
 }
 
+/** Wording that takes days out of a stated run (folded, so no diacritics). */
+const EXCLUSION = /\b(?:osim|izuzev|nema\s+(?:predstav|program|izvedb|projekcij|koncert)|ne\s+(?:radi|igra|odrzava)|zatvoren|otkazan|pauza|bez\s+(?:predstav|program|izvedb))/;
+
 /**
  * A quote the model wrote in its own words, not copied from the source: each
  * night of "od 27. do 30. prosinca" comes back as "27. prosinca", "28.
  * prosinca"… It is evidence only when it names at least one date (or time),
  * and every one it names is a date (or time) the source itself states. A day
  * outside the range, a year the source does not give, or an hour it never
- * mentions is still not.
+ * mentions is still not, and nor is any day of a run the source shortens
+ * with an exclusion ("osim", "nema predstave").
  */
 export function quoteStatedBySource(quote: string, source: string, kind: "date" | "time", now = new Date()): boolean {
+  // "od 27. do 30. prosinca, osim utorka": the range's days are no longer all
+  // stated, and reading which ones drop out is the model's job, not this
+  // gate's. Such a source gets the verbatim rule back.
+  if (kind === "date" && EXCLUSION.test(fold(source))) return false;
   const quoted = kind === "date" ? sourceDates(quote, now) : sourceTimes(quote);
   if (!quoted.length) return false;
   const stated = new Set(kind === "date" ? sourceDates(source, now) : sourceTimes(source));

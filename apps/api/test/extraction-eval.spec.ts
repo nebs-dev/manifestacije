@@ -173,6 +173,16 @@ describe("live eval guard", () => {
 });
 
 describe("live eval reference clock (AI-3)", () => {
+  it("keeps Date callable without new, and noon of the reference day in Zagreb in summer too", () => {
+    const restore = pinClockTo("2027-07-10");
+    try {
+      expect(typeof (Date as unknown as () => string)()).toBe("string");
+      expect(new Date() instanceof Date).toBe(true);
+      expect(zagrebDateKey(new Date())).toBe("2027-07-10");
+      const hour = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zagreb", hour: "2-digit", hourCycle: "h23" }).format(new Date());
+      expect(hour).toBe("12");
+    } finally { restore(); }
+  });
   it("makes today the fixtures' reference day for the prompt and the date rules, and restores the real clock", () => {
     const restore = pinClockTo(fixtures.referenceDate);
     try {

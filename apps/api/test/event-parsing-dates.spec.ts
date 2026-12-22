@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
-import { isTimeRange, sourceDates, sourceTimes } from "../src/ai-parser/date-evidence";
+import { isTimeRange, quoteStatedBySource, sourceDates, sourceTimes } from "../src/ai-parser/date-evidence";
 import { parseZagrebWallTime, zagrebDateKey } from "../src/common/zagreb-time";
 import { dropPastCandidates } from "../src/ai-parser/candidate-filters";
 
@@ -459,5 +459,25 @@ describe("sourceDates reads ranges across months and years (AI-2)", () => {
     ["30.12.-2.1.", ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]],
   ])("reads every day of %s", (text, expected) => {
     expect(sourceDates(text as string, now)).toEqual(expected);
+  });
+});
+
+describe("range evidence stays as strict as the verbatim gate where a range is ambiguous (AI-2 review)", () => {
+  const now = new Date("2026-12-15T12:00:00+01:00");
+  it("does not take a day the source excludes from its range as stated", () => {
+    expect(quoteStatedBySource("29. prosinca", "Od 27. do 30. prosinca, osim utorka, u 20 sati.", "date", now)).toBe(false);
+    expect(quoteStatedBySource("28. prosinca", "Od 27. do 30. prosinca u 20 sati; 29. prosinca nema predstave.", "date", now)).toBe(false);
+    expect(quoteStatedBySource("28. prosinca", "Od 27. do 30. prosinca u 20 sati, izuzev blagdana.", "date", now)).toBe(false);
+    // without an exclusion the run's days are stated
+    expect(quoteStatedBySource("28. prosinca", "Od 27. do 30. prosinca u 20 sati.", "date", now)).toBe(true);
+  });
+  it("does not read a deadline followed by another date as a span", () => {
+    expect(sourceDates("Prijave do 5. prosinca do 1. siječnja", now)).not.toContain("2026-12-20");
+    expect(sourceDates("Prijave do 5.12. do 1.1.", now)).not.toContain("2026-12-20");
+  });
+  it("dates a yearless run across the new year from its closing day when read in January", () => {
+    const january = new Date("2027-01-15T12:00:00+01:00");
+    expect(sourceDates("od 30. prosinca do 2. siječnja", january)).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+    expect(sourceDates("30.12.-2.1.", january)).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
   });
 });
