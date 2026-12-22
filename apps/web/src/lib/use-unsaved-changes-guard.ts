@@ -25,8 +25,10 @@ const guardState = () => ({ ...(window.history.state ?? {}), [GUARD_KEY]: true }
  *   prompt from beforeunload.
  * Pass `false` when the form is pristine or has just been saved.
  *
- * `release()` takes the extra entry away again; call it after a save and
- * before navigating, so the history keeps one entry per page visited.
+ * The extra entry goes away by itself when the form turns clean. A form that
+ * navigates after a save awaits `release()` first, so its own navigation is
+ * not the entry a later history.back() removes; the history then keeps one
+ * entry per page visited.
  *
  * Limits (browser rules, not worked around): Forward has nothing to guard,
  * because adding the entry clears the forward history, as any navigation does;
@@ -40,19 +42,33 @@ export function useUnsavedChangesGuard(dirty: boolean, message = UNSAVED_CHANGES
   messageRef.current = message
   /** The editor chose to leave: no more prompts from this form. */
   const leaving = useRef(false)
-  /** Resolves our own history.back() once its popstate arrives. */
-  const popping = useRef<(() => void) | null>(null)
+  /** Our own history.back(), in flight: settles on its popstate. */
+  const popping = useRef<{ promise: Promise<void>; resolve: () => void } | null>(null)
   const guardedUrl = useRef("")
+  /** The form turned dirty again while release() was still in flight. */
+  const rearm = useRef(false)
 
-  const release = useCallback(() => new Promise<void>((resolve) => {
-    if (!isGuardEntry(window.history.state)) { resolve(); return }
-    popping.current = resolve
+  const release = useCallback((): Promise<void> => {
+    if (popping.current) return popping.current.promise
+    if (!isGuardEntry(window.history.state)) return Promise.resolve()
+    let resolve!: () => void
+    const promise = new Promise<void>((done) => { resolve = done })
+    popping.current = { promise, resolve }
     window.history.back()
-  }), [])
+    return promise
+  }, [])
 
   useEffect(() => {
     const onPop = () => {
-      if (popping.current) { const done = popping.current; popping.current = null; done(); return }
+      if (popping.current) {
+        const { resolve } = popping.current
+        popping.current = null
+        // Edited again while the entry was being removed: put it back.
+        if (rearm.current && dirtyRef.current && !leaving.current) window.history.pushState(guardState(), "", window.location.href)
+        rearm.current = false
+        resolve()
+        return
+      }
       if (!dirtyRef.current || leaving.current || isGuardEntry(window.history.state)) return
       if (window.location.href !== guardedUrl.current) { leaving.current = true; return }
       if (window.confirm(messageRef.current)) {
@@ -63,17 +79,18 @@ export function useUnsavedChangesGuard(dirty: boolean, message = UNSAVED_CHANGES
       }
     }
     window.addEventListener("popstate", onPop)
-    // A reload on the guard's own entry leaves it behind with a clean form:
-    // step off it so Back does not land on the same page twice.
-    if (!dirtyRef.current && isGuardEntry(window.history.state)) void release()
     return () => window.removeEventListener("popstate", onPop)
-  }, [release])
+  }, [])
 
   useEffect(() => {
-    if (!dirty) return
+    // Clean again (saved, edits undone, or a reload that left the entry
+    // behind): the extra entry would only make Back land on this same page
+    // once more.
+    if (!dirty) { void release(); return }
     leaving.current = false
     guardedUrl.current = window.location.href
-    if (!isGuardEntry(window.history.state)) window.history.pushState(guardState(), "", window.location.href)
+    if (popping.current) rearm.current = true
+    else if (!isGuardEntry(window.history.state)) window.history.pushState(guardState(), "", window.location.href)
     const warn = (event: BeforeUnloadEvent) => {
       if (leaving.current) return
       event.preventDefault(); event.returnValue = ""

@@ -75,7 +75,7 @@ export function EventCreateForm() {
   const { errors, show, clear } = useFieldErrors()
   const submitting = useRef(false)
   const { dirty, markClean } = useDirtyTracker({ form, categoryIds, scheduleRows, image })
-  const { release } = useUnsavedChangesGuard(dirty)
+  useUnsavedChangesGuard(dirty)
   const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
   const E = (id: string) => errors[id] ? <FieldError id={errorIdFor(id)}>{errors[id]}</FieldError> : null
 
@@ -177,7 +177,6 @@ export function EventCreateForm() {
         ? `Kreirano ${event._seriesCount} termina`
         : "Događaj kreiran"
       toast.success(message, { action: { label: "Otvori", onClick: () => router.push(`/admin/events/${event.id}`) } })
-      await release()
     } catch (err) {
       toast.error("Greška pri kreiranju", { description: err instanceof Error ? err.message : String(err) })
     } finally {

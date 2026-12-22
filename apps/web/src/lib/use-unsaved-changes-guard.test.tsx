@@ -120,6 +120,22 @@ describe("useUnsavedChangesGuard and browser Back/Forward", () => {
     expect(confirm).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])("removes the entry by itself when the form turns clean (release() also called: %s), stepping back once", async (alsoRelease) => {
+    await act(async () => root.render(<Guarded dirty />))
+    const length = window.history.length
+    const popped = nextPop()
+    await act(async () => { if (alsoRelease) void release(); root.render(<Guarded dirty={false} />) })
+    await act(async () => { await popped })
+    expect(isGuardEntry(window.history.state)).toBe(false)
+    expect(window.location.pathname).toBe("/form")
+    // One step back, not two: the page before the form is still behind it.
+    expect(window.history.length).toBe(length)
+    const next = nextPop()
+    window.history.back()
+    await act(async () => { await next })
+    expect(window.location.pathname).toBe("/previous")
+  })
+
   it("steps off a stale guard entry left by a reload", async () => {
     window.history.pushState({ __unsavedGuard: true }, "", "/form")
     const popped = nextPop()
