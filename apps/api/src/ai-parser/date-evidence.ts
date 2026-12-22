@@ -84,6 +84,20 @@ function assumedYear(currentYear: string, month: number, day: number, now: Date)
 }
 
 export function sourceDates(text: string, now = new Date()): string[] {
+  const { dated, assumed } = collectDates(text, now);
+  const dayMonths = new Set([...dated].map((key) => key.slice(5)));
+  for (const key of assumed) if (!dayMonths.has(key.slice(5))) dated.add(key);
+  return [...dated].sort();
+}
+
+/** Only the days the text dates with a year of their own, a range's days
+ *  included. A day written without a year is not here: its year would be a
+ *  guess, and a guess is not evidence for anything. */
+export function explicitlyDatedDays(text: string): string[] {
+  return [...collectDates(text, new Date()).dated].sort();
+}
+
+function collectDates(text: string, now: Date): { dated: Set<string>; assumed: Set<string> } {
   const normalized = fold(text);
   const year = zagrebDateKey(now).slice(0, 4);
   // A day written without a year is only assumed to fall in the current one;
@@ -117,9 +131,7 @@ export function sourceDates(text: string, now = new Date()): string[] {
   for (const match of normalized.matchAll(writtenShort)) add(match[3] || match[4], shortMonths[match[2]], +match[1]);
   for (const match of normalized.matchAll(englishDayFirst)) add(match[3], englishMonths[match[2]], +match[1]);
   for (const match of normalized.matchAll(englishMonthFirst)) add(match[3], englishMonths[match[1]], +match[2]);
-  const dayMonths = new Set([...dated].map((key) => key.slice(5)));
-  for (const key of assumed) if (!dayMonths.has(key.slice(5))) dated.add(key);
-  return [...dated].sort();
+  return { dated, assumed };
 }
 
 /** Mask complete dates before considering clock tokens, including 12.10.2026
