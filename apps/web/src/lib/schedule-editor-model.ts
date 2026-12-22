@@ -153,3 +153,44 @@ export function scheduleRowsToApi(rows: ScheduleRow[]) {
     }
   })
 }
+
+export type ScheduleField = "date" | "start" | "end" | "endDate"
+
+/** DOM id of one control of one schedule row; the editor renders it, the
+ *  validation below keys its errors by it. */
+export function scheduleFieldId(prefix: string, rowKey: string, field: ScheduleField) {
+  return `${prefix}-${rowKey}-${field}`
+}
+
+/**
+ * The same checks as `scheduleRowsToApi`, reported per control instead of as
+ * the first thrown message. Both must agree: a schedule is valid here exactly
+ * when `scheduleRowsToApi` accepts it (a test keeps them in step).
+ */
+export function validateScheduleRows(rows: ScheduleRow[], prefix: string): Record<string, string> {
+  const errors: Record<string, string> = {}
+  rows.forEach((row, index) => {
+    const label = rows.length > 1 ? `Termin ${index + 1}: ` : ""
+    const fail = (field: ScheduleField, message: string) => {
+      const id = scheduleFieldId(prefix, row.key, field)
+      if (!(id in errors)) errors[id] = `${label}${message}`
+    }
+    if (!row.date) { fail("date", "Svaki termin mora imati datum."); return }
+    if (row.endDate && row.endDate < row.date) { fail("endDate", "Datum završetka ne može biti prije datuma početka."); return }
+    if (row.isAllDay) return
+    if (!row.startTime) { fail("start", "Svaki termin mora imati vrijeme početka."); return }
+    const hasEndDate = Boolean(row.endDate && row.endDate !== row.date)
+    if (hasEndDate && !row.endTime) { fail("end", "Uz datum završetka unesite i vrijeme završetka ili uklonite završetak."); return }
+    if (!hasEndDate && row.endTime && row.endTime === row.startTime) fail("end", "Vrijeme završetka ne može biti jednako početku.")
+  })
+  return errors
+}
+
+/** Server messages about the schedule are not tied to a control; this points
+ *  an error keyed `<prefix>-first` at the first row's date input. */
+export function resolveFirstScheduleError(errors: Record<string, string>, rows: ScheduleRow[], prefix: string) {
+  const placeholder = `${prefix}-first`
+  if (!(placeholder in errors) || !rows[0]) return errors
+  const { [placeholder]: message, ...rest } = errors
+  return { ...rest, [scheduleFieldId(prefix, rows[0].key, "date")]: message }
+}

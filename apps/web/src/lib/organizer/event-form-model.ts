@@ -36,20 +36,28 @@ export function invalidLegacyUrl(value: string, initial: string | null | undefin
 
 /** Croatian error for a new/changed link that the API would reject; an
  *  unchanged legacy value is allowed through so unrelated edits can be saved. */
-export function organizerUrlError(
+export function organizerUrlErrors(
   values: { ticketUrl?: string; sourceUrl: string },
   initial?: { ticketUrl?: string | null; sourceUrl?: string | null },
-) {
+): { ticketUrl?: string; sourceUrl?: string } {
   const changedAndInvalid = (value: string | undefined, stored: string | null | undefined, allowContactLinks: boolean) => {
     const trimmed = value?.trim()
     if (!trimmed || trimmed === stored?.trim()) return false
     return !safeExternalUrl(trimmed, { allowContactLinks })
   }
-  if (changedAndInvalid(values.ticketUrl, initial?.ticketUrl, true)) {
-    return "Link za ulaznice mora biti web adresa (npr. https://www.entrio.hr/…), tel: ili mailto: poveznica."
+  return {
+    ...(changedAndInvalid(values.ticketUrl, initial?.ticketUrl, true)
+      ? { ticketUrl: "Link za ulaznice mora biti web adresa (npr. https://www.entrio.hr/…), tel: ili mailto: poveznica." } : {}),
+    ...(changedAndInvalid(values.sourceUrl, initial?.sourceUrl, false)
+      ? { sourceUrl: "Poveznica na događaj mora biti web adresa (npr. https://…)." } : {}),
   }
-  if (changedAndInvalid(values.sourceUrl, initial?.sourceUrl, false)) {
-    return "Poveznica na događaj mora biti web adresa (npr. https://…)."
-  }
-  return null
+}
+
+/** The first URL problem, as one message (kept for callers that show one). */
+export function organizerUrlError(
+  values: { ticketUrl?: string; sourceUrl: string },
+  initial?: { ticketUrl?: string | null; sourceUrl?: string | null },
+) {
+  const errors = organizerUrlErrors(values, initial)
+  return errors.ticketUrl ?? errors.sourceUrl ?? null
 }

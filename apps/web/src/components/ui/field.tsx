@@ -167,6 +167,16 @@ function FieldSeparator({
   )
 }
 
+/** Visible asterisk for a required field, with the word for assistive tech. */
+function RequiredMark({ className }: { className?: string }) {
+  return (
+    <>
+      <span aria-hidden className={cn("text-destructive", className)}>*</span>
+      <span className="sr-only"> (obavezno)</span>
+    </>
+  )
+}
+
 function FieldError({
   className,
   children,
@@ -210,6 +220,7 @@ export {
   FieldLabel,
   FieldDescription,
   FieldError,
+  RequiredMark,
   FieldGroup,
   FieldLegend,
   FieldSeparator,

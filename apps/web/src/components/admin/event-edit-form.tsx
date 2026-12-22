@@ -5,7 +5,7 @@ import { EventSupplementPanel } from "@/components/admin/event-supplement-panel"
 import { RichTextEditor } from "@/components/rich-text-editor"
 import { PricingSelect } from "@/components/pricing-select"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import {
   Save,
@@ -41,9 +41,13 @@ import {
 import {
   Field,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
+  FieldTitle,
+  RequiredMark,
 } from "@/components/ui/field"
+import { FormErrorSummary } from "@/components/ui/form-error-summary"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Switch } from "@/components/ui/switch"
@@ -65,7 +69,23 @@ import type { AdminEvent, AdminOrganizer } from "@/lib/admin/types"
 import { LocationAutocomplete, type LocationValue } from "@/components/ui/location-autocomplete"
 import { EventImagePicker, type EventImageValue } from "@/components/admin/event-image-picker"
 import { VenueNameInput, type VenueSuggestion } from "@/components/admin/venue-name-input"
-import { EventScheduleEditor, scheduleRowsFromEvent, scheduleRowsToApi, type ScheduleRow } from "@/components/event-schedule-editor"
+import { EventScheduleEditor, resolveFirstScheduleError, scheduleRowsFromEvent, scheduleRowsToApi, validateScheduleRows, type ScheduleRow } from "@/components/event-schedule-editor"
+import { errorIdFor, fieldA11y, saveFailure, useFieldErrors } from "@/lib/form-validation"
+import { useDirtyTracker, useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard"
+
+/** DOM ids: error keys are the ids of the controls they belong to. */
+const ID = {
+  title: "title", slug: "slug", description: "description", schedule: "event-schedule", venue: "venueName", location: "event-location",
+  organizer: "organizerId", status: "status", ticketUrl: "ticketUrl", sourceUrl: "sourceUrl",
+} as const
+
+/** Existing API messages that name a field (see EventsService / AdminService). */
+const SERVER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/Lokacija nije mapirana|Unknown cityId/, ID.location],
+  [/[Ss]lug/, ID.slug],
+  [/Unknown organizerId/, ID.organizer],
+  [/termin|Neispravan datum|Završetak|Vrijeme završetka|startsAt/i, `${ID.schedule}-first`],
+]
 
 export function EventEditForm({
   event,
@@ -110,6 +130,12 @@ export function EventEditForm({
   const [organizers, setOrganizers] = useState<AdminOrganizer[]>([])
   const [organizersLoading, setOrganizersLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const { errors, show, clear } = useFieldErrors()
+  const submitting = useRef(false)
+  const { dirty, markClean } = useDirtyTracker({ form, scheduleRows, image, selectedCategoryIds, location })
+  useUnsavedChangesGuard(dirty)
+  const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
+  const E = (id: string) => errors[id] ? <FieldError id={errorIdFor(id)}>{errors[id]}</FieldError> : null
 
   useEffect(() => {
     let alive = true
@@ -142,12 +168,26 @@ export function EventEditForm({
   }, [])
 
   function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    if (key === "title" || key === "slug" || key === "organizerId") clear(key === "organizerId" ? ID.organizer : key)
     setForm((prev) => ({ ...prev, [key]: value }))
+  }
+
+  /** The same rules the API applies today, reported per field. */
+  function validate() {
+    const found: Record<string, string> = {}
+    if (!form.title.trim()) found[ID.title] = "Unesite naziv događaja."
+    if (!form.slug.trim()) found[ID.slug] = "Slug ne može biti prazan."
+    Object.assign(found, validateScheduleRows(scheduleRows, ID.schedule))
+    return found
   }
 
   const selectedOrganizer = organizers.find((organizer) => String(organizer.id) === form.organizerId)
 
   async function save(options?: { silent?: boolean; status?: typeof form.status }) {
+    if (submitting.current) return false
+    const found = validate()
+    if (Object.keys(found).length > 0) { show(found); return false }
+    submitting.current = true
     setSaving(true)
     try {
       const primaryCategoryId = selectedCategoryIds[0] ?? event._categoryId
@@ -185,17 +225,21 @@ export function EventEditForm({
         }),
       })
       if (res.ok) {
+        markClean()
         if (!options?.silent) toast.success("Promjene spremljene", { description: form.title })
         onUpdate?.()
         return true
       } else {
-        toast.error("Greška pri spremanju", { description: await apiErrorText(res) })
+        const failure = await saveFailure(res, SERVER_RULES)
+        if (failure.inline) show(resolveFirstScheduleError(failure.inline, scheduleRows, ID.schedule))
+        else toast.error("Greška pri spremanju", { description: failure.text })
         return false
       }
     } catch (error) {
       toast.error("Greška pri spremanju", { description: error instanceof Error ? error.message : String(error) })
       return false
     } finally {
+      submitting.current = false
       setSaving(false)
     }
   }
@@ -275,6 +319,7 @@ export function EventEditForm({
   return (
     <form
       id="admin-event-edit-form"
+      noValidate
       onSubmit={(e) => {
         e.preventDefault()
         save()
@@ -285,6 +330,7 @@ export function EventEditForm({
           overwritten when the saved event reloaded, and a status action could
           race the save. display:contents keeps the layout. */}
       <fieldset disabled={saving} aria-busy={saving} className="contents">
+      <FormErrorSummary errors={errors} />
       {event.warnings.length > 0 && (
         <Card className="border-warning/30 bg-warning/5">
           <CardContent className="flex flex-col gap-1.5 py-1">
@@ -359,25 +405,31 @@ export function EventEditForm({
             </CardHeader>
             <CardContent>
               <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="title">Naziv</FieldLabel>
+                <Field data-invalid={Boolean(errors[ID.title])}>
+                  <FieldLabel htmlFor={ID.title}>Naziv<RequiredMark /></FieldLabel>
                   <Input
-                    id="title"
+                    id={ID.title}
                     value={form.title}
+                    aria-required="true"
+                    {...A(ID.title)}
                     onChange={(e) => update("title", e.target.value)}
                   />
+                  {E(ID.title)}
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor="slug">Slug</FieldLabel>
+                <Field data-invalid={Boolean(errors[ID.slug])}>
+                  <FieldLabel htmlFor={ID.slug}>Slug<RequiredMark /></FieldLabel>
                   <Input
-                    id="slug"
+                    id={ID.slug}
                     value={form.slug}
+                    aria-required="true"
+                    {...A(ID.slug, "slug-hint")}
                     onChange={(e) => update("slug", e.target.value)}
                     className="font-mono"
                   />
-                  <FieldDescription>
+                  <FieldDescription id="slug-hint">
                     Koristi se u javnom URL-u događaja.
                   </FieldDescription>
+                  {E(ID.slug)}
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="description">Opis</FieldLabel>
@@ -409,8 +461,8 @@ export function EventEditForm({
             <CardContent>
               <FieldGroup>
                 <Field>
-                  <FieldLabel>Raspored</FieldLabel>
-                  <EventScheduleEditor rows={scheduleRows} onChange={setScheduleRows} />
+                  <FieldTitle>Raspored</FieldTitle>
+                  <EventScheduleEditor idPrefix={ID.schedule} errors={errors} rows={scheduleRows} onChange={(rows) => { clear(...Object.keys(errors).filter((id) => id.startsWith(ID.schedule))); setScheduleRows(rows) }} />
                 </Field>
                 {!occurrenceBacked && scheduleRows.length === 1 && scheduleRows[0].isAllDay && (
                   <Field className="rounded-lg border border-border p-3">
@@ -430,20 +482,20 @@ export function EventEditForm({
                         </FieldDescription>
                         <div className="grid gap-3 sm:grid-cols-2">
                           <Field>
-                            <FieldLabel>Datum prvog termina</FieldLabel>
-                            <Input type="date" value={splitForm.firstDate} onChange={(e) => setSplitForm((p) => ({ ...p, firstDate: e.target.value }))} />
+                            <FieldLabel htmlFor="split-first-date">Datum prvog termina</FieldLabel>
+                            <Input id="split-first-date" type="date" value={splitForm.firstDate} onChange={(e) => setSplitForm((p) => ({ ...p, firstDate: e.target.value }))} />
                           </Field>
                           <Field>
-                            <FieldLabel>Ponavlja se do (uključivo)</FieldLabel>
-                            <Input type="date" value={splitForm.repeatWeeklyUntil} onChange={(e) => setSplitForm((p) => ({ ...p, repeatWeeklyUntil: e.target.value }))} />
+                            <FieldLabel htmlFor="split-until">Ponavlja se do (uključivo)</FieldLabel>
+                            <Input id="split-until" type="date" value={splitForm.repeatWeeklyUntil} onChange={(e) => setSplitForm((p) => ({ ...p, repeatWeeklyUntil: e.target.value }))} />
                           </Field>
                           <Field>
-                            <FieldLabel>Vrijeme početka</FieldLabel>
-                            <Input type="time" value={splitForm.startTime} onChange={(e) => setSplitForm((p) => ({ ...p, startTime: e.target.value }))} />
+                            <FieldLabel htmlFor="split-start">Vrijeme početka</FieldLabel>
+                            <Input id="split-start" type="time" value={splitForm.startTime} onChange={(e) => setSplitForm((p) => ({ ...p, startTime: e.target.value }))} />
                           </Field>
                           <Field>
-                            <FieldLabel>Vrijeme završetka (opcionalno)</FieldLabel>
-                            <Input type="time" value={splitForm.endTime} onChange={(e) => setSplitForm((p) => ({ ...p, endTime: e.target.value }))} />
+                            <FieldLabel htmlFor="split-end">Vrijeme završetka (opcionalno)</FieldLabel>
+                            <Input id="split-end" type="time" value={splitForm.endTime} onChange={(e) => setSplitForm((p) => ({ ...p, endTime: e.target.value }))} />
                           </Field>
                         </div>
                         <div className="flex items-center gap-2">
@@ -460,9 +512,10 @@ export function EventEditForm({
                   </Field>
                 )}
                 <Field>
-                  <FieldLabel>Naziv mjesta / dvorane</FieldLabel>
+                  <FieldLabel htmlFor={ID.venue}>Naziv mjesta / dvorane</FieldLabel>
                   <FieldDescription>Kratki naziv lokacije (npr. &ldquo;Galerija Waldinger&rdquo;, &ldquo;HNK Osijek&rdquo;).</FieldDescription>
                   <VenueNameInput
+                    id={ID.venue}
                     value={form.venueName}
                     cityName={location?.cityName ?? event.city ?? undefined}
                     onChange={(value) => update("venueName", value)}
@@ -478,10 +531,13 @@ export function EventEditForm({
                     placeholder="npr. Galerija Waldinger"
                   />
                 </Field>
-                <Field>
-                  <FieldLabel>Precizna lokacija (koordinate)</FieldLabel>
-                  <FieldDescription>Ulica i broj za Google Maps.</FieldDescription>
+                <Field data-invalid={Boolean(errors[ID.location])}>
+                  <FieldLabel htmlFor={ID.location}>Precizna lokacija (koordinate)</FieldLabel>
+                  <FieldDescription id="location-hint">Ulica i broj za Google Maps.</FieldDescription>
                   <LocationAutocomplete
+                    id={ID.location}
+                    aria-describedby={errors[ID.location] ? `location-hint ${errorIdFor(ID.location)}` : "location-hint"}
+                    aria-invalid={errors[ID.location] ? true : undefined}
                     value={location}
                     onChange={(value) => {
                       setLocation(value)
@@ -497,6 +553,7 @@ export function EventEditForm({
                       return venues.filter((venue): venue is { label: string; lat: number; lng: number; cityName: string } => venue.lat !== null && venue.lng !== null)
                     }}
                   />
+                  {E(ID.location)}
                 </Field>
               </FieldGroup>
             </CardContent>
@@ -576,6 +633,7 @@ export function EventEditForm({
                 <Field>
                   <FieldLabel htmlFor="status">Promijeni status</FieldLabel>
                   <Select
+                    items={EVENT_STATUS_OPTIONS}
                     value={form.status}
                     onValueChange={(v) =>
                       update("status", v as typeof form.status)
@@ -619,9 +677,9 @@ export function EventEditForm({
             <CardContent>
               <FieldGroup>
                 <Field>
-                  <FieldLabel>Kategorije</FieldLabel>
+                  <FieldTitle id="edit-categories-label">Kategorije</FieldTitle>
                   {allCategories.length > 0 ? (
-                    <div className="mt-1 flex flex-col gap-1.5">
+                    <div role="group" aria-labelledby="edit-categories-label" className="mt-1 flex flex-col gap-1.5">
                       {allCategories.map((cat) => (
                         <label key={cat.id} className="flex cursor-pointer items-center gap-2 text-sm">
                           <input
@@ -652,6 +710,7 @@ export function EventEditForm({
                 <Field>
                   <FieldLabel htmlFor="organizerId">Organizator</FieldLabel>
                   <Select
+                    items={[{ value: "none", label: "Bez organizatora" }, ...organizers.map((o) => ({ value: String(o.id), label: o.name }))]}
                     value={form.organizerId || "none"}
                     onValueChange={(v) => update("organizerId", v === "none" ? "" : String(v ?? ""))}
                   >

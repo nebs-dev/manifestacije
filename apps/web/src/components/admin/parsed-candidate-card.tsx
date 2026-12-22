@@ -5,7 +5,7 @@ import { RichTextEditor } from "@/components/rich-text-editor"
 import { PricingSelect } from "@/components/pricing-select"
 
 import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-duplicate-warning"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
@@ -29,6 +29,8 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { FieldError, RequiredMark } from "@/components/ui/field"
+import { FormErrorSummary } from "@/components/ui/form-error-summary"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
@@ -39,7 +41,9 @@ import { safeExternalUrl } from "@/lib/safe-url"
 import type { CandidateProposal, ParsedCandidate } from "@/lib/admin/types"
 import { LocationAutocomplete, type LocationValue } from "@/components/ui/location-autocomplete"
 import { EventImagePicker, type EventImageValue } from "@/components/admin/event-image-picker"
-import { EventScheduleEditor, scheduleRowsFromEvent, scheduleRowsToApi, type ScheduleRow } from "@/components/event-schedule-editor"
+import { EventScheduleEditor, scheduleRowsFromEvent, scheduleRowsToApi, validateScheduleRows, type ScheduleRow } from "@/components/event-schedule-editor"
+import { scheduleFieldId } from "@/lib/schedule-editor-model"
+import { errorIdFor, fieldA11y, focusFirstInvalid, useFieldErrors } from "@/lib/form-validation"
 
 type BackendCategory = { id: number; name: string; slug: string }
 
@@ -66,18 +70,28 @@ type CandidateForm = {
 function Field({
   label,
   htmlFor,
+  required,
+  error,
   children,
 }: {
   label: string
   htmlFor?: string
+  required?: boolean
+  error?: string
   children: React.ReactNode
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <Label htmlFor={htmlFor} className="text-xs text-muted-foreground">{label}</Label>
+      <Label htmlFor={htmlFor} className="text-xs text-muted-foreground">{label}{required && <RequiredMark />}</Label>
       {children}
+      {error && htmlFor && <FieldError id={errorIdFor(htmlFor)}>{error}</FieldError>}
     </div>
   )
+}
+
+/** What each "Nedostaje" badge names, in Croatian. */
+const MISSING_FIELD_LABELS: Record<string, string> = {
+  title: "Naslov", startsAt: "Datum i vrijeme", city: "Grad", category: "Kategorija",
 }
 
 function slugToId(slug: string, cats: BackendCategory[]): number | undefined {
@@ -103,6 +117,9 @@ export function ParsedCandidateCard({
   const router = useRouter()
   const fid = (name: string) => `cand-${candidate.id}-${name}`
   const [busy, setBusy] = useState(false)
+  const submitting = useRef(false)
+  const { errors, show, clear } = useFieldErrors()
+  const scheduleId = fid("schedule")
   const [allCategories, setAllCategories] = useState<BackendCategory[]>([])
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<number[]>([])
   const [location, setLocation] = useState<LocationValue | null>(null)
@@ -272,7 +289,29 @@ export function ParsedCandidateCard({
   } catch { /* Incomplete parsed schedule remains for review. */ }
   const duplicates = useEventDuplicateCheck(duplicateInput, authedFetch, "/api/admin/duplicates/check")
 
+  /** Where a "Nedostaje" badge points. Null when that control is not rendered. */
+  function missingTarget(field: string): string | null {
+    const first = scheduleRows[0]
+    const id = field === "title" ? fid("title")
+      : field === "city" ? fid("city")
+      : field === "category" ? fid("category-first")
+      : field === "startsAt" && first ? scheduleFieldId(scheduleId, first.key, first.date ? "start" : "date")
+      : null
+    return id && document.getElementById(id) ? id : null
+  }
+
+  function validate() {
+    const found: Record<string, string> = {}
+    if (!form.title.trim()) found[fid("title")] = "Unesite naslov događaja."
+    Object.assign(found, validateScheduleRows(scheduleRows, scheduleId))
+    return found
+  }
+
   async function createEvent(publish = false) {
+    if (submitting.current) return
+    const found = validate()
+    if (Object.keys(found).length > 0) { show(found); return }
+    submitting.current = true
     setBusy(true)
     try {
       const primaryCategoryId = selectedCategoryIds[0]
@@ -330,8 +369,9 @@ export function ParsedCandidateCard({
         toast.error("Greška pri kreiranju", { description: await apiErrorText(res) })
       }
     } catch (error) {
-      toast.error("Neispravan raspored", { description: error instanceof Error ? error.message : String(error) })
+      toast.error("Greška pri kreiranju", { description: error instanceof Error ? error.message : String(error) })
     } finally {
+      submitting.current = false
       setBusy(false)
     }
   }
@@ -437,17 +477,18 @@ export function ParsedCandidateCard({
       {open && <>
       <Separator />
       <CardContent className="flex flex-col gap-4 pt-4">
+        <FormErrorSummary errors={errors} />
         {proposal && dismissedProposal !== proposalKey && (
           <ProposalPanel proposal={proposal} current={{ ...form, startsAt: candidate.startsAt, endsAt: candidate.endsAt, isAllDay: candidate.isAllDay, category: candidate.category }}
             onApply={applyProposal} onDismiss={() => setDismissedProposal(proposalKey)} />
         )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Naslov" htmlFor={fid("title")}>
-            <Input id={fid("title")} value={form.title} disabled={!isPending} onChange={(e) => setField("title", e.target.value)} />
+          <Field label="Naslov" htmlFor={fid("title")} required error={errors[fid("title")]}>
+            <Input id={fid("title")} value={form.title} disabled={!isPending} aria-required="true" {...fieldA11y(fid("title"), errors)} onChange={(e) => { clear(fid("title")); setField("title", e.target.value) }} />
           </Field>
           <div className="sm:col-span-2">
             <Field label="Raspored">
-              <EventScheduleEditor rows={scheduleRows} onChange={(rows) => { setDirty(true); setScheduleRows(rows) }} disabled={!isPending} />
+              <EventScheduleEditor idPrefix={scheduleId} errors={errors} rows={scheduleRows} onChange={(rows) => { clear(...Object.keys(errors).filter((id) => id.startsWith(scheduleId))); setDirty(true); setScheduleRows(rows) }} disabled={!isPending} />
             </Field>
           </div>
           {!isCreated && candidate._existingEventId && (
@@ -500,8 +541,9 @@ export function ParsedCandidateCard({
             </Field>
           </div>
           <div className="sm:col-span-2">
-            <Field label="Precizna lokacija (koordinate)">
+            <Field label="Precizna lokacija (koordinate)" htmlFor={fid("location")}>
               <LocationAutocomplete
+                id={fid("location")}
                 value={location}
                 onChange={setLocation}
                 disabled={!isPending}
@@ -526,8 +568,8 @@ export function ParsedCandidateCard({
           <Field label="Ulaznice URL" htmlFor={fid("ticket")}>
             <Input id={fid("ticket")} value={form.ticketUrl} disabled={!isPending} onChange={(e) => setField("ticketUrl", e.target.value)} />
           </Field>
-          <Field label="Način naplate">
-            <PricingSelect value={form.isFree} disabled={!isPending} onChange={(v) => setField("isFree", v)} />
+          <Field label="Način naplate" htmlFor={fid("pricing")}>
+            <PricingSelect id={fid("pricing")} value={form.isFree} disabled={!isPending} onChange={(v) => setField("isFree", v)} />
           </Field>
           <div className="sm:col-span-2">
             <div className="flex items-center justify-between rounded-lg border border-border p-3">
@@ -543,8 +585,8 @@ export function ParsedCandidateCard({
             </div>
           </div>
           <div className="sm:col-span-2">
-            <Field label="Opis">
-              <RichTextEditor value={form.description} disabled={!isPending} onChange={(value) => setField("description", value)} rows={3} />
+            <Field label="Opis" htmlFor={fid("description")}>
+              <RichTextEditor id={fid("description")} value={form.description} disabled={!isPending} onChange={(value) => setField("description", value)} rows={3} />
             </Field>
           </div>
         </div>
@@ -559,12 +601,13 @@ export function ParsedCandidateCard({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label className="text-xs text-muted-foreground">Kategorije</Label>
+          <Label id={fid("categories-label")} className="text-xs text-muted-foreground">Kategorije</Label>
           {allCategories.length > 0 ? (
-            <div className="grid grid-cols-2 gap-1">
-              {allCategories.map((cat) => (
+            <div role="group" aria-labelledby={fid("categories-label")} className="grid grid-cols-2 gap-1">
+              {allCategories.map((cat, index) => (
                 <label key={cat.id} className="flex cursor-pointer items-center gap-2 text-sm">
                   <input
+                    id={index === 0 ? fid("category-first") : undefined}
                     type="checkbox"
                     checked={selectedCategoryIds.includes(cat.id)}
                     disabled={!isPending}
@@ -596,9 +639,21 @@ export function ParsedCandidateCard({
                     <Badge
                       key={f}
                       variant="secondary"
-                      className="rounded-md bg-warning/10 text-warning"
+                      className="cursor-pointer rounded-md bg-warning/10 text-warning hover:bg-warning/20"
+                      render={
+                        <button
+                          type="button"
+                          title={`Idi na polje: ${MISSING_FIELD_LABELS[f] ?? f}`}
+                          onClick={() => {
+                            // A field that is not on screen (e.g. the category
+                            // list before it loads) is simply left alone.
+                            const target = missingTarget(f)
+                            if (target) focusFirstInvalid({ [target]: "" })
+                          }}
+                        />
+                      }
                     >
-                      {f}
+                      {MISSING_FIELD_LABELS[f] ?? f}
                     </Badge>
                   ))}
                 </div>

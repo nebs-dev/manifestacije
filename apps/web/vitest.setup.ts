@@ -76,3 +76,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   // the frame's own object is the one jsdom recognises.
   if (frame.session && !usableAsStorageArea(window.sessionStorage)) install("sessionStorage", frame.session)
 }
+
+// jsdom has no layout engine and no scrollIntoView; real browsers all do.
+if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = function scrollIntoView() {}
+}
