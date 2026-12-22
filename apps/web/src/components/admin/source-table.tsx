@@ -29,6 +29,8 @@ import { formatRelative } from "@/lib/admin/format"
 import { authedFetch } from "@/lib/admin/api"
 import type { EventSource } from "@/lib/admin/types"
 
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100].map((size) => ({ value: String(size), label: `${size} / str.` }))
+
 function sourceDisplayName(s: EventSource): { primary: string; secondary: string } {
   const isGeneric = /^Source #\d+$/i.test(s.subject ?? "")
 
@@ -295,7 +297,7 @@ export function SourceTable({
             {pagination.total === 0 ? "Nema rezultata" : `Prikaz ${pageStart}–${pageEnd} od ${pagination.total}`}
           </div>
           <div className="flex items-center gap-2">
-            <Select value={String(pagination.pageSize)} onValueChange={(v) => { if (v) onPageSizeChange?.(Number(v)) }}>
+            <Select items={PAGE_SIZE_OPTIONS} value={String(pagination.pageSize)} onValueChange={(v) => { if (v) onPageSizeChange?.(Number(v)) }}>
               <SelectTrigger className="w-28">
                 <SelectValue />
               </SelectTrigger>

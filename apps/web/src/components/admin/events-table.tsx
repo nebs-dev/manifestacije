@@ -96,6 +96,8 @@ const EVENT_COLUMNS: Array<{ key: EventColumnKey; label: string; kind: FieldKind
   { key: "warnings", label: "Upozorenja", kind: "number" },
 ]
 
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100].map((size) => ({ value: String(size), label: `${size} / str.` }))
+
 const DEFAULT_VISIBLE_COLUMNS = EVENT_COLUMNS.filter((column) => column.defaultVisible).map((column) => column.key)
 
 function fieldKind(field: string): FieldKind {
@@ -907,7 +909,7 @@ export function EventsTable({
           <span className="font-medium">{selected.size} odabrano</span>
 
           <div className="flex items-center gap-2">
-            <Select value={bulkCategoryId} onValueChange={(v) => setBulkCategoryId(v ?? "")}>
+            <Select items={categories.map((c) => ({ value: String(c.id), label: c.name }))} value={bulkCategoryId} onValueChange={(v) => setBulkCategoryId(v ?? "")}>
               <SelectTrigger className="h-8 w-44 text-xs">
                 <SelectValue placeholder="Odaberi kategoriju" />
               </SelectTrigger>
@@ -928,7 +930,7 @@ export function EventsTable({
           </div>
 
           <div className="flex items-center gap-2 border-l border-border pl-3">
-            <Select value={bulkStatus} onValueChange={(v) => setBulkStatus(v ?? "")}>
+            <Select items={EVENT_STATUS_OPTIONS} value={bulkStatus} onValueChange={(v) => setBulkStatus(v ?? "")}>
               <SelectTrigger className="h-8 w-40 text-xs">
                 <SelectValue placeholder="Odaberi status" />
               </SelectTrigger>
@@ -1045,7 +1047,7 @@ export function EventsTable({
           {pagination.total === 0 ? "Nema rezultata" : `Prikaz ${pageStart}–${pageEnd} od ${pagination.total}`}
         </div>
         <div className="flex items-center gap-2">
-          <Select value={String(pagination.pageSize)} onValueChange={(v) => { if (v) onPageSizeChange(Number(v)) }}>
+          <Select items={PAGE_SIZE_OPTIONS} value={String(pagination.pageSize)} onValueChange={(v) => { if (v) onPageSizeChange(Number(v)) }}>
             <SelectTrigger className="w-28">
               <SelectValue>{pagination.pageSize} / str.</SelectValue>
             </SelectTrigger>

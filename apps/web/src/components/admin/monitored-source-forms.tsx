@@ -83,7 +83,7 @@ export function AddMonitoredSourceForm({ onCreated }: { onCreated?: () => void }
             </Field>
             <Field>
               <FieldLabel>Tip izvora</FieldLabel>
-              <Select value={sourceType} onValueChange={(v) => setSourceType(v as MonitoredSourceType)}>
+              <Select items={SOURCE_TYPE_OPTIONS} value={sourceType} onValueChange={(v) => setSourceType(v as MonitoredSourceType)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectGroup>

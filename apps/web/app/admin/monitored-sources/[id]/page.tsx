@@ -19,6 +19,11 @@ import { authedFetch } from "@/lib/admin/api"
 import { adaptMonitoredSource, adaptMonitoredSourceRun } from "@/lib/admin/adapters"
 import type { MonitoredSource, MonitoredSourceRun, MonitoredSourceType } from "@/lib/admin/types"
 
+const SOURCE_TYPE_ITEMS = [
+  { value: "LISTING_PAGE", label: "Listing stranica (više događaja)" },
+  { value: "EVENT_PAGE", label: "Stranica jednog događaja" },
+]
+
 function formatDateTime(iso: string | null): string {
   if (!iso) return "—"
   const date = new Date(iso)
@@ -75,7 +80,7 @@ function EditSourceForm({ source, onSaved, onCancel }: { source: MonitoredSource
       </Field>
       <Field>
         <FieldLabel>Tip izvora</FieldLabel>
-        <Select value={sourceType} onValueChange={(v) => setSourceType(v as MonitoredSourceType)}>
+        <Select items={SOURCE_TYPE_ITEMS} value={sourceType} onValueChange={(v) => setSourceType(v as MonitoredSourceType)}>
           <SelectTrigger><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectGroup>

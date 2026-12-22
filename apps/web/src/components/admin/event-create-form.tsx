@@ -162,7 +162,7 @@ export function EventCreateForm() {
               </Field>
               <Field>
                 <FieldLabel>Grad</FieldLabel>
-                <Select value={form.cityId || "none"} onValueChange={(v) => update("cityId", v === "none" ? "" : String(v ?? ""))}>
+                <Select items={[{ value: "none", label: "Odaberi grad" }, ...cities.map((city) => ({ value: String(city.id), label: city.name }))]} value={form.cityId || "none"} onValueChange={(v) => update("cityId", v === "none" ? "" : String(v ?? ""))}>
                   <SelectTrigger><SelectValue placeholder="Odaberi grad" /></SelectTrigger>
                   <SelectContent><SelectGroup><SelectItem value="none">Odaberi grad</SelectItem>{cities.map((city) => <SelectItem key={city.id} value={String(city.id)}>{city.name}</SelectItem>)}</SelectGroup></SelectContent>
                 </Select>
@@ -197,14 +197,14 @@ export function EventCreateForm() {
               </Field>
               <Field>
                 <FieldLabel>Organizator</FieldLabel>
-                <Select value={form.organizerId || "none"} onValueChange={(v) => update("organizerId", v === "none" ? "" : String(v ?? ""))}>
+                <Select items={[{ value: "none", label: "Bez organizatora" }, ...organizers.map((o) => ({ value: String(o.id), label: o.name }))]} value={form.organizerId || "none"} onValueChange={(v) => update("organizerId", v === "none" ? "" : String(v ?? ""))}>
                   <SelectTrigger><SelectValue placeholder="Odaberi organizatora" /></SelectTrigger>
                   <SelectContent><SelectGroup><SelectItem value="none">Bez organizatora</SelectItem>{organizers.map((o) => <SelectItem key={o.id} value={String(o.id)}>{o.name}</SelectItem>)}</SelectGroup></SelectContent>
                 </Select>
               </Field>
               <Field>
                 <FieldLabel>Status</FieldLabel>
-                <Select value={form.status} onValueChange={(v) => update("status", String(v ?? "draft") as EventStatus)}>
+                <Select items={EVENT_STATUS_OPTIONS} value={form.status} onValueChange={(v) => update("status", String(v ?? "draft") as EventStatus)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent><SelectGroup>{EVENT_STATUS_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectGroup></SelectContent>
                 </Select>
