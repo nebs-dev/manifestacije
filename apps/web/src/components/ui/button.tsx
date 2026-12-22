@@ -1,4 +1,6 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
+import Link from "next/link"
+import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
@@ -55,4 +57,25 @@ function Button({
   )
 }
 
-export { Button, buttonVariants }
+/**
+ * A navigation control that looks like a Button but is a real link.
+ *
+ * Rendering an anchor through Button's `render` prop (with `nativeButton`
+ * off) makes Base UI add `role="button"`, so assistive technology announces a button for something
+ * that navigates. Internal paths use next/link; anything else is a plain <a>.
+ */
+function ButtonLink({
+  className,
+  variant = "default",
+  size = "default",
+  href,
+  ...props
+}: Omit<React.ComponentProps<"a">, "href"> & VariantProps<typeof buttonVariants> & { href: string }) {
+  const classes = cn(buttonVariants({ variant, size, className }))
+  if (href.startsWith("/") && !href.startsWith("//")) {
+    return <Link data-slot="button" href={href} className={classes} {...props} />
+  }
+  return <a data-slot="button" href={href} className={classes} {...props} />
+}
+
+export { Button, ButtonLink, buttonVariants }

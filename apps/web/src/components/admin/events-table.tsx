@@ -9,7 +9,7 @@ import Link from "next/link"
 import { Columns3, Pencil, Plus, Search, Trash2, TriangleAlert, X } from "lucide-react"
 import { toast } from "sonner"
 
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -1048,10 +1048,10 @@ export function EventsTable({
                     <div className="flex items-center justify-end gap-1">
                       {renderRowActions?.(e)}
                       <PublicEventLink event={e} />
-                      <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/admin/events/${e.id}?returnTo=${encodeURIComponent(returnTo)}`} />}>
+                      <ButtonLink variant="outline" size="sm" href={`/admin/events/${e.id}?returnTo=${encodeURIComponent(returnTo)}`}>
                         <Pencil data-icon="inline-start" />
                         Uredi
-                      </Button>
+                      </ButtonLink>
                       <DeleteButton label={`Obriši događaj ${e.title}`} onDelete={() => deleteEvent(e.id, e.title)} />
                     </div>
                   </TableCell>

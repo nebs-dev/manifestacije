@@ -19,7 +19,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
   Card,
@@ -688,14 +688,10 @@ export function ParsedCandidateCard({
               placeholder="https://…"
             />
             {safeExternalUrl(form.sourceUrl) && (
-              <Button
-                variant="outline"
-                size="icon"
-                nativeButton={false}
-                render={<a href={safeExternalUrl(form.sourceUrl)} target="_blank" rel="noreferrer" aria-label="Otvori URL izvora" />}
-              >
+              <ButtonLink variant="outline"
+                size="icon" href={safeExternalUrl(form.sourceUrl) ?? "#"} target="_blank" rel="noreferrer" aria-label="Otvori URL izvora">
                 <ExternalLink className="size-4" />
-              </Button>
+              </ButtonLink>
             )}
           </div>
         </Field>

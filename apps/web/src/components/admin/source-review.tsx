@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { ChevronDown, RefreshCw, ExternalLink, Save, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
   Card,
@@ -272,9 +272,9 @@ function SourceTools({ source, onReparse }: { source: EventSource; onReparse?: (
               <div className="flex gap-2">
                 <Input id={`source-url-${source.id}`} value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://..." />
                 {externalHref && (
-                  <Button variant="outline" size="icon" nativeButton={false} render={<a href={externalHref} target="_blank" rel="noreferrer" aria-label="Otvori URL izvora" />}>
+                  <ButtonLink variant="outline" size="icon" href={externalHref} target="_blank" rel="noreferrer" aria-label="Otvori URL izvora">
                     <ExternalLink className="size-4" />
-                  </Button>
+                  </ButtonLink>
                 )}
                 <Button variant="outline" onClick={saveSourceUrl} disabled={savingUrl || sourceUrl === (source.sourceUrl || "")}>
                   <Save data-icon="inline-start" />
