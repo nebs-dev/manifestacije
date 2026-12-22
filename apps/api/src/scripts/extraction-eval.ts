@@ -93,7 +93,7 @@ async function live() {
       const result = await parser.parseBatchWithLlm({
         rawText: testCase.input.rawText,
         outputTokenBudget: EVAL_OUTPUT_TOKENS,
-        telemetry: { operation: "eval.extraction", onUsage: (info) => { last = info; promptVersion = info.promptVersion; } },
+        telemetry: { operation: "eval.extraction", contentOrigin: "automated", onUsage: (info) => { last = info; promptVersion = info.promptVersion; } },
       });
       results.push(withRunChecks(scoreCase(testCase, result.candidates as unknown as EvalCandidate[]), last));
     } catch (error) {

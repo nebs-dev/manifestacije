@@ -98,14 +98,45 @@ export function langfuseCapturesContent(): boolean {
 }
 
 /**
+ * The only accounts whose own parsing may ever be captured: the two editorial
+ * operators the privacy page describes (/pravila-privatnosti, section 2.e,
+ * which does not name them). User 30 is the editor with
+ * an admin account; 32 and 33 are the organizer accounts the other operator
+ * works through. Checked against production, read-only, on 2026-12-22.
+ * Adding anyone is a code change that must update the privacy page with it;
+ * configuration alone can never widen this list.
+ */
+export const APPROVED_CONTENT_CAPTURE_USER_IDS: ReadonlySet<number> = new Set([30, 32, 33]);
+
+/**
  * The operators whose own parsing may be captured: LANGFUSE_CAPTURE_CONTENT_USER_IDS,
- * a comma-separated list of user IDs. Anything that is not a positive whole
- * number is ignored, so a typo narrows the list rather than widening it.
+ * a comma-separated list of user IDs, kept only where it names an approved
+ * account. Anything that is not a positive whole number is ignored, so a typo
+ * narrows the list rather than widening it.
  */
 export function contentCaptureUserIds(): ReadonlySet<number> {
   const ids = (process.env.LANGFUSE_CAPTURE_CONTENT_USER_IDS ?? "").split(",").map((id) => id.trim());
-  return new Set(ids.filter((id) => /^[1-9]\d*$/.test(id)).map(Number));
+  return new Set(ids.filter((id) => /^[1-9]\d*$/.test(id)).map(Number).filter((id) => APPROVED_CONTENT_CAPTURE_USER_IDS.has(id)));
 }
+
+/**
+ * Where the text of a model call came from. Every call site states it:
+ * - "request_input": text and images the signed-in user explicitly
+ *   submitted for parsing in this request, with no page fetched: an
+ *   organizer submission without a URL, or an admin's manual source (pasted
+ *   text, screenshots, a poster; the bulk poster upload sends each poster
+ *   through it). The role does not matter: an approved operator's own
+ *   submission is eligible whether she works through an admin or an
+ *   organizer account;
+ * - "third_party": a page someone else wrote, fetched from a URL (an admin
+ *   URL parse, an organizer submission with a URL);
+ * - "stored_source": text read back from the database, which may be anyone's
+ *   (a re-parse, a supplement to an existing event's stored details);
+ * - "automated": scheduled or automatic ingestion and scripts, whoever
+ *   started them (a monitored source's "Run now" included).
+ * Only "request_input" can be captured.
+ */
+export type ContentOrigin = "request_input" | "third_party" | "stored_source" | "automated";
 
 /** A content trace in the ledger (IDs and times only). */
 export type ContentLedgerRow = { traceId: string; createdAt: Date; deleteSentAt: Date | null };
@@ -168,20 +199,19 @@ export function contentPurgeFresh(now: Date = new Date()): boolean {
 /**
  * Whether this model call may carry free text. All of: the flag is on; the
  * signed-in user (recorded by JwtAuthGuard from the database, never from a
- * header) has their user ID on the list; a ledger can record the trace; and
- * deletion of old text is working. And, by role:
- * - an ADMIN on the list: their own parsing only, never text that came from
- *   an organizer, not even when they re-parse it;
- * - an ORGANIZER on the list (an operator without an admin account): only
- *   what they submit themselves, which is all an organizer's parsing ever is.
- * Every other organizer, any other role, and a scheduled run with no user
- * behind it are never captured. What the operation is called plays no part:
- * a renamed or new operation cannot widen capture.
+ * header) is an approved operator whose ID is also on the configured list;
+ * that user is an ADMIN or an ORGANIZER; the text is what they supplied in
+ * this request ("request_input"); a ledger can record the trace; and deletion
+ * of old text is working. A fetched page, text read back from the database
+ * (a re-parse, a supplement, a stored source) and
+ * automated ingestion are never captured, whoever triggers
+ * them, and a call that does not say where its text came from is treated as
+ * not capturable. What the operation is called plays no part.
  */
-export function capturesContentFor(actor: { userId: number; role: string } | undefined, organizerContent = false, now: Date = new Date()): boolean {
+export function capturesContentFor(actor: { userId: number; role: string } | undefined, origin: ContentOrigin | undefined, now: Date = new Date()): boolean {
   if (!langfuseCapturesContent() || !actor || !contentCaptureUserIds().has(actor.userId)) return false;
-  const ownParsing = actor.role === "ADMIN" ? !organizerContent : actor.role === "ORGANIZER";
-  return ownParsing && contentLedger !== undefined && contentPurgeFresh(now);
+  if (actor.role !== "ADMIN" && actor.role !== "ORGANIZER") return false;
+  return origin === "request_input" && contentLedger !== undefined && contentPurgeFresh(now);
 }
 
 /** Scores and dataset items; undefined when Langfuse is off. */
