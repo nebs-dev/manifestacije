@@ -7,7 +7,7 @@ import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-
 import { FormEvent, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { Check, X } from "lucide-react"
+import { X } from "lucide-react"
 import { API_URL } from "@/lib/api"
 import { orgFetch, type Category } from "@/lib/organizer/api"
 import { Button } from "@/components/ui/button"
@@ -322,24 +322,24 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
           <CardDescription>Odaberite jednu ili više.</CardDescription>
         </CardHeader>
         <CardContent>
-          {/* Chips are native checkboxes in their labels: one tab stop each,
-              Space toggles, and the checked state is announced as before. */}
+          {/* Chips are labels around a visible native checkbox: one tab stop
+              each, Space toggles, the checked state is announced, and both
+              the box and the name are clickable. */}
           <div role="group" aria-labelledby="organizer-categories-label" className="flex flex-wrap gap-2">
             {categories.map((cat, index) => {
               const checked = categoryIds.includes(cat.id)
               return (
-                <label key={cat.id} className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${checked ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background hover:bg-muted"}`}>
+                <label key={cat.id} className={`inline-flex cursor-pointer select-none items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 ${checked ? "border-primary bg-primary/10 font-medium" : "border-input bg-background hover:bg-muted"}`}>
                   <input
                     id={index === 0 ? ID.categories : undefined}
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleCategory(cat.id)}
-                    className="sr-only"
+                    className="size-4 rounded border-input accent-primary"
                     {...(index === 0 ? A(ID.categories) : {})}
                   />
-                  {checked && <Check className="size-3.5" aria-hidden />}
                   <span>{cat.name}</span>
-                  {categoryIds[0] === cat.id && <span className="text-xs opacity-80">(primarna)</span>}
+                  {categoryIds[0] === cat.id && <span className="text-xs text-muted-foreground">(primarna)</span>}
                 </label>
               )
             })}
