@@ -75,7 +75,7 @@ export function EventCreateForm() {
   const { errors, show, clear } = useFieldErrors()
   const submitting = useRef(false)
   const { dirty, markClean } = useDirtyTracker({ form, categoryIds, scheduleRows, image })
-  useUnsavedChangesGuard(dirty)
+  const { release } = useUnsavedChangesGuard(dirty)
   const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
   const E = (id: string) => errors[id] ? <FieldError id={errorIdFor(id)}>{errors[id]}</FieldError> : null
 
@@ -173,6 +173,7 @@ export function EventCreateForm() {
       }
       const event = await res.json() as { id: number; _seriesCount?: number }
       markClean()
+      await release()
       const message = event._seriesCount && event._seriesCount > 1
         ? `Kreirano ${event._seriesCount} termina`
         : "Događaj kreiran"

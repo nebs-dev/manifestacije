@@ -4,20 +4,82 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 export const UNSAVED_CHANGES_MESSAGE = "Imate nespremljene izmjene. Napustiti stranicu i izgubiti ih?"
 
+const GUARD_KEY = "__unsavedGuard"
+
+/** Whether a history state is the extra entry this guard pushed. */
+const isGuardEntry = (state: unknown) => Boolean(state && typeof state === "object" && GUARD_KEY in state)
+
+/** The current history state plus the guard's marker. Next.js keeps its own
+ *  keys in history.state; copying them lets its router treat the entry as one
+ *  of its own (same URL, same tree), so popping it is a no-op for the page. */
+const guardState = () => ({ ...(window.history.state ?? {}), [GUARD_KEY]: true })
+
 /**
- * Warns before unsaved edits are lost: on reload/close/leaving the site (the
- * browser's own prompt) and on following an in-app link (a Croatian confirm).
+ * Warns before unsaved edits are lost:
+ * - reload, close or leaving the site: the browser's own prompt (beforeunload);
+ * - an in-app link: a Croatian confirm;
+ * - the browser's Back button: while the form is dirty an extra history entry
+ *   for the same URL sits on top, so Back first lands on the form's own entry
+ *   (a popstate the page can see), where the same confirm runs. Declining puts
+ *   the entry back; confirming continues to the previous page, with no second
+ *   prompt from beforeunload.
  * Pass `false` when the form is pristine or has just been saved.
  *
- * In-app links are caught in the capture phase so the router never sees a
- * declined click. Navigation the form itself performs after a successful save
- * is not a click and is not blocked.
+ * `release()` takes the extra entry away again; call it after a save and
+ * before navigating, so the history keeps one entry per page visited.
+ *
+ * Limits (browser rules, not worked around): Forward has nothing to guard,
+ * because adding the entry clears the forward history, as any navigation does;
+ * a jump of several entries at once from the Back button's history menu
+ * cannot be stopped, the page only learns of it afterwards.
  */
 export function useUnsavedChangesGuard(dirty: boolean, message = UNSAVED_CHANGES_MESSAGE) {
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const messageRef = useRef(message)
+  messageRef.current = message
+  /** The editor chose to leave: no more prompts from this form. */
+  const leaving = useRef(false)
+  /** Resolves our own history.back() once its popstate arrives. */
+  const popping = useRef<(() => void) | null>(null)
+  const guardedUrl = useRef("")
+
+  const release = useCallback(() => new Promise<void>((resolve) => {
+    if (!isGuardEntry(window.history.state)) { resolve(); return }
+    popping.current = resolve
+    window.history.back()
+  }), [])
+
+  useEffect(() => {
+    const onPop = () => {
+      if (popping.current) { const done = popping.current; popping.current = null; done(); return }
+      if (!dirtyRef.current || leaving.current || isGuardEntry(window.history.state)) return
+      if (window.location.href !== guardedUrl.current) { leaving.current = true; return }
+      if (window.confirm(messageRef.current)) {
+        leaving.current = true
+        window.history.back()
+      } else {
+        window.history.pushState(guardState(), "", window.location.href)
+      }
+    }
+    window.addEventListener("popstate", onPop)
+    // A reload on the guard's own entry leaves it behind with a clean form:
+    // step off it so Back does not land on the same page twice.
+    if (!dirtyRef.current && isGuardEntry(window.history.state)) void release()
+    return () => window.removeEventListener("popstate", onPop)
+  }, [release])
+
   useEffect(() => {
     if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = "" }
+    leaving.current = false
+    guardedUrl.current = window.location.href
+    if (!isGuardEntry(window.history.state)) window.history.pushState(guardState(), "", window.location.href)
+    const warn = (event: BeforeUnloadEvent) => {
+      if (leaving.current) return
+      event.preventDefault(); event.returnValue = ""
+    }
     const onClick = (event: MouseEvent) => {
+      if (leaving.current) return
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
       const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null
       if (!anchor || (anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download")) return
@@ -26,7 +88,14 @@ export function useUnsavedChangesGuard(dirty: boolean, message = UNSAVED_CHANGES
       // Other origins leave through beforeunload; same-page anchors keep the form.
       if (url.origin !== window.location.origin) return
       if (url.pathname === window.location.pathname && url.search === window.location.search) return
-      if (!window.confirm(message)) { event.preventDefault(); event.stopPropagation() }
+      event.preventDefault()
+      event.stopPropagation()
+      if (!window.confirm(messageRef.current)) return
+      // Take the guard's entry away first, then follow the link for real, so
+      // the history holds one entry for the form and Back from the next page
+      // returns to it in one step.
+      leaving.current = true
+      void release().then(() => anchor.click())
     }
     window.addEventListener("beforeunload", warn)
     document.addEventListener("click", onClick, true)
@@ -34,7 +103,9 @@ export function useUnsavedChangesGuard(dirty: boolean, message = UNSAVED_CHANGES
       window.removeEventListener("beforeunload", warn)
       document.removeEventListener("click", onClick, true)
     }
-  }, [dirty, message])
+  }, [dirty, release])
+
+  return { release }
 }
 
 /** Row keys are regenerated randomly and carry no user input. */

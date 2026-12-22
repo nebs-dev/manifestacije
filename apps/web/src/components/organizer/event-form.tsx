@@ -145,7 +145,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   const { errors, show, clear } = useFieldErrors()
   const submitting = useRef(false)
   const { dirty, markClean } = useDirtyTracker({ title, description, venueName, location, categoryIds, isFree, priceText, ticketUrl, sourceUrl, image, scheduleRows })
-  useUnsavedChangesGuard(dirty)
+  const { release } = useUnsavedChangesGuard(dirty)
   const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
 
   let duplicateInput = null
@@ -227,6 +227,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
         return
       }
       markClean()
+      await release()
       toast.success(eventId && published ? "Izmjene su poslane na pregled. Trenutačno objavljena verzija ostaje vidljiva." : eventId ? "Događaj ažuriran" : "Događaj poslan na pregled")
       router.push("/organizer/events")
     } catch {
@@ -237,9 +238,10 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
     }
   }
 
-  function cancel() {
+  async function cancel() {
     if (dirty && !window.confirm(UNSAVED_CHANGES_MESSAGE)) return
     markClean()
+    await release()
     router.push("/organizer/events")
   }
 

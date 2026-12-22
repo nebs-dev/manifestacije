@@ -134,7 +134,7 @@ export function EventEditForm({
   const { errors, show, clear } = useFieldErrors()
   const submitting = useRef(false)
   const { dirty, markClean } = useDirtyTracker({ form, scheduleRows, image, selectedCategoryIds, location })
-  useUnsavedChangesGuard(dirty)
+  const { release } = useUnsavedChangesGuard(dirty)
   const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
   const E = (id: string) => errors[id] ? <FieldError id={errorIdFor(id)}>{errors[id]}</FieldError> : null
 
@@ -227,6 +227,7 @@ export function EventEditForm({
       })
       if (res.ok) {
         markClean()
+        await release()
         if (!options?.silent) toast.success("Promjene spremljene", { description: form.title })
         onUpdate?.()
         return true
