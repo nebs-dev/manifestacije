@@ -39,22 +39,37 @@ export function ConsentBanner({ offersAnalytics, offersReplay }: { offersAnalyti
     setDetails(false)
   }
 
+  // D-2: compact by default (about 110 px on a phone instead of ~225 px).
+  // One sentence that names what is optional and why, links to the cookie and
+  // privacy pages, and the three choices on one row, styled alike, and the detail
+  // (categories, tools, links) behind "Postavke". Nothing is preselected and
+  // nothing is decided by dismissing or scrolling: the banner stays until a
+  // button is pressed.
   return (
     <section
       role="dialog"
       aria-modal="false"
       aria-labelledby={titleId}
-      className="fixed inset-x-0 bottom-0 z-50 border-t border-border bg-background/98 p-4 shadow-2xl backdrop-blur sm:inset-x-auto sm:bottom-4 sm:right-4 sm:max-w-md sm:rounded-xl sm:border"
+      className="fixed inset-x-0 bottom-0 z-50 border-t border-border bg-background/98 px-3 py-2.5 shadow-2xl backdrop-blur sm:inset-x-auto sm:bottom-4 sm:right-4 sm:max-w-md sm:rounded-xl sm:border sm:p-4"
     >
-      <h2 id={titleId} className="font-heading text-base font-semibold text-foreground">Kolačići i privatnost</h2>
-      <p className="mt-2 text-sm text-muted-foreground">
-        Nužne kolačiće koristimo uvijek. Uz vaš pristanak koristimo i alate za analitiku i dijagnostiku
-        {offersReplay ? " te snimanje sesija s prikrivenim unosima" : ""}, kako bismo pronašli i popravili greške.
-        Odluku možete promijeniti ili povući bilo kada putem „Postavke kolačića”.{" "}
-        <Link href="/kolacici" className="underline underline-offset-2">Više o kolačićima</Link>
-        {" · "}
-        <Link href="/pravila-privatnosti" className="underline underline-offset-2">Privatnost</Link>
-      </p>
+      <h2 id={titleId} className={details ? "font-heading text-base font-semibold text-foreground" : "sr-only"}>Kolačići i privatnost</h2>
+      {details ? (
+        <p className="mt-2 text-sm text-muted-foreground">
+          Nužne kolačiće koristimo uvijek. Uz vaš pristanak koristimo i alate za analitiku i dijagnostiku
+          {offersReplay ? " te snimanje sesija s prikrivenim unosima" : ""}, kako bismo pronašli i popravili greške.
+          Odluku možete promijeniti ili povući bilo kada putem „Postavke kolačića”.{" "}
+          <Link href="/kolacici" className="underline underline-offset-2">Više o kolačićima</Link>
+          {" · "}
+          <Link href="/pravila-privatnosti" className="underline underline-offset-2">Privatnost</Link>
+        </p>
+      ) : (
+        <p className="text-xs leading-snug text-muted-foreground sm:text-sm">
+          Uz vaš pristanak koristimo analitiku i dijagnostiku{offersReplay ? " (i snimanje sesija)" : ""} da bismo pronašli i popravili greške; nužni kolačići rade uvijek.{" "}
+          <Link href="/kolacici" className="underline underline-offset-2">Kolačići</Link>
+          {" · "}
+          <Link href="/pravila-privatnosti" className="underline underline-offset-2">Privatnost</Link>
+        </p>
+      )}
 
       {details && (
         <fieldset className="mt-3 space-y-3 rounded-lg border border-border p-3 text-sm">
@@ -76,7 +91,7 @@ export function ConsentBanner({ offersAnalytics, offersReplay }: { offersAnalyti
         </fieldset>
       )}
 
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className={details ? "mt-3 flex flex-wrap gap-2" : "mt-2 grid grid-cols-3 gap-2"}>
         {details ? (
           <Button type="button" size="sm" onClick={() => decide({ analytics, replay })}>Spremi odabir</Button>
         ) : (

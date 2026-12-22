@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { SlidersHorizontal, X } from "lucide-react"
-import { EventFilters } from "@/components/public/event-filters"
+import { EventFilters, EventSearchBox } from "@/components/public/event-filters"
 import type { PublicCategory } from "@/lib/public-api"
 
 export function FiltersPanel({
@@ -23,14 +23,19 @@ export function FiltersPanel({
         </div>
       </aside>
 
-      {/* Mobile trigger */}
-      <button
-        onClick={() => setOpen(true)}
-        className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium shadow-poster md:hidden"
-      >
-        <SlidersHorizontal className="size-4" aria-hidden />
-        Filtri
-      </button>
+      {/* Phone: the search is a visible input above the results and needs no
+          drawer; "Filtri" opens the remaining filters. One search per screen:
+          the drawer leaves its own out, and the sidebar above is md and up. */}
+      <div data-testid="events-mobile-search" className="flex flex-col items-start gap-3 md:hidden">
+        <div className="w-full"><EventSearchBox /></div>
+        <button
+          onClick={() => setOpen(true)}
+          className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium shadow-poster"
+        >
+          <SlidersHorizontal className="size-4" aria-hidden />
+          Filtri
+        </button>
+      </div>
 
       {/* Mobile drawer */}
       {open && (
@@ -48,7 +53,7 @@ export function FiltersPanel({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto px-5 py-6">
-              <EventFilters categories={categories} categoryCounts={categoryCounts} />
+              <EventFilters categories={categories} categoryCounts={categoryCounts} hideSearch />
             </div>
             <div className="border-t border-border p-4">
               <button
