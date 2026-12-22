@@ -80,7 +80,7 @@ export function RichTextEditor({ value, defaultValue, onChange, name, rows = 6, 
     else if (key === "k") { event.preventDefault(); link() }
   }
 
-  const tool = "inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+  const tool = "inline-flex h-8 min-w-8 pointer-coarse:h-11 pointer-coarse:min-w-11 items-center justify-center gap-1 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
   return (
     <div className="flex flex-col gap-2">
       <div role="toolbar" aria-label="Oblikovanje opisa" className="flex flex-wrap items-center gap-1 rounded-md border border-input bg-muted/30 p-1">

@@ -37,7 +37,7 @@ export function OrganizerShell({ children }: { children: React.ReactNode }) {
         {/* Phone: brand and account actions share the first row, the three links
             sit in a compact second row (UX-021). From sm up it is one row. */}
         <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-3 gap-y-0.5 px-4 py-2 sm:justify-between sm:gap-4 sm:py-3">
-          <Link href="/organizer/events" className="mr-auto font-heading text-base font-semibold sm:mr-0">
+          <Link href="/organizer/events" className="mr-auto inline-flex font-heading text-base font-semibold pointer-coarse:min-h-11 pointer-coarse:items-center sm:mr-0">
             Prostor za organizatore
           </Link>
           <div className="order-2 flex items-center gap-1 sm:order-3 sm:gap-3">

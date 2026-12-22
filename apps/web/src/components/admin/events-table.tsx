@@ -172,7 +172,7 @@ function InlineDateCell({
         type="button"
         onClick={() => { setDraft(toLocalInput(value)); setEditing(true) }}
         aria-label={`${label}: ${formatDateTime(value)}. Uredi`}
-        className="cursor-pointer rounded px-1 py-0.5 text-left text-sm hover:bg-muted"
+        className="cursor-pointer rounded px-1 py-0.5 text-left text-sm hover:bg-muted pointer-coarse:min-h-11"
       >
         {formatDateTime(value)}
       </button>
@@ -229,7 +229,7 @@ function InlineTextCell({
         type="button"
         onClick={() => { setDraft(value ?? ""); setEditing(true) }}
         aria-label={`${label}: ${value || placeholder}. Uredi`}
-        className="block w-full cursor-pointer whitespace-nowrap rounded px-1 py-0.5 text-left text-sm hover:bg-muted"
+        className="block w-full cursor-pointer whitespace-nowrap rounded px-1 py-0.5 text-left text-sm hover:bg-muted pointer-coarse:min-h-11"
       >
         {value || placeholder}
       </button>
@@ -328,7 +328,7 @@ function InlineCategoriesCell({
     >
       <PopoverTrigger
         render={
-          <button type="button" className="block max-w-40 cursor-pointer truncate rounded px-1 py-0.5 text-left text-sm hover:bg-muted" />
+          <button type="button" className="block max-w-40 cursor-pointer truncate rounded px-1 py-0.5 text-left text-sm hover:bg-muted pointer-coarse:min-h-11" />
         }
       >
         {categoryNames || "—"}
@@ -688,7 +688,7 @@ export function EventsTable({
   function renderCell(event: AdminEvent, column: EventColumnKey) {
     if (column === "title") {
       return (
-        <Link href={`/admin/events/${event.id}?returnTo=${encodeURIComponent(returnTo)}`} className="block truncate font-medium text-foreground hover:underline">
+        <Link href={`/admin/events/${event.id}?returnTo=${encodeURIComponent(returnTo)}`} className="block truncate font-medium text-foreground hover:underline pointer-coarse:py-3">
           {event.title}
         </Link>
       )
@@ -744,7 +744,7 @@ export function EventsTable({
         <button
           type="button"
           onClick={() => toggleSort(sortColumn)}
-          className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-muted"
+          className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-muted pointer-coarse:min-h-11"
           aria-label={`${EVENT_COLUMNS.find((item) => item.key === column)?.label ?? column}, sortiraj ${dateSort === "asc" ? "silazno" : "uzlazno"}`}
         >
           {EVENT_COLUMNS.find((item) => item.key === column)?.label} <span aria-hidden>{sortArrow(sortColumn)}</span>
@@ -790,7 +790,7 @@ export function EventsTable({
             render={
               <button
                 type="button"
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-medium whitespace-nowrap transition-all outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="inline-flex h-8 pointer-coarse:h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-medium whitespace-nowrap transition-all outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
               />
             }
           >
@@ -992,7 +992,7 @@ export function EventsTable({
             )}
           </div>
 
-          <button onClick={() => { setSelected(new Set()); setConfirming(false) }} className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground">
+          <button onClick={() => { setSelected(new Set()); setConfirming(false) }} className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:px-3">
             Odustani
           </button>
         </div>
@@ -1009,13 +1009,15 @@ export function EventsTable({
             <TableHeader>
               <TableRow className="bg-muted/40">
                 <TableHead className="w-10">
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    aria-label="Odaberi sve događaje na stranici"
-                    onChange={toggleAll}
-                    className="size-4 cursor-pointer rounded border-border accent-primary"
-                  />
+                  <label className="inline-flex items-center justify-center pointer-coarse:min-w-11">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      aria-label="Odaberi sve događaje na stranici"
+                      onChange={toggleAll}
+                      className="size-4 cursor-pointer rounded border-border accent-primary"
+                    />
+                  </label>
                 </TableHead>
                 {visibleColumns.map((column) => (
                   <TableHead key={column} className="whitespace-nowrap">{renderHead(column)}</TableHead>
@@ -1027,13 +1029,15 @@ export function EventsTable({
               {events.map((e) => (
                 <TableRow key={e.id} className={selected.has(e.id) ? "bg-muted/30" : undefined}>
                   <TableCell>
-                    <input
-                      type="checkbox"
-                      checked={selected.has(e.id)}
-                      aria-label={`Odaberi događaj ${e.title}`}
-                      onChange={() => toggle(e.id)}
-                      className="size-4 cursor-pointer rounded border-border accent-primary"
-                    />
+                    <label className="inline-flex items-center justify-center pointer-coarse:min-w-11">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(e.id)}
+                        aria-label={`Odaberi događaj ${e.title}`}
+                        onChange={() => toggle(e.id)}
+                        className="size-4 cursor-pointer rounded border-border accent-primary"
+                      />
+                    </label>
                   </TableCell>
                   {visibleColumns.map((column) => (
                     <TableCell key={column} className={column === "title" ? "max-w-56" : column === "categories" ? "max-w-44" : undefined}>

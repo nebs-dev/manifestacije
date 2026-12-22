@@ -105,6 +105,14 @@
   html {
     @apply font-sans;
   }
+  /* Touch: a checkbox, radio or switch is tapped through its label, so the
+     label row is the touch target (44px, UX-020). The control keeps its look. */
+  @media (pointer: coarse) {
+    label:has(input[type="checkbox"], input[type="radio"], [role="switch"]) {
+      min-height: 2.75rem;
+      align-items: center;
+    }
+  }
   body {
     @apply bg-background text-foreground;
   }

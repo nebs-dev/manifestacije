@@ -50,13 +50,13 @@ export function AdminTopbar({ user, menuOpen, onOpenMenu, menuButtonRef }: { use
     <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-background/95 px-4 backdrop-blur md:px-6">
       {onOpenMenu && (
         <button ref={menuButtonRef} type="button" onClick={onOpenMenu} aria-label="Otvori izbornik" aria-expanded={menuOpen ?? false} aria-controls="admin-mobile-nav"
-          className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted md:hidden">
+          className="inline-flex size-9 pointer-coarse:size-11 items-center justify-center rounded-md hover:bg-muted md:hidden">
           <Menu className="size-5" aria-hidden />
         </button>
       )}
       <div className="ml-auto flex items-center gap-2">
         <Link href="/admin/notifications" title={counts ? `${totalPending} nepročitano · ${counts.pending ?? counts.revisions ?? 0} čeka pregled` : "Obavijesti"}>
-          <span className="relative inline-flex size-9 items-center justify-center rounded-md hover:bg-muted">
+          <span className="relative inline-flex size-9 pointer-coarse:size-11 items-center justify-center rounded-md hover:bg-muted">
             <Bell className="size-4" aria-hidden />
             <span className="sr-only">Obavijesti</span>
             {totalPending > 0 && (

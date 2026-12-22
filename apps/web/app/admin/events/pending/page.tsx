@@ -121,7 +121,7 @@ export default function PendingEventsPage({
           { label: "Događaji na čekanju" },
         ]}
       />
-      <Link className="mb-4 inline-block text-primary underline" href="/admin/event-revisions">Pregledaj izmjene već objavljenih događaja</Link>
+      <Link className="mb-4 inline-block text-primary underline pointer-coarse:py-3" href="/admin/event-revisions">Pregledaj izmjene već objavljenih događaja</Link>
       {loading && !hasLoaded ? (
         <TableLoadingState />
       ) : error && !hasLoaded ? (

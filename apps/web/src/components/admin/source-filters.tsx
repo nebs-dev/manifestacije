@@ -67,7 +67,7 @@ function Chip({
       onClick={onClick}
       aria-pressed={active}
       className={[
-        "cursor-pointer rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
+        "cursor-pointer rounded-full border px-3 py-1.5 text-sm font-medium transition-colors pointer-coarse:min-h-11",
         active
           ? "border-foreground bg-foreground text-background"
           : "border-border text-muted-foreground hover:border-foreground/40 hover:text-foreground",
@@ -114,7 +114,7 @@ export function SourceFilters({
           id="source-status-filter"
           value={value.status}
           onChange={(event) => onChange({ ...value, status: event.target.value as SourceFilter["status"] })}
-          className="cursor-pointer rounded-full border border-border bg-card px-3 py-1.5 text-sm font-medium text-muted-foreground hover:border-foreground/40 hover:text-foreground"
+          className="cursor-pointer rounded-full border border-border bg-card px-3 py-1.5 pointer-coarse:h-11 text-sm font-medium text-muted-foreground hover:border-foreground/40 hover:text-foreground"
         >
           {STATUSES.map((option) => (
             <option key={option.value || "all"} value={option.value}>{option.label}</option>
@@ -166,7 +166,7 @@ export function SourceFilters({
           <button
             type="button"
             onClick={() => onChange({ ...value, actionable: false, unviewed: false })}
-            className="ml-2 cursor-pointer underline hover:text-foreground"
+            className="ml-2 cursor-pointer underline hover:text-foreground pointer-coarse:min-h-11"
           >
             Prikaži i obrađene
           </button>

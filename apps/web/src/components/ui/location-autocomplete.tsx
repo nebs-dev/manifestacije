@@ -171,11 +171,11 @@ export function LocationAutocomplete({
             if (results.length > 0 || saved.length > 0) setOpen(true)
           }}
           placeholder={placeholder}
-          className="w-full rounded-lg border border-input bg-card py-2 pl-9 pr-8 text-sm outline-none ring-ring/40 placeholder:text-muted-foreground focus:ring-2 disabled:opacity-60"
+          className="w-full rounded-lg border border-input bg-card py-2 pointer-coarse:min-h-11 pl-9 pr-8 text-sm outline-none ring-ring/40 placeholder:text-muted-foreground focus:ring-2 disabled:opacity-60"
         />
         {query && !disabled && !loading && (
           <button type="button" onClick={clear} tabIndex={-1} aria-label="Obriši lokaciju"
-            className="absolute right-2 cursor-pointer text-muted-foreground hover:text-foreground">
+            className="absolute right-2 cursor-pointer text-muted-foreground hover:text-foreground pointer-coarse:right-0 pointer-coarse:flex pointer-coarse:size-11 pointer-coarse:items-center pointer-coarse:justify-center">
             <X aria-hidden className="size-3.5" />
           </button>
         )}
