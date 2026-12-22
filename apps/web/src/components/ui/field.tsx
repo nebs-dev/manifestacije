@@ -167,6 +167,12 @@ function FieldSeparator({
   )
 }
 
+/** Visible asterisk for a required field. It is decorative: the control itself
+ *  carries `aria-required`, which keeps the label's accessible name unchanged. */
+function RequiredMark({ className }: { className?: string }) {
+  return <span aria-hidden className={cn("ml-0.5 text-destructive", className)}>*</span>
+}
+
 function FieldError({
   className,
   children,
@@ -210,6 +216,7 @@ export {
   FieldLabel,
   FieldDescription,
   FieldError,
+  RequiredMark,
   FieldGroup,
   FieldLegend,
   FieldSeparator,

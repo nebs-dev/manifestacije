@@ -1,11 +1,10 @@
 "use client"
 
-import { apiErrorText } from "@/lib/api-error"
 import { RichTextEditor } from "@/components/rich-text-editor"
 import { PricingSelect } from "@/components/pricing-select"
 
 import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-duplicate-warning"
-import { FormEvent, useEffect, useState } from "react"
+import { FormEvent, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { X } from "lucide-react"
@@ -15,11 +14,15 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
+import { FieldError, RequiredMark } from "@/components/ui/field"
+import { FormErrorSummary } from "@/components/ui/form-error-summary"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { LocationAutocomplete, type LocationValue } from "@/components/ui/location-autocomplete"
 import { EventImagePicker, type EventImageValue } from "@/components/admin/event-image-picker"
-import { EventScheduleEditor, scheduleRowsFromEvent, scheduleRowsToApi, type ScheduleRow } from "@/components/event-schedule-editor"
-import { buildOrganizerEventBody, invalidLegacyUrl, organizerUrlError } from "@/lib/organizer/event-form-model"
+import { EventScheduleEditor, resolveFirstScheduleError, scheduleRowsFromEvent, scheduleRowsToApi, validateScheduleRows, type ScheduleRow } from "@/components/event-schedule-editor"
+import { errorIdFor, fieldA11y, saveFailure, useFieldErrors } from "@/lib/form-validation"
+import { UNSAVED_CHANGES_MESSAGE, useDirtyTracker, useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard"
+import { buildOrganizerEventBody, invalidLegacyUrl, organizerUrlErrors } from "@/lib/organizer/event-form-model"
 
 export type EventData = {
   title?: string
@@ -43,16 +46,45 @@ export type EventData = {
   imageUrl?: string | null
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/** A labelled control. `htmlFor` ties the visible label to the control; for a
+ *  group of controls (no single input) it renders a plain heading instead. */
+/** DOM ids: error keys are the ids of the controls they belong to. */
+const ID = {
+  title: "organizer-title", description: "organizer-description", schedule: "organizer-schedule", venue: "organizer-venue", location: "organizer-location",
+  categories: "organizer-category-first", price: "organizer-price", ticketUrl: "organizer-ticket-url", sourceUrl: "organizer-source-url",
+} as const
+
+/** Existing API messages that name a field (EventsService / EventRevisionsService). */
+const SERVER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/Naziv i opis|naziv događaja/i, ID.title],
+  [/kategorij/i, ID.categories],
+  [/Nepoznat grad/, ID.location],
+  [/termin|Neispravan datum|Završetak|Vrijeme završetka/i, `${ID.schedule}-first`],
+]
+
+function Field({ label, htmlFor, required, error, groupId, children }: {
+  label: string
+  htmlFor?: string
+  required?: boolean
+  error?: string
+  groupId?: string
+  children: React.ReactNode
+}) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>{label}</Label>
+    <div role={groupId ? "group" : undefined} aria-labelledby={groupId} className="flex flex-col gap-1.5">
+      {htmlFor
+        ? <Label htmlFor={htmlFor}>{label}{required && <RequiredMark />}</Label>
+        : <div id={groupId} className="flex items-center gap-2 text-sm leading-none font-medium">{label}{required && <RequiredMark />}</div>}
       {children}
+      {error && htmlFor && <FieldError id={errorIdFor(htmlFor)}>{error}</FieldError>}
     </div>
   )
 }
 
-function ClearableInput({ name, value, onChange, placeholder, inputMode, clearLabel }: {
+function ClearableInput({ id, name, value, onChange, placeholder, inputMode, clearLabel, describedBy, invalid }: {
+  id?: string
+  describedBy?: string
+  invalid?: boolean
   name: string
   value: string
   onChange: (value: string) => void
@@ -64,7 +96,7 @@ function ClearableInput({ name, value, onChange, placeholder, inputMode, clearLa
     <div className="flex gap-2">
       {/* type="text": type="url" made the browser refuse to submit the whole
           form when a stored legacy value (e.g. "racesmanager") was present. */}
-      <Input name={name} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} inputMode={inputMode} autoComplete="off" />
+      <Input id={id} name={name} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} inputMode={inputMode} autoComplete="off" aria-describedby={describedBy} aria-invalid={invalid || undefined} />
       {value && (
         <Button type="button" variant="outline" size="icon" aria-label={clearLabel} title={clearLabel} onClick={() => onChange("")}>
           <X className="size-4" />
@@ -99,6 +131,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   const [ticketUrl, setTicketUrl] = useState(initial?.ticketUrl ?? "")
   const [sourceUrl, setSourceUrl] = useState(initial?.sourceUrl ?? "")
   const [title, setTitle] = useState(initial?.title || "")
+  const [description, setDescription] = useState(initial?.description ?? "")
   const [venueName, setVenueName] = useState(initial?.venueName || "")
   const [loading, setLoading] = useState(false)
   const occurrenceBacked = Boolean(initial?.occurrences?.length)
@@ -108,6 +141,12 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
     isAllDay: initial?.isAllDay,
     occurrences: initial?.occurrences,
   }))
+
+  const { errors, show, clear } = useFieldErrors()
+  const submitting = useRef(false)
+  const { dirty, markClean } = useDirtyTracker({ title, description, venueName, location, categoryIds, isFree, priceText, ticketUrl, sourceUrl, image, scheduleRows })
+  const { release } = useUnsavedChangesGuard(dirty)
+  const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
 
   let duplicateInput = null
   try {
@@ -125,68 +164,92 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   }, [])
 
   function toggleCategory(id: number) {
+    clear(ID.categories)
     setCategoryIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev])
+  }
+
+  /** The rules the API applies on this path today, reported per field. */
+  // The API demands a description and a category only for edits to a
+  // published event (a revision); a new submission without a category gets
+  // "Ostalo" on the server, so the form does not demand one there either.
+  const descriptionRequired = Boolean(eventId && published)
+  const categoryRequired = descriptionRequired
+  function validate() {
+    const found: Record<string, string> = {}
+    if (!title.trim()) found[ID.title] = "Unesite naziv događaja."
+    // The API demands a description only for edits to a published event.
+    if (descriptionRequired && !description.trim()) found[ID.description] = "Unesite opis događaja."
+    Object.assign(found, validateScheduleRows(scheduleRows, ID.schedule))
+    if (categoryRequired && categoryIds.length === 0) found[ID.categories] = "Odaberite barem jednu kategoriju."
+    const urls = organizerUrlErrors({ ticketUrl, sourceUrl }, initial)
+    if (urls.ticketUrl) found[ID.ticketUrl] = urls.ticketUrl
+    if (urls.sourceUrl) found[ID.sourceUrl] = urls.sourceUrl
+    return found
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (submitting.current) return
+    const found = validate()
+    if (Object.keys(found).length > 0) { show(found); return }
+    submitting.current = true
     setLoading(true)
-    const form = new FormData(e.currentTarget)
-    const primaryCategoryId = categoryIds[0]
-    let schedule
     try {
-      schedule = scheduleRowsToApi(scheduleRows)
-    } catch (error) {
-      toast.error("Neispravan raspored", { description: error instanceof Error ? error.message : String(error) })
-      setLoading(false)
-      return
-    }
-    const urlError = organizerUrlError({ ticketUrl, sourceUrl }, initial)
-    if (urlError) {
-      toast.error("Neispravna poveznica", { description: urlError })
-      setLoading(false)
-      return
-    }
-    const body = {
-      title: String(form.get("title") || ""),
-      description: String(form.get("description") || ""),
-      ...buildOrganizerEventBody({
-        schedule,
-        sendOccurrences: occurrenceBacked || scheduleRows.length > 1,
-        isFree,
-        priceText,
-        ticketUrl,
-        sourceUrl,
-        imageUrl: image.imageUrl,
-      }),
-      cityName: location?.cityName || undefined,
-      categoryId: primaryCategoryId,
-      categoryIds: categoryIds.length ? categoryIds : undefined,
-      venueName: String(form.get("venueName") || "") || (eventId && initial?.venueName ? "" : undefined),
-      ...(location ? { address: location.address, lat: location.lat || undefined, lng: location.lng || undefined } : {}),
-    }
-    try {
+      const form = new FormData(e.currentTarget)
+      const primaryCategoryId = categoryIds[0]
+      const schedule = scheduleRowsToApi(scheduleRows)
+      const body = {
+        title,
+        description,
+        ...buildOrganizerEventBody({
+          schedule,
+          sendOccurrences: occurrenceBacked || scheduleRows.length > 1,
+          isFree,
+          priceText,
+          ticketUrl,
+          sourceUrl,
+          imageUrl: image.imageUrl,
+        }),
+        cityName: location?.cityName || undefined,
+        categoryId: primaryCategoryId,
+        categoryIds: categoryIds.length ? categoryIds : undefined,
+        venueName: String(form.get("venueName") || "") || (eventId && initial?.venueName ? "" : undefined),
+        ...(location ? { address: location.address, lat: location.lat || undefined, lng: location.lng || undefined } : {}),
+      }
       if (!eventId && !await duplicates.beforeSave(body)) return
       const res = eventId
         ? await orgFetch(`/api/organizer/events/${eventId}`, { method: "PUT", body: JSON.stringify(body) })
         : await orgFetch("/api/organizer/events", { method: "POST", body: JSON.stringify(body) })
       if (!res.ok) {
-        const msg = await apiErrorText(res)
-        toast.error("Greška", { description: msg })
+        const failure = await saveFailure(res, SERVER_RULES)
+        if (failure.inline) show(resolveFirstScheduleError(failure.inline, scheduleRows, ID.schedule))
+        else toast.error("Greška", { description: failure.text })
         return
       }
+      markClean()
       toast.success(eventId && published ? "Izmjene su poslane na pregled. Trenutačno objavljena verzija ostaje vidljiva." : eventId ? "Događaj ažuriran" : "Događaj poslan na pregled")
+      await release()
       router.push("/organizer/events")
     } catch {
       toast.error("Greška pri spajanju na server")
     } finally {
+      submitting.current = false
       setLoading(false)
     }
   }
 
+  async function cancel() {
+    if (dirty && !window.confirm(UNSAVED_CHANGES_MESSAGE)) return
+    markClean()
+    await release()
+    router.push("/organizer/events")
+  }
+
   return (
-    <form id="event-form" onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} onSubmit={submit} className="flex flex-col gap-6">
+    <form id="event-form" noValidate onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} onSubmit={submit} className="flex flex-col gap-6">
+      <FormErrorSummary errors={errors} />
       {duplicates.warning}
+      <p className="-mb-2 text-xs text-muted-foreground"><span aria-hidden className="text-destructive">*</span> označava obavezno polje.</p>
       {/* Locked from submit until the server answers: a change made during a
           save never reached the server and was then lost when the page moved
           on. display:contents keeps the layout; the duplicate warning stays
@@ -198,11 +261,12 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
           <CardDescription>{published ? "Izmjene se šalju na pregled. Trenutačno objavljena verzija ostaje vidljiva do odobrenja." : "Podaci su usklađeni s admin unosom."}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <Field label="Naziv događaja">
-            <Input name="title" value={title} onChange={e => setTitle(e.target.value)} placeholder="npr. Jazz večer u Galeriji" />
+          <Field label="Naziv događaja" htmlFor={ID.title} required error={errors[ID.title]}>
+            <Input id={ID.title} name="title" value={title} onChange={e => { clear(ID.title); setTitle(e.target.value) }} placeholder="npr. Jazz večer u Galeriji" aria-required="true" {...A(ID.title)} />
           </Field>
-          <Field label="Opis">
-            <RichTextEditor name="description" defaultValue={initial?.description} rows={5} placeholder="Opišite događaj…" />
+          <Field label="Opis" htmlFor={ID.description} required={descriptionRequired} error={errors[ID.description]}>
+            <RichTextEditor id={ID.description} name="description" value={description} onChange={(value) => { clear(ID.description); setDescription(value) }} rows={5} placeholder="Opišite događaj…"
+              required={descriptionRequired} invalid={Boolean(errors[ID.description])} describedBy={errors[ID.description] ? errorIdFor(ID.description) : undefined} />
           </Field>
         </CardContent>
       </Card>
@@ -211,16 +275,17 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
         <CardHeader><CardTitle>Vrijeme i lokacija</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <Field label="Raspored">
-              <EventScheduleEditor rows={scheduleRows} onChange={setScheduleRows} />
+            <Field label="Raspored" groupId="organizer-schedule-label">
+              <EventScheduleEditor idPrefix={ID.schedule} errors={errors} rows={scheduleRows} onChange={(rows) => { clear(...Object.keys(errors).filter((id) => id.startsWith(ID.schedule))); setScheduleRows(rows) }} />
             </Field>
           </div>
-          <Field label="Naziv mjesta / dvorane">
-            <Input name="venueName" value={venueName} onChange={e => setVenueName(e.target.value)} placeholder="npr. Galerija Waldinger" />
+          <Field label="Naziv mjesta / dvorane" htmlFor={ID.venue}>
+            <Input id={ID.venue} name="venueName" value={venueName} onChange={e => setVenueName(e.target.value)} placeholder="npr. Galerija Waldinger" />
           </Field>
           <div className="sm:col-span-2">
-            <Field label="Precizna lokacija">
+            <Field label="Precizna lokacija" htmlFor={ID.location}>
               <LocationAutocomplete
+                id={ID.location}
                 value={location}
                 onChange={setLocation}
                 placeholder="Pretraži adresu ili naziv mjesta…"
@@ -234,22 +299,25 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>Kategorije</CardTitle></CardHeader>
+        <CardHeader><CardTitle id="organizer-categories-label">Kategorije{categoryRequired && <RequiredMark />}</CardTitle></CardHeader>
         <CardContent>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {categories.map((cat) => (
+          <div role="group" aria-labelledby="organizer-categories-label" className="grid gap-2 sm:grid-cols-2">
+            {categories.map((cat, index) => (
               <label key={cat.id} className="flex cursor-pointer items-center gap-2 text-sm">
                 <input
+                  id={index === 0 ? ID.categories : undefined}
                   type="checkbox"
                   checked={categoryIds.includes(cat.id)}
                   onChange={() => toggleCategory(cat.id)}
                   className="size-4 rounded border-input accent-primary"
+                  {...(index === 0 ? A(ID.categories) : {})}
                 />
                 <span>{cat.name}</span>
                 {categoryIds[0] === cat.id && <span className="text-xs text-muted-foreground">(primarna)</span>}
               </label>
             ))}
           </div>
+          {errors[ID.categories] && <FieldError id={errorIdFor(ID.categories)} className="mt-2">{errors[ID.categories]}</FieldError>}
         </CardContent>
       </Card>
 
@@ -269,18 +337,20 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
       <Card>
         <CardHeader><CardTitle>Ulaznice i cijena</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <Field label="Način naplate">
-            <PricingSelect value={isFree} onChange={setIsFree} />
+          <Field label="Način naplate" htmlFor="organizer-pricing">
+            <PricingSelect id="organizer-pricing" value={isFree} onChange={setIsFree} />
           </Field>
-          <Field label="Cijena (tekst, neobavezno)">
-            <ClearableInput name="priceText" value={priceText} onChange={setPriceText} placeholder="npr. 10 EUR" clearLabel="Obriši cijenu" />
+          <Field label="Cijena (tekst, neobavezno)" htmlFor={ID.price}>
+            <ClearableInput id={ID.price} name="priceText" value={priceText} onChange={setPriceText} placeholder="npr. 10 EUR" clearLabel="Obriši cijenu" />
           </Field>
-          <Field label="Link za ulaznice">
-            <ClearableInput name="ticketUrl" value={ticketUrl} onChange={setTicketUrl} placeholder="https://…" inputMode="url" clearLabel="Obriši poveznicu za ulaznice" />
+          <Field label="Link za ulaznice" htmlFor={ID.ticketUrl} error={errors[ID.ticketUrl]}>
+            <ClearableInput id={ID.ticketUrl} name="ticketUrl" value={ticketUrl} onChange={(v) => { clear(ID.ticketUrl); setTicketUrl(v) }} placeholder="https://…" inputMode="url" clearLabel="Obriši poveznicu za ulaznice"
+              invalid={Boolean(errors[ID.ticketUrl])} describedBy={errors[ID.ticketUrl] ? errorIdFor(ID.ticketUrl) : undefined} />
             <LegacyUrlWarning value={ticketUrl} initial={initial?.ticketUrl} allowContactLinks />
           </Field>
-          <Field label="Dodaj poveznicu na događaj">
-            <ClearableInput name="sourceUrl" value={sourceUrl} onChange={setSourceUrl} placeholder="https://…" inputMode="url" clearLabel="Obriši poveznicu na događaj" />
+          <Field label="Dodaj poveznicu na događaj" htmlFor={ID.sourceUrl} error={errors[ID.sourceUrl]}>
+            <ClearableInput id={ID.sourceUrl} name="sourceUrl" value={sourceUrl} onChange={(v) => { clear(ID.sourceUrl); setSourceUrl(v) }} placeholder="https://…" inputMode="url" clearLabel="Obriši poveznicu na događaj"
+              invalid={Boolean(errors[ID.sourceUrl])} describedBy={errors[ID.sourceUrl] ? errorIdFor(ID.sourceUrl) : undefined} />
             <LegacyUrlWarning value={sourceUrl} initial={initial?.sourceUrl} />
           </Field>
         </CardContent>
@@ -290,7 +360,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
         <Button type="submit" disabled={loading}>
           {loading ? "Slanje…" : eventId ? "Spremi promjene" : "Pošalji na pregled"}
         </Button>
-        <Button type="button" variant="outline" onClick={() => router.push("/organizer/events")}>
+        <Button type="button" variant="outline" onClick={cancel}>
           Odustani
         </Button>
       </div>

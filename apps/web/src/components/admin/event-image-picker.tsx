@@ -1,13 +1,13 @@
 "use client"
 
 import { apiErrorText } from "@/lib/api-error"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { ImagePlus, Loader2, TriangleAlert, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field"
 import { authedFetch } from "@/lib/admin/api"
 import { eventImagePrimaryUrl } from "@/lib/event-image-variants"
 import { safeExternalUrl } from "@/lib/safe-url"
@@ -41,6 +41,7 @@ export function EventImagePicker({
   label?: string
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const labelId = useId()
   const [uploading, setUploading] = useState(false)
   const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null)
 
@@ -114,8 +115,8 @@ export function EventImagePicker({
 
   return (
     <FieldGroup>
-      <Field>
-        <FieldLabel>{label}</FieldLabel>
+      <Field aria-labelledby={labelId}>
+        <FieldTitle id={labelId}>{label}</FieldTitle>
         <div className={cn(
           "overflow-hidden rounded-2xl border border-border bg-muted",
           isAdaptiveEventPreview && "flex items-center justify-center bg-ink",
@@ -152,6 +153,8 @@ export function EventImagePicker({
             ref={inputRef}
             type="file"
             accept="image/jpeg,image/png,image/webp"
+            aria-label="Odaberi datoteku slike"
+            tabIndex={-1}
             disabled={disabled || uploading}
             className="hidden"
             onChange={(event) => {

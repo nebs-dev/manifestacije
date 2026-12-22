@@ -64,6 +64,21 @@ describe("shared deterministic duplicate matching", () => {
     expect(matchDuplicate(input({ repeatWeeklyUntil: "2026-07-24T18:00:00Z" }), event({ startsAt: "2026-07-17T18:00:00Z", endsAt: null }))).not.toBeNull();
     expect(duplicateSlots(input({ repeatWeeklyUntil: "2099-07-24" }))).toHaveLength(52);
   });
+  it("checks the same weekly days the creation makes: the last day included, the Zagreb time kept", () => {
+    // The admin form sends the chosen last day as UTC midnight.
+    const lastDay = duplicateSlots(input({ startsAt: "2027-01-08T19:00:00+01:00", endsAt: undefined, repeatWeeklyUntil: "2027-01-29T00:00:00.000Z" }));
+    expect(lastDay.map((s) => s.start.toISOString())).toEqual(["2027-01-08T18:00:00.000Z", "2027-01-15T18:00:00.000Z", "2027-01-22T18:00:00.000Z", "2027-01-29T18:00:00.000Z"]);
+    const acrossSummerTime = duplicateSlots(input({ startsAt: "2027-03-26T19:00:00+01:00", endsAt: undefined, repeatWeeklyUntil: "2027-04-02" }));
+    expect(acrossSummerTime.map((s) => s.start.toISOString())).toEqual(["2027-03-26T18:00:00.000Z", "2027-04-02T17:00:00.000Z"]);
+  });
+  it("checks the series' own wall-clock times after the spring DST gap, start and end alike", () => {
+    const gap = duplicateSlots(input({ startsAt: "2027-03-21T02:30:00+01:00", endsAt: undefined, repeatWeeklyUntil: "2027-04-04" }));
+    expect(gap.map((s) => s.start.toISOString())).toEqual(["2027-03-21T01:30:00.000Z", "2027-03-28T01:30:00.000Z", "2027-04-04T00:30:00.000Z"]);
+    const spanning = duplicateSlots(input({ startsAt: "2027-03-28T01:30:00+01:00", endsAt: "2027-03-28T04:30:00+02:00", repeatWeeklyUntil: "2027-04-04" }));
+    expect(spanning.map((s) => [s.start.toISOString(), s.end.toISOString()])).toEqual([
+      ["2027-03-28T00:30:00.000Z", "2027-03-28T02:30:00.000Z"], ["2027-04-03T23:30:00.000Z", "2027-04-04T02:30:00.000Z"],
+    ]);
+  });
 });
 
 describe("disclosure and no mutations", () => {

@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
 import { Bold, Eye, Italic, Link2, List, PencilLine } from "lucide-react"
 import { RichText } from "@/components/rich-text"
 import { Textarea } from "@/components/ui/textarea"
@@ -15,6 +15,10 @@ type Props = {
   placeholder?: string
   disabled?: boolean
   id?: string
+  /** Marks the textarea invalid; pair with `describedBy` pointing at the error. */
+  invalid?: boolean
+  describedBy?: string
+  required?: boolean
 }
 
 /**
@@ -22,12 +26,14 @@ type Props = {
  * pasting from anywhere yields plain text and mobile typing is unaffected)
  * with formatting buttons and a preview of the public rendering.
  */
-export function RichTextEditor({ value, defaultValue, onChange, name, rows = 6, placeholder, disabled, id }: Props) {
+export function RichTextEditor({ value, defaultValue, onChange, name, rows = 6, placeholder, disabled, id, invalid, describedBy, required }: Props) {
   const [internal, setInternal] = useState(defaultValue ?? "")
   const [preview, setPreview] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
   const helpId = useId()
   const text = value ?? internal
+  // An invalid description must be reachable: the textarea is hidden in preview.
+  useEffect(() => { if (invalid) setPreview(false) }, [invalid])
 
   function set(next: string, selection?: [number, number]) {
     if (value === undefined) setInternal(next)
@@ -101,7 +107,9 @@ export function RichTextEditor({ value, defaultValue, onChange, name, rows = 6, 
         rows={rows}
         placeholder={placeholder}
         disabled={disabled}
-        aria-describedby={helpId}
+        aria-describedby={[describedBy, helpId].filter(Boolean).join(" ")}
+        aria-invalid={invalid || undefined}
+        aria-required={required || undefined}
         className={cn(preview && "hidden")}
       />
       <p id={helpId} className="text-xs text-muted-foreground">
