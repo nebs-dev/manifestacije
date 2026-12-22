@@ -184,6 +184,7 @@ describe("live eval reference clock (AI-3)", () => {
     } finally { restore(); }
   });
   it("makes today the fixtures' reference day for the prompt and the date rules, and restores the real clock", () => {
+    const RealDate = Date;
     const restore = pinClockTo(fixtures.referenceDate);
     try {
       expect(zagrebDateKey()).toBe(fixtures.referenceDate);
@@ -195,8 +196,8 @@ describe("live eval reference clock (AI-3)", () => {
     } finally {
       restore();
     }
-    expect(Math.abs(Date.now() - new Date().getTime())).toBeLessThan(1000);
-    expect(zagrebDateKey()).not.toBe(fixtures.referenceDate);
+    // Restored is the very same constructor, whatever today's date is.
+    expect(Date).toBe(RealDate);
   });
 
   it("refuses a malformed reference date", () => {

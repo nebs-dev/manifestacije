@@ -1,7 +1,7 @@
 import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
-import { isTimeRange, quoteStatedBySource, sourceDates, sourceTimes } from "./date-evidence";
+import { isTimeRange, quoteDates, quoteStatedBySource, sourceDates, sourceTimes } from "./date-evidence";
 import { datePlausibilityWarnings } from "./date-plausibility";
 import { isOver } from "./candidate-filters";
 import { safeFetch } from "../common/ssrf";
@@ -908,7 +908,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       // be checked here, so its quotes stand.
       const statedBySource = (value: string | undefined, kind: "date" | "time") => isScreenshot || !value || text.includes(value) || quoteStatedBySource(value, text, kind);
       const normalizeStart = (raw: string, evidence: Evidence, allDay: boolean): string => {
-        const dates = sourceDates(evidence.dateText || "");
+        // A yearless quote takes the year the source gives that day.
+        const dates = quoteDates(evidence.dateText || "", isScreenshot ? "" : text);
         const times = sourceTimes(evidence.timeText || "");
         // The wall-clock portion is authoritative for Croatian sources. Do not
         // trust model-generated offsets; validate source evidence independently.
@@ -965,7 +966,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
           return closing;
         };
         if (!raw) return fromSpan();
-        const dates = sourceDates(evidence.endDateText || "");
+        const dates = quoteDates(evidence.endDateText || "", isScreenshot ? "" : text);
         const times = sourceTimes(evidence.endTimeText || "");
         const wall = raw.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
         // Same rule as the start: the model picks, the source has to state it.

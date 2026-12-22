@@ -235,12 +235,34 @@ const EXCLUSION = /\b(?:osim|izuzev|nema\s+(?:predstav|program|izvedb|projekcij|
  * mentions is still not, and nor is any day of a run the source shortens
  * with an exclusion ("osim", "nema predstave").
  */
+/**
+ * The dates a quote names, read in the source's context. A quote without a
+ * year of its own takes the year the source gives that day: read in January,
+ * "31. prosinca" out of "od 30. prosinca do 2. siječnja" is the 31st just
+ * gone, not next December's. A day the source states with a year, in several
+ * years, or not at all keeps the year it would have on its own.
+ */
+export function quoteDates(quote: string, source: string, now = new Date()): string[] {
+  const own = sourceDates(quote, now);
+  if (/20\d{2}/.test(quote)) return own;
+  // Only days the source itself writes without a year: their year comes from
+  // the source's own context (a run across the new year). A day the source
+  // dates explicitly stays a separate fact, so a contradicting year is still
+  // flagged by the plausibility check, not silently taken over (AI-1).
+  const { dated, assumed } = collectDates(source, now);
+  const stated = [...assumed].filter((key) => !dated.has(key));
+  return [...new Set(own.map((day) => {
+    const same = stated.filter((key) => key.slice(5) === day.slice(5));
+    return same.length === 1 ? same[0] : day;
+  }))].sort();
+}
+
 export function quoteStatedBySource(quote: string, source: string, kind: "date" | "time", now = new Date()): boolean {
   // "od 27. do 30. prosinca, osim utorka": the range's days are no longer all
   // stated, and reading which ones drop out is the model's job, not this
   // gate's. Such a source gets the verbatim rule back.
   if (kind === "date" && EXCLUSION.test(fold(source))) return false;
-  const quoted = kind === "date" ? sourceDates(quote, now) : sourceTimes(quote);
+  const quoted = kind === "date" ? quoteDates(quote, source, now) : sourceTimes(quote);
   if (!quoted.length) return false;
   const stated = new Set(kind === "date" ? sourceDates(source, now) : sourceTimes(source));
   return quoted.every((value) => stated.has(value));

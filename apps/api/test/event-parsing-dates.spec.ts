@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
-import { isTimeRange, quoteStatedBySource, sourceDates, sourceTimes } from "../src/ai-parser/date-evidence";
+import { isTimeRange, quoteDates, quoteStatedBySource, sourceDates, sourceTimes } from "../src/ai-parser/date-evidence";
 import { parseZagrebWallTime, zagrebDateKey } from "../src/common/zagreb-time";
 import { dropPastCandidates } from "../src/ai-parser/candidate-filters";
 
@@ -397,6 +397,14 @@ describe("date ranges: every stated day, however the model words its quote (AI-2
   const nights = "Predstava „Zimska bajka” igra se od 27. do 30. prosinca, svaku večer u 20 sati, Dječje kazalište Branka Mihaljevića, Osijek.";
   const night = (day: number, dateText = `${day}. prosinca`, timeText = "20 sati") => ({ startsAt: `2026-12-${day}T20:00:00`, dateText, timeText, isAllDay: false });
 
+  it("keeps every night of a run across the new year when it is read in January", async () => {
+    jest.setSystemTime(new Date("2027-01-15T12:00:00+01:00"));
+    const source = "Predstava „Zimska bajka” igra se od 30. prosinca do 2. siječnja, svaku večer u 20 sati, Osijek.";
+    const at = (date: string, quote: string) => ({ startsAt: `${date}T20:00:00`, dateText: quote, timeText: "20 sati", isAllDay: false });
+    const candidate = await parse(source, { candidates: [{ title: "Zimska bajka", startsAt: "2026-12-30T20:00:00", dateText: "30. prosinca", timeText: "20 sati", isAllDay: false, city: "Osijek",
+      occurrences: [at("2026-12-30", "30. prosinca"), at("2026-12-31", "31. prosinca"), at("2027-01-01", "1. siječnja"), at("2027-01-02", "2. siječnja")] }] });
+    expect(candidate.occurrences?.map((o) => o.startsAt)).toEqual(["2026-12-30T20:00:00+01:00", "2026-12-31T20:00:00+01:00", "2027-01-01T20:00:00+01:00", "2027-01-02T20:00:00+01:00"]);
+  });
   it("keeps every night of a range when each night is quoted on its own (the live reply)", async () => {
     const result = await parse(nights, { title: "Zimska bajka", startsAt: "2026-12-27T20:00:00", dateText: "27. prosinca", timeText: "20 sati", occurrences: [night(27), night(28), night(29), night(30)] });
     expect(result.occurrences?.map((item) => item.startsAt)).toEqual([
@@ -474,6 +482,15 @@ describe("range evidence stays as strict as the verbatim gate where a range is a
   it("does not read a deadline followed by another date as a span", () => {
     expect(sourceDates("Prijave do 5. prosinca do 1. siječnja", now)).not.toContain("2026-12-20");
     expect(sourceDates("Prijave do 5.12. do 1.1.", now)).not.toContain("2026-12-20");
+  });
+  it("dates a yearless per-night quote by the day the source states, not on its own (CodeRabbit #34)", () => {
+    const january = new Date("2027-01-15T12:00:00+01:00");
+    const source = "Od 30. prosinca do 2. siječnja u 20 sati.";
+    expect(quoteDates("31. prosinca", source, january)).toEqual(["2026-12-31"]);
+    expect(quoteStatedBySource("31. prosinca", source, "date", january)).toBe(true);
+    // a quote with its own year keeps it, and a day the source does not state is still refused
+    expect(quoteDates("31. prosinca 2027.", source, january)).toEqual(["2027-12-31"]);
+    expect(quoteStatedBySource("3. siječnja", source, "date", january)).toBe(false);
   });
   it("dates a yearless run across the new year from its closing day when read in January", () => {
     const january = new Date("2027-01-15T12:00:00+01:00");

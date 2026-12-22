@@ -78,7 +78,7 @@ async function live() {
   // the replay in CI runs on that day. A live run must too: on the real date a
   // yearless "5. siječnja" or the prompt's "Danas je" would mean something else.
   if (!file.referenceDate) { console.error("The cases file has no referenceDate; refusing to score against the real date."); process.exit(2); }
-  pinClockTo(file.referenceDate);
+  const restoreClock = pinClockTo(file.referenceDate);
   const parser = new AiEventParserService();
   let last: UsageInfo | undefined;
 
@@ -115,6 +115,8 @@ async function live() {
     console.log(`${testCase.id}: stop=${reply?.stopReason ?? "?"} structuredOutput=${reply?.structuredOutput ?? "?"} in=${reply?.usage?.input_tokens ?? "?"} out=${reply?.usage?.output_tokens ?? "?"} ${latencies[latencies.length - 1]}ms`);
   }
 
+  // The cases are scored; the report's timestamp and file name are the real time.
+  restoreClock();
   const summary: EvalSummary & { spentUsdEstimate: number; ranAt: string; outputTokenBudget: number; casesSkippedForBudget: number; runIssues: Record<string, RunIssue>; latencyMs: { p50: number; max: number }; tokens: { input: number; output: number } } = {
     ...summarize(results, { promptVersion, model: MODEL }),
     outputTokenBudget: EVAL_OUTPUT_TOKENS,
