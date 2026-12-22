@@ -99,7 +99,10 @@ export function SourceReview({
   }, [dirty])
 
   // Closing the tab, reloading and following a link away all lose the edits.
-  useUnsavedChangesGuard(dirty)
+  const { release } = useUnsavedChangesGuard(dirty)
+  // Settling a candidate keeps the editor on this page: take the guard's
+  // extra history entry away, so Back leaves the page in one press.
+  useEffect(() => { if (!dirty) void release() }, [dirty, release])
 
   return (
     <div className="flex flex-col gap-4">
