@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation"
 import { X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-import { navItems } from "@/components/admin/nav"
+import { navSections } from "@/components/admin/nav"
 
 function isActive(pathname: string, href: string, exact?: boolean) {
   if (exact) return pathname === href
@@ -40,26 +40,41 @@ export function AdminSidebar({ className, id, onNavigate, onClose }: { className
         )}
       </div>
 
-      <nav aria-label="Administracija" className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-3">
-        {navItems.map((item) => {
-          const active = isActive(pathname, item.href, item.exact)
-          const Icon = item.icon
+      <nav aria-label="Administracija" className="flex flex-1 flex-col gap-4 overflow-y-auto p-3">
+        {navSections.map((section) => {
+          const headingId = `${id ?? "admin-nav"}-${section.id}`
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-current={active ? "page" : undefined}
-              onClick={onNavigate}
-              className={cn(
-                "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11",
-                active
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            <div key={section.id} role={section.heading ? "group" : undefined} aria-labelledby={section.heading ? headingId : undefined} className="flex flex-col gap-0.5">
+              {section.heading && (
+                <h2 id={headingId} className="px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {section.heading}
+                </h2>
               )}
-            >
-              <Icon className="size-4 shrink-0" />
-              {item.label}
-            </Link>
+              <ul className="flex flex-col gap-0.5">
+                {section.items.map((item) => {
+                  const active = isActive(pathname, item.href, item.exact)
+                  const Icon = item.icon
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        aria-current={active ? "page" : undefined}
+                        onClick={onNavigate}
+                        className={cn(
+                          "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11",
+                          active
+                            ? "bg-primary/10 text-primary"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        )}
+                      >
+                        <Icon className="size-4 shrink-0" aria-hidden />
+                        {item.label}
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
           )
         })}
       </nav>

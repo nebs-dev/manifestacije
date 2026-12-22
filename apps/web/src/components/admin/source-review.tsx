@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { ChevronDown, RefreshCw, ExternalLink, Save, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
   Card,
@@ -90,6 +90,9 @@ export function SourceReview({
     if (active && active.id !== activeId) setActiveId(active.id)
   }, [active, activeId])
 
+  const activeIndex = active ? listed.findIndex((c) => c.id === active.id) : -1
+  const nextCandidate = activeIndex >= 0 ? listed[activeIndex + 1] ?? null : null
+
   /** Refuses to drop edits silently; the editor decides. */
   const leaveActive = useCallback(() => {
     if (!dirty) return true
@@ -141,6 +144,8 @@ export function SourceReview({
               onUpdate={onReparse}
               onProcessed={() => { setDirty(false); setActiveId(null) }}
               onDirtyChange={setDirty}
+              hasNext={nextCandidate !== null}
+              onSkip={() => { if (nextCandidate && leaveActive()) setActiveId(nextCandidate.id) }}
             />
           ) : (
             <EmptyState
@@ -267,9 +272,9 @@ function SourceTools({ source, onReparse }: { source: EventSource; onReparse?: (
               <div className="flex gap-2">
                 <Input id={`source-url-${source.id}`} value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://..." />
                 {externalHref && (
-                  <Button variant="outline" size="icon" nativeButton={false} render={<a href={externalHref} target="_blank" rel="noreferrer" aria-label="Otvori URL izvora" />}>
+                  <ButtonLink variant="outline" size="icon" href={externalHref} target="_blank" rel="noreferrer" aria-label="Otvori URL izvora">
                     <ExternalLink className="size-4" />
-                  </Button>
+                  </ButtonLink>
                 )}
                 <Button variant="outline" onClick={saveSourceUrl} disabled={savingUrl || sourceUrl === (source.sourceUrl || "")}>
                   <Save data-icon="inline-start" />

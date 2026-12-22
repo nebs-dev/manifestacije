@@ -7,7 +7,7 @@ import { ArrowLeft } from "lucide-react"
 import { PageHeader } from "@/components/admin/page-header"
 import { EventEditForm } from "@/components/admin/event-edit-form"
 import { TableLoadingState, ErrorState } from "@/components/admin/states"
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import { authedFetch } from "@/lib/admin/api"
 import { adaptEvent } from "@/lib/admin/adapters"
 import type { AdminEvent } from "@/lib/admin/types"
@@ -65,10 +65,10 @@ export default function EventDetailPage({
           { label: event.title },
         ]}
         actions={
-          <div className="flex flex-wrap items-center gap-2"><PublicEventLink event={event} /><Button variant="outline" nativeButton={false} render={<Link href={returnTo} />}>
+          <div className="flex flex-wrap items-center gap-2"><PublicEventLink event={event} /><ButtonLink variant="outline" href={returnTo}>
             <ArrowLeft data-icon="inline-start" />
             Natrag na listu
-          </Button></div>
+          </ButtonLink></div>
         }
       />
       <EventEditForm event={event} onUpdate={load} />

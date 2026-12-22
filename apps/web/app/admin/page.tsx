@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/admin/page-header"
 import { StatusBadge } from "@/components/admin/status-badge"
 import { ConfidenceBadge } from "@/components/admin/confidence-badge"
 import { TableLoadingState, ErrorState } from "@/components/admin/states"
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -48,10 +48,21 @@ export default function DashboardPage() {
   const [sources, setSources] = useState<EventSource[]>([])
   const [pending, setPending] = useState<AdminEvent[]>([])
   const [counts, setCounts] = useState({ sources: 0, pending: 0, duplicates: 0, published: 0 })
+  // Same endpoint as the notification bell; absent when it fails, never blocking.
+  const [work, setWork] = useState<{ revisions: number; pending: number; unread: number } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
 
   useEffect(() => {
+    async function loadWork() {
+      try {
+        const res = await authedFetch("/api/admin/pending-counts")
+        if (!res.ok) return
+        const data = await res.json() as { revisions?: number; pending?: number; unread?: number }
+        setWork({ revisions: data.revisions ?? 0, pending: data.pending ?? 0, unread: data.unread ?? 0 })
+      } catch { /* the queues above still work without it */ }
+    }
+    void loadWork()
     async function load() {
       try {
         const [srcRes, pendRes, dupRes, evRes] = await Promise.all([
@@ -95,10 +106,12 @@ export default function DashboardPage() {
   }, [])
 
   const queues = [
-    { label: "Izvori za pregled", value: counts.sources, href: "/admin/sources", icon: Link2 },
-    { label: "Događaji na čekanju", value: counts.pending, href: "/admin/events/pending", icon: Clock },
-    { label: "Otvoreni duplikati", value: counts.duplicates, href: "/admin/duplicates", icon: CopyCheck },
-    { label: "Objavljeni događaji", value: counts.published, href: "/admin/events", icon: CalendarCheck },
+    // `needsWork` queues are highlighted when non-empty; "published" is a total, not a task.
+    { label: "Izvori za pregled", value: counts.sources, href: "/admin/sources", icon: Link2, needsWork: true },
+    { label: "Događaji na čekanju", value: counts.pending, href: "/admin/events/pending", icon: Clock, needsWork: true },
+    { label: "Otvoreni duplikati", value: counts.duplicates, href: "/admin/duplicates", icon: CopyCheck, needsWork: true },
+    // The events list reads `status` from its URL, so this opens already filtered.
+    { label: "Objavljeni događaji", value: counts.published, href: "/admin/events?status=PUBLISHED", icon: CalendarCheck, needsWork: false },
   ]
 
   if (error) return <ErrorState description={error} />
@@ -110,10 +123,10 @@ export default function DashboardPage() {
         description="Pregled radnih redova za prikupljanje i moderiranje događaja."
         breadcrumbs={[{ label: "Administracija" }, { label: "Nadzorna ploča" }]}
         actions={
-          <Button nativeButton={false} render={<Link href="/admin/sources" />}>
+          <ButtonLink href="/admin/sources">
             <Link2 data-icon="inline-start" />
             Novi izvor
-          </Button>
+          </ButtonLink>
         }
       />
 
@@ -121,29 +134,44 @@ export default function DashboardPage() {
         {queues.map((q) => {
           const Icon = q.icon
           return (
-            <Card key={q.label} size="sm">
+            <Card key={q.label} size="sm" className="relative transition-shadow hover:ring-primary/40 focus-within:ring-2 focus-within:ring-ring">
               <CardHeader>
                 <CardDescription className="flex items-center gap-2">
-                  <Icon className="size-4" />
-                  {q.label}
+                  <Icon className="size-4" aria-hidden />
+                  {/* One link per card, stretched over it: the whole card is the target. */}
+                  <Link
+                    href={q.href}
+                    className="font-medium text-foreground outline-none after:absolute after:inset-0 after:content-[''] hover:underline"
+                  >
+                    {q.label}
+                    <span className="sr-only">: {loading ? "učitavanje" : q.value}</span>
+                  </Link>
                 </CardDescription>
-                <CardTitle className="text-3xl tabular-nums">
+                <CardTitle className={`text-3xl tabular-nums ${!loading && q.needsWork && q.value > 0 ? "text-warning" : ""}`} aria-hidden>
                   {loading ? "—" : q.value}
                 </CardTitle>
               </CardHeader>
               <CardFooter>
-                <Link
-                  href={q.href}
-                  className="flex items-center gap-1 text-sm font-medium text-primary hover:underline"
-                >
+                <span className="flex items-center gap-1 text-sm font-medium text-primary" aria-hidden>
                   Otvori
                   <ArrowRight className="size-3.5" />
-                </Link>
+                </span>
               </CardFooter>
             </Card>
           )
         })}
       </div>
+
+      {work && (
+        <section aria-labelledby="dashboard-work" className="mt-4 rounded-xl border border-border bg-card px-4 py-3">
+          <h2 id="dashboard-work" className="text-sm font-semibold">Čeka vašu odluku</h2>
+          <ul className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            <li><Link href="/admin/event-revisions" className="hover:underline">Izmjene događaja: <strong className="tabular-nums">{work.revisions}</strong></Link></li>
+            <li><Link href="/admin/notifications" className="hover:underline">Obavijesti koje traže radnju: <strong className="tabular-nums">{work.pending}</strong></Link></li>
+            <li><Link href="/admin/notifications" className="hover:underline">Nepročitane obavijesti: <strong className="tabular-nums">{work.unread}</strong></Link></li>
+          </ul>
+        </section>
+      )}
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">

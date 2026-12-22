@@ -1,4 +1,6 @@
-/** Nullable isFree is the wire/storage contract; only manual creation defaults to true. */
+/** Nullable isFree is the wire/storage contract. A new manual entry starts as
+ *  null ("Cijena nije navedena"): a skipped field must not publish a paid
+ *  event as free (D-1, 2026-12-22, reversing the 2026-10-12 default). */
 export type PricingValue = boolean | null
 export const PRICING_OPTIONS = [
   { value: "FREE", label: "Besplatno", isFree: true },

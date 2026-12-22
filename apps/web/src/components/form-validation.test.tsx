@@ -294,7 +294,7 @@ describe("candidate card: Nedostaje badges (UX-E3)", () => {
   })
   it("shows an inline title error instead of a toast when creating without a title", async () => {
     await render(<ParsedCandidateCard candidate={{ ...candidate, title: "" }} alwaysOpen />)
-    await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Kreiraj događaj"))!.click())
+    await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Kreiraj i sljedeći"))!.click())
     expect(document.activeElement?.id).toBe("cand-5:0-title")
     expect(toastError).not.toHaveBeenCalled()
     expect(saves()).toHaveLength(0)

@@ -51,9 +51,10 @@ describe("organizer event form (EVT-06)", () => {
     expect(sentBody().isFree).toBe(isFree)
     expect(sentBody()).toMatchObject({ priceText: "15 EUR", ticketUrl: "racesmanager" })
   })
-  it("defaults manual organizer creation to Besplatno", async () => {
+  // D-1 (owner decision 2026-12-22) replaced the "Besplatno" default of 2026-10-12.
+  it("defaults manual organizer creation to Cijena nije navedena", async () => {
     await act(async () => root.render(<OrganizerEventForm />))
-    expect((container.querySelector('select[aria-label="Način naplate"]') as HTMLSelectElement).value).toBe("FREE")
+    expect((container.querySelector('select[aria-label="Način naplate"]') as HTMLSelectElement).value).toBe("UNKNOWN")
   })
   it("allows an explicit unknown proposal for a published event", async () => {
     await act(async () => root.render(<OrganizerEventForm eventId={1} initial={initial} published />))

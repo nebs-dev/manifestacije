@@ -15,10 +15,11 @@ import {
   TriangleAlert,
   ChevronDown,
   Undo2,
+  SkipForward,
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
   Card,
@@ -104,6 +105,8 @@ export function ParsedCandidateCard({
   alwaysOpen = false,
   onProcessed,
   onDirtyChange,
+  onSkip,
+  hasNext = false,
 }: {
   candidate: ParsedCandidate
   onUpdate?: () => void
@@ -113,6 +116,10 @@ export function ParsedCandidateCard({
   onProcessed?: () => void
   /** Reports whether this form holds edits that are not saved anywhere. */
   onDirtyChange?: (dirty: boolean) => void
+  /** Moves to the next candidate without deciding this one (the caller guards unsaved edits). */
+  onSkip?: () => void
+  /** Whether another candidate follows this one in the current list. */
+  hasNext?: boolean
 }) {
   const router = useRouter()
   const fid = (name: string) => `cand-${candidate.id}-${name}`
@@ -424,7 +431,7 @@ export function ParsedCandidateCard({
   ].filter(Boolean).join(" · ")
 
   return (
-    <Card onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} className={isIgnored ? "opacity-50" : undefined}>
+    <Card onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} className={[isIgnored ? "opacity-50" : "", alwaysOpen ? "overflow-visible" : ""].filter(Boolean).join(" ") || undefined}>
       {/* The header. As the active candidate there is nothing to disclose, so
           it is a heading rather than a button: one fewer click per candidate,
           which over a six-candidate row was six of the fourteen clicks the
@@ -681,20 +688,58 @@ export function ParsedCandidateCard({
               placeholder="https://…"
             />
             {safeExternalUrl(form.sourceUrl) && (
-              <Button
-                variant="outline"
-                size="icon"
-                nativeButton={false}
-                render={<a href={safeExternalUrl(form.sourceUrl)} target="_blank" rel="noreferrer" aria-label="Otvori URL izvora" />}
-              >
+              <ButtonLink variant="outline"
+                size="icon" href={safeExternalUrl(form.sourceUrl) ?? "#"} target="_blank" rel="noreferrer" aria-label="Otvori URL izvora">
                 <ExternalLink className="size-4" />
-              </Button>
+              </ButtonLink>
             )}
           </div>
         </Field>
       </CardContent>
 
-      {isPending && (
+      {isPending && alwaysOpen && (
+        <CardFooter
+          role="group"
+          aria-label="Radnje za kandidata"
+          className="sticky bottom-0 z-10 flex-wrap gap-x-4 gap-y-2 rounded-b-xl bg-card shadow-[0_-6px_10px_-8px_rgba(0,0,0,0.25)]"
+        >
+          <div className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5 text-xs" data-testid="candidate-action-status">
+            <span className={Object.keys(errors).length > 0 ? "font-medium text-destructive" : liveMissingFields.length > 0 ? "text-warning" : "text-success"}>
+              {Object.keys(errors).length > 0
+                ? `Ispravite ${Object.keys(errors).length} ${Object.keys(errors).length === 1 ? "polje" : "polja"}`
+                : liveMissingFields.length > 0
+                  ? `Nedostaje: ${liveMissingFields.map((f) => MISSING_LABELS[f] ?? f).join(", ")}`
+                  : "Obvezna polja su ispunjena"}
+            </span>
+            {DUPLICATE_VERDICT_TEXT[duplicates.verdict] && (
+              <span className={duplicates.verdict === "possible" || duplicates.verdict === "unavailable" ? "text-warning" : "text-muted-foreground"}>
+                {DUPLICATE_VERDICT_TEXT[duplicates.verdict]}
+              </span>
+            )}
+            {!hasNext && <span className="text-muted-foreground">Posljednji kandidat na popisu.</span>}
+          </div>
+          <Button onClick={() => createEvent(false)} disabled={busy} aria-busy={busy}>
+            <CalendarPlus data-icon="inline-start" />
+            Kreiraj i sljedeći
+          </Button>
+          <Button variant="outline" onClick={() => createEvent(true)} disabled={busy}>
+            <CalendarPlus data-icon="inline-start" />
+            Kreiraj i objavi
+          </Button>
+          {onSkip && (
+            <Button variant="ghost" onClick={onSkip} disabled={busy || !hasNext}>
+              <SkipForward data-icon="inline-start" />
+              Preskoči
+            </Button>
+          )}
+          <Button variant="outline" onClick={ignoreCandidate} disabled={busy}>
+            <X data-icon="inline-start" />
+            Ignoriraj
+          </Button>
+        </CardFooter>
+      )}
+
+      {isPending && !alwaysOpen && (
         <CardFooter className="gap-2 flex-wrap">
           <Button onClick={() => createEvent(false)} disabled={busy}>
             <CalendarPlus data-icon="inline-start" />
@@ -722,6 +767,15 @@ export function ParsedCandidateCard({
       </>}
     </Card>
   )
+}
+
+const MISSING_LABELS: Record<string, string> = { title: "naslov", startsAt: "datum i vrijeme", city: "grad", category: "kategorija" }
+const DUPLICATE_VERDICT_TEXT: Record<string, string> = {
+  checking: "Provjera duplikata…",
+  possible: "Mogući duplikat — provjerite",
+  unavailable: "Provjera duplikata nije dostupna",
+  none: "Nema mogućih duplikata",
+  idle: "",
 }
 
 export type ProposalField = keyof CandidateProposal
