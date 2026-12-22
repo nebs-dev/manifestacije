@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
-import { isTimeRange, sourceDates, sourceTimes } from "../src/ai-parser/date-evidence";
+import { isTimeRange, quoteDates, quoteStatedBySource, sourceDates, sourceTimes } from "../src/ai-parser/date-evidence";
 import { parseZagrebWallTime, zagrebDateKey } from "../src/common/zagreb-time";
 import { dropPastCandidates } from "../src/ai-parser/candidate-filters";
 
@@ -372,5 +372,129 @@ describe("LLM screenshot/text date validation", () => {
     expect(result.occurrences?.map((item) => item.startsAt)).toEqual(["2027-10-12T20:00:00+02:00"]);
     expect(result.missingFields).not.toContain("startsAt");
     expect(result.warnings.join(" ")).toMatch(/Neki termini nisu potvr/);
+  });
+});
+
+// AI-2 (live eval, 2026-12-22): "od 27. do 30. prosinca, svaku večer u 20 sati".
+// The model listed all four nights, quoting each one in its own words
+// ("27. prosinca"). Only "30. prosinca" is also a verbatim piece of the
+// source, so the first three nights were thrown out as unconfirmed.
+describe("date ranges: every stated day, however the model words its quote (AI-2)", () => {
+  const parser = new AiEventParserService();
+  const originalKey = process.env.ANTHROPIC_API_KEY;
+  let create: jest.Mock;
+  beforeEach(() => {
+    process.env.ANTHROPIC_API_KEY = "test-only";
+    create = jest.fn();
+    (Anthropic as unknown as jest.Mock).mockImplementation(() => ({ messages: { create } }));
+    jest.useFakeTimers({ now: new Date("2026-12-15T12:00:00+01:00"), doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask"] });
+  });
+  afterEach(() => { process.env.ANTHROPIC_API_KEY = originalKey; jest.useRealTimers(); });
+  const parse = async (rawText: string, candidate: Record<string, unknown>) => {
+    create.mockResolvedValue({ content: [{ type: "text", text: JSON.stringify(candidate) }] });
+    return (await parser.parseBatchWithLlm({ rawText })).candidates[0];
+  };
+  const nights = "Predstava „Zimska bajka” igra se od 27. do 30. prosinca, svaku večer u 20 sati, Dječje kazalište Branka Mihaljevića, Osijek.";
+  const night = (day: number, dateText = `${day}. prosinca`, timeText = "20 sati") => ({ startsAt: `2026-12-${day}T20:00:00`, dateText, timeText, isAllDay: false });
+
+  it("keeps every night of a run across the new year when it is read in January", async () => {
+    jest.setSystemTime(new Date("2027-01-15T12:00:00+01:00"));
+    const source = "Predstava „Zimska bajka” igra se od 30. prosinca do 2. siječnja, svaku večer u 20 sati, Osijek.";
+    const at = (date: string, quote: string) => ({ startsAt: `${date}T20:00:00`, dateText: quote, timeText: "20 sati", isAllDay: false });
+    const candidate = await parse(source, { candidates: [{ title: "Zimska bajka", startsAt: "2026-12-30T20:00:00", dateText: "30. prosinca", timeText: "20 sati", isAllDay: false, city: "Osijek",
+      occurrences: [at("2026-12-30", "30. prosinca"), at("2026-12-31", "31. prosinca"), at("2027-01-01", "1. siječnja"), at("2027-01-02", "2. siječnja")] }] });
+    expect(candidate.occurrences?.map((o) => o.startsAt)).toEqual(["2026-12-30T20:00:00+01:00", "2026-12-31T20:00:00+01:00", "2027-01-01T20:00:00+01:00", "2027-01-02T20:00:00+01:00"]);
+  });
+  it("keeps every night of a range when each night is quoted on its own (the live reply)", async () => {
+    const result = await parse(nights, { title: "Zimska bajka", startsAt: "2026-12-27T20:00:00", dateText: "27. prosinca", timeText: "20 sati", occurrences: [night(27), night(28), night(29), night(30)] });
+    expect(result.occurrences?.map((item) => item.startsAt)).toEqual([
+      "2026-12-27T20:00:00+01:00", "2026-12-28T20:00:00+01:00", "2026-12-29T20:00:00+01:00", "2026-12-30T20:00:00+01:00",
+    ]);
+    expect(result.startsAt).toBe("2026-12-27T20:00:00+01:00");
+    expect(result.warnings.join(" ")).not.toMatch(/nije potvrđeno|nisu potvrđeni/);
+  });
+
+  it("still refuses a night outside the stated range, and a year the source does not give", async () => {
+    const result = await parse(nights, { title: "Zimska bajka", occurrences: [night(27), night(31), { ...night(28), dateText: "28. prosinca 2027.", startsAt: "2027-12-28T20:00:00" }] });
+    expect(result.occurrences?.map((item) => item.startsAt)).toEqual(["2026-12-27T20:00:00+01:00"]);
+    expect(result.warnings.join(" ")).toMatch(/Neki termini nisu potvr/);
+  });
+
+  it("still refuses a time the source does not state, however it is quoted", async () => {
+    const result = await parse(nights, { title: "Zimska bajka", occurrences: [night(27, "27. prosinca", "u 21 sat")] });
+    expect(result.startsAt).toBe("");
+  });
+
+  it("keeps different daily times, each quoted from the source", async () => {
+    const text = "Festival od 27. do 29. prosinca: u petak u 20 sati, u subotu i nedjelju u 18 sati, Osijek.";
+    const result = await parse(text, { title: "Festival", occurrences: [
+      { startsAt: "2026-12-27T20:00:00", dateText: "27. prosinca", timeText: "u 20 sati" },
+      { startsAt: "2026-12-28T18:00:00", dateText: "28. prosinca", timeText: "u 18 sati" },
+      { startsAt: "2026-12-29T18:00:00", dateText: "29. prosinca", timeText: "u 18 sati" },
+    ] });
+    expect(result.occurrences?.map((item) => item.startsAt)).toEqual([
+      "2026-12-27T20:00:00+01:00", "2026-12-28T18:00:00+01:00", "2026-12-29T18:00:00+01:00",
+    ]);
+  });
+
+  it("keeps the nights of a run that crosses the new year", async () => {
+    const text = "Novogodišnja predstava od 30. prosinca do 2. siječnja, svaku večer u 19 sati, HNK Osijek.";
+    const term = (date: string, dateText: string) => ({ startsAt: `${date}T19:00:00`, dateText, timeText: "19 sati" });
+    const result = await parse(text, { title: "Novogodišnja predstava", occurrences: [
+      term("2026-12-30", "30. prosinca"), term("2026-12-31", "31. prosinca"), term("2027-01-01", "1. siječnja"), term("2027-01-02", "2. siječnja"),
+    ] });
+    expect(result.occurrences?.map((item) => item.startsAt)).toEqual([
+      "2026-12-30T19:00:00+01:00", "2026-12-31T19:00:00+01:00", "2027-01-01T19:00:00+01:00", "2027-01-02T19:00:00+01:00",
+    ]);
+  });
+
+  it("keeps one continuous event as one term with its stated end, not a night per day", async () => {
+    const text = "Izložba „Svjetla” otvorena je od 28. studenoga do 3. prosinca, od 10 do 18 sati, Galerija likovnih umjetnosti, Osijek.";
+    const result = await parse(text, { title: "Svjetla", startsAt: "2026-11-28T10:00:00", dateText: "28. studenoga", timeText: "10 sati", endsAt: "2026-12-03T18:00:00", endDateText: "3. prosinca", endTimeText: "18 sati" });
+    expect(result.occurrences).toBeUndefined();
+    expect(result.startsAt).toBe("2026-11-28T10:00:00+01:00");
+    expect(result.endsAt).toBe("2026-12-03T18:00:00+01:00");
+  });
+});
+
+describe("sourceDates reads ranges across months and years (AI-2)", () => {
+  const now = new Date("2026-12-15T12:00:00+01:00");
+  it.each([
+    ["od 28. studenoga do 2. prosinca 2026.", ["2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"]],
+    ["30. prosinca 2026. – 2. siječnja 2027.", ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]],
+    ["od 30. prosinca do 2. siječnja 2027.", ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]],
+    ["od 30. prosinca do 2. siječnja", ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]],
+    ["30.12.-2.1.", ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]],
+  ])("reads every day of %s", (text, expected) => {
+    expect(sourceDates(text as string, now)).toEqual(expected);
+  });
+});
+
+describe("range evidence stays as strict as the verbatim gate where a range is ambiguous (AI-2 review)", () => {
+  const now = new Date("2026-12-15T12:00:00+01:00");
+  it("does not take a day the source excludes from its range as stated", () => {
+    expect(quoteStatedBySource("29. prosinca", "Od 27. do 30. prosinca, osim utorka, u 20 sati.", "date", now)).toBe(false);
+    expect(quoteStatedBySource("28. prosinca", "Od 27. do 30. prosinca u 20 sati; 29. prosinca nema predstave.", "date", now)).toBe(false);
+    expect(quoteStatedBySource("28. prosinca", "Od 27. do 30. prosinca u 20 sati, izuzev blagdana.", "date", now)).toBe(false);
+    // without an exclusion the run's days are stated
+    expect(quoteStatedBySource("28. prosinca", "Od 27. do 30. prosinca u 20 sati.", "date", now)).toBe(true);
+  });
+  it("does not read a deadline followed by another date as a span", () => {
+    expect(sourceDates("Prijave do 5. prosinca do 1. siječnja", now)).not.toContain("2026-12-20");
+    expect(sourceDates("Prijave do 5.12. do 1.1.", now)).not.toContain("2026-12-20");
+  });
+  it("dates a yearless per-night quote by the day the source states, not on its own (CodeRabbit #34)", () => {
+    const january = new Date("2027-01-15T12:00:00+01:00");
+    const source = "Od 30. prosinca do 2. siječnja u 20 sati.";
+    expect(quoteDates("31. prosinca", source, january)).toEqual(["2026-12-31"]);
+    expect(quoteStatedBySource("31. prosinca", source, "date", january)).toBe(true);
+    // a quote with its own year keeps it, and a day the source does not state is still refused
+    expect(quoteDates("31. prosinca 2027.", source, january)).toEqual(["2027-12-31"]);
+    expect(quoteStatedBySource("3. siječnja", source, "date", january)).toBe(false);
+  });
+  it("dates a yearless run across the new year from its closing day when read in January", () => {
+    const january = new Date("2027-01-15T12:00:00+01:00");
+    expect(sourceDates("od 30. prosinca do 2. siječnja", january)).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+    expect(sourceDates("30.12.-2.1.", january)).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
   });
 });

@@ -6,6 +6,9 @@ import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { compareRuns, scoreCase, summarize, type EvalCandidate, type EvalCase } from "../src/evals/extraction-eval";
 import type { TrackedField } from "../src/observability/extraction-feedback";
 import { withRunChecks, worstCaseCallUsd } from "../src/scripts/extraction-eval";
+import { pinClockTo } from "../src/evals/reference-clock";
+import { sourceDates } from "../src/ai-parser/date-evidence";
+import { zagrebDateKey } from "../src/common/zagreb-time";
 
 jest.mock("@anthropic-ai/sdk", () => ({ __esModule: true, default: jest.fn() }));
 
@@ -166,5 +169,38 @@ describe("live eval guard", () => {
     expect(bounds.reduce((a, b) => a + b, 0)).toBeLessThan(0.20);
     // Never below what the output budget alone can cost: 2048 tokens at $5 per million.
     for (const bound of bounds) expect(bound).toBeGreaterThan(2048 * 5 / 1e6);
+  });
+});
+
+describe("live eval reference clock (AI-3)", () => {
+  it("keeps Date callable without new, and noon of the reference day in Zagreb in summer too", () => {
+    const restore = pinClockTo("2027-07-10");
+    try {
+      expect(typeof (Date as unknown as () => string)()).toBe("string");
+      expect(new Date() instanceof Date).toBe(true);
+      expect(zagrebDateKey(new Date())).toBe("2027-07-10");
+      const hour = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zagreb", hour: "2-digit", hourCycle: "h23" }).format(new Date());
+      expect(hour).toBe("12");
+    } finally { restore(); }
+  });
+  it("makes today the fixtures' reference day for the prompt and the date rules, and restores the real clock", () => {
+    const RealDate = Date;
+    const restore = pinClockTo(fixtures.referenceDate);
+    try {
+      expect(zagrebDateKey()).toBe(fixtures.referenceDate);
+      expect(zagrebDateKey(new Date(Date.now()))).toBe(fixtures.referenceDate);
+      // A yearless January date in December is next January, as in the replay.
+      expect(sourceDates("1. siječnja")).toEqual([`${+fixtures.referenceDate.slice(0, 4) + 1}-01-01`]);
+      // Explicit dates are untouched.
+      expect(new Date("2027-01-01T00:00:00Z").toISOString()).toBe("2027-01-01T00:00:00.000Z");
+    } finally {
+      restore();
+    }
+    // Restored is the very same constructor, whatever today's date is.
+    expect(Date).toBe(RealDate);
+  });
+
+  it("refuses a malformed reference date", () => {
+    expect(() => pinClockTo("15.12.2026")).toThrow(/YYYY-MM-DD/);
   });
 });

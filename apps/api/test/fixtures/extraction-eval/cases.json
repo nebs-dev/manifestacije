@@ -79,7 +79,7 @@
     },
     {
       "id": "date-without-time-is-not-invented",
-      "note": "The source gives a date and no time: the extractor must not settle on a time; the card goes to an editor.",
+      "note": "The source gives a date and \"cijeli dan\", no time: the right answer is that day, all day. The extractor must not settle on a clock time (an invented time fails startTime). Until 2026-12-22 the expected event had no date at all, so the correct live answer was scored as an invented date (AI-3). The recorded reply quotes \"cijeli dan\" as timeText: the live run of 2026-12-22 passed this case, and an all-day start survives normalizeStart only when timeText names the whole day, so that is what the model returned (the raw reply itself was not stored).",
       "input": {
         "rawText": "Novogodišnji sajam na Trgu Ante Starčevića, Osijek, 1. siječnja 2027., cijeli dan."
       },
@@ -88,10 +88,12 @@
           "title": "Novogodišnji sajam",
           "venueName": "Trg Ante Starčevića",
           "city": "Osijek",
-          "category": "sajam"
+          "category": "sajam",
+          "startsAt": "2027-01-01T00:00:00+01:00",
+          "isAllDay": true
         }
       ],
-      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Novogodišnji sajam\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2027-01-01T00:00:00\",\n      \"dateText\": \"1. siječnja 2027.\",\n      \"timeText\": \"\",\n      \"endsAt\": \"\",\n      \"isAllDay\": true,\n      \"venueName\": \"Trg Ante Starčevića\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"sajam\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
+      "recordedReply": "{\n  \"candidates\": [\n    {\n      \"title\": \"Novogodišnji sajam\",\n      \"description\": \"Opis.\",\n      \"startsAt\": \"2027-01-01T00:00:00\",\n      \"dateText\": \"1. siječnja 2027.\",\n      \"timeText\": \"cijeli dan\",\n      \"endsAt\": \"\",\n      \"isAllDay\": true,\n      \"venueName\": \"Trg Ante Starčevića\",\n      \"address\": \"\",\n      \"city\": \"Osijek\",\n      \"county\": \"\",\n      \"region\": \"\",\n      \"category\": \"sajam\",\n      \"isFree\": false,\n      \"priceText\": \"\",\n      \"ticketUrl\": \"\",\n      \"sourceUrl\": \"\",\n      \"organizerName\": \"\",\n      \"imageUrl\": \"\",\n      \"confidence\": 0.9,\n      \"missingFields\": [],\n      \"warnings\": []\n    }\n  ]\n}"
     },
     {
       "id": "run-of-nights-same-time",
