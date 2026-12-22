@@ -104,7 +104,8 @@ export default function PravilaPrivatnostiPage() {
             Bilježenje sadržaja u Langfuseu trenutačno je isključeno. Ako ga uključimo, bilježit ćemo
             samo sadržaj koji jedna od dvije određene članice našeg uredničkog tima sama pošalje na
             automatsku obradu sa svog administratorskog ili organizatorskog korisničkog računa (popis
-            tih računa određen je u kodu aplikacije), a da se pritom ništa ne preuzima s poveznice:
+            tih računa utvrđen je u kodu aplikacije, a postavke ga mogu samo suziti), a da se pritom
+            ništa ne preuzima s poveznice:
             tekst koji napiše ili zalijepi, što može biti i poruka koju je primila od organizatora
             (npr. proslijeđeni e-mail), te slike i plakate koje priloži. Ne bilježimo sadržaj preuzet
             s poveznice ili web-stranice, ponovnu obradu već spremljenih izvora, dopune postojećih
