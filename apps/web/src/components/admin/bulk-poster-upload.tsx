@@ -132,7 +132,7 @@ export function BulkPosterUpload() {
         <input
           ref={inputRef}
           id="bulk-posters"
-          aria-label="Odaberi plakate za obradu"
+          aria-label="Datoteke plakata"
           tabIndex={-1}
           type="file"
           multiple

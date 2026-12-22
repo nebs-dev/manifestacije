@@ -152,3 +152,25 @@ test.describe("organizer screens", () => {
     });
   }
 });
+
+test("@mobile the admin event list keeps its filters behind a Filtri disclosure on a phone (UX-006)", async ({ adminPage: page }) => {
+  await page.goto("/admin/events");
+  await settle(page);
+  const toggle = page.getByRole("button", { name: /^Filtri/ });
+  const phone = (page.viewportSize()?.width ?? 1280) <= 640;
+  if (!phone) {
+    // Desktop: the author and date filters are always shown, there is no toggle.
+    await expect(toggle).toBeHidden();
+    await expect(page.getByLabel("Dodao")).toBeVisible();
+    return;
+  }
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByLabel("Dodao")).toBeHidden();
+  // Acceptance: the first event row is on the first screen, not two screens down.
+  const firstRow = page.locator("table").last().locator("tbody tr").first();
+  await expect(firstRow).toBeVisible();
+  expect((await firstRow.boundingBox())!.y).toBeLessThan(800);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByLabel("Dodao")).toBeVisible();
+});
