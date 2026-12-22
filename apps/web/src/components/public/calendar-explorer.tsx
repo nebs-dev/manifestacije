@@ -5,9 +5,10 @@ import { eventTimeLabel } from "@/lib/event-end"
 import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { CalendarDays, ChevronLeft, ChevronRight, Clock, MapPin, SlidersHorizontal, X } from "lucide-react"
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, MapPin, SlidersHorizontal, X } from "lucide-react"
 import { ActiveFilters } from "./active-filters"
 import { trackEvent } from "@/lib/analytics"
+import { defaultLongRunningOpen, splitDayEntries } from "@/lib/calendar-grouping"
 import { calendarEntryKey, rememberCalendarEntry, restoreCalendarEntry, takeCalendarEntry } from "@/lib/calendar-return"
 import { startProgress } from "@/lib/route-progress"
 import {
@@ -339,7 +340,7 @@ export function CalendarExplorer({
                     <span className="ml-auto rounded-full bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground">{list.length} termina</span>
                   </div>
                   {!list.length && <p className="rounded-2xl border border-dashed border-border p-6 text-muted-foreground">Nema termina za ovaj datum. Pokušaj drugi datum ili ublaži filtre.</p>}
-                  <ul className="flex min-w-0 flex-col gap-3">{list.map((e) => <AgendaRow key={`${e.slug}-${e.displayOccurrenceId ?? "legacy"}`} event={e} entry={calendarEntryKey(key, e.slug, e.displayOccurrenceId)} returnTo={returnTo} />)}</ul>
+                  <DayAgenda dayKey={key} list={list} returnTo={returnTo} />
                 </section>
               )
             })}
@@ -370,6 +371,39 @@ export function CalendarExplorer({
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+const agendaKey = (e: CroEvent) => `${e.slug}-${e.displayOccurrenceId ?? "legacy"}`
+
+/**
+ * One day's agenda: events with their own time/programme first, then the
+ * exhibitions and long-running events (middle days of a span of 4+ days) in a
+ * disclosure so they do not bury the day's timed events. Nothing is removed:
+ * the count stays visible while collapsed (D-5).
+ */
+function DayAgenda({ dayKey, list, returnTo }: { dayKey: string; list: CroEvent[]; returnTo: string }) {
+  const { daily, longRunning } = useMemo(() => splitDayEntries(list), [list])
+  const [userOpen, setUserOpen] = useState<boolean | null>(null)
+  const open = userOpen ?? defaultLongRunningOpen(daily.length)
+  const row = (e: CroEvent) => <AgendaRow key={agendaKey(e)} event={e} entry={calendarEntryKey(dayKey, e.slug, e.displayOccurrenceId)} returnTo={returnTo} />
+  if (!longRunning.length) return <ul className="flex min-w-0 flex-col gap-3">{list.map(row)}</ul>
+  const panelId = `long-running-${dayKey}`
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {daily.length > 0 && <ul className="flex min-w-0 flex-col gap-3">{daily.map(row)}</ul>}
+      <button
+        type="button"
+        onClick={() => setUserOpen(!open)}
+        aria-expanded={open}
+        aria-controls={panelId}
+        className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-2xl border border-border bg-card px-4 py-2.5 text-left text-sm font-semibold transition-colors hover:border-foreground/30"
+      >
+        <span>Izložbe i višednevni događaji ({longRunning.length})</span>
+        <ChevronDown className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      <ul id={panelId} hidden={!open} className="flex min-w-0 flex-col gap-3">{longRunning.map(row)}</ul>
     </div>
   )
 }
