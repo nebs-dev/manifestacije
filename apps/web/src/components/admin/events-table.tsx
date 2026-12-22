@@ -172,7 +172,7 @@ function InlineDateCell({
         type="button"
         onClick={() => { setDraft(toLocalInput(value)); setEditing(true) }}
         aria-label={`${label}: ${formatDateTime(value)}. Uredi`}
-        className="cursor-pointer rounded px-1 py-0.5 text-left text-sm hover:bg-muted pointer-coarse:min-h-11"
+        className="cursor-pointer rounded px-1 py-0.5 text-left text-sm hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:min-w-11"
       >
         {formatDateTime(value)}
       </button>
