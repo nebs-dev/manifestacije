@@ -7,6 +7,8 @@
   obs.py posthog get <path>          GET https://eu.posthog.com/api/projects/@current/<path>
   obs.py sentry get <path>           GET https://de.sentry.io/api/0/<path>
   obs.py langfuse get <path>         GET https://cloud.langfuse.com/api/public/<path>
+  obs.py ga4 <propertyId> '<json>'   GA4 Data API runReport (read-only; needs the google credential)
+  obs.py gsc <siteUrl> '<json>'      Search Console searchAnalytics.query (read-only; needs the google credential)
   obs.py parser-quality <days>       AI parser quality over the last <days> days (Langfuse; JSON)
   obs.py parser-trace <traceId>      one model call: its candidates, scores and linked IDs (JSON)
 
@@ -17,7 +19,7 @@ read query kinds above. Hosts are fixed. Credentials come from the macOS
 Keychain (service names manifestacije-obs-*, stored by store-key.sh) and are
 never printed. See docs/agents/observability.md.
 """
-import base64, collections, json, statistics, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import base64, collections, json, os, re, statistics, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
 HOSTS = {
@@ -70,6 +72,88 @@ def query(body):
     return call("posthog", "query/", {"query": body})
 
 
+# --- Google (GA4 Data API, Search Console) -----------------------------------------------------
+# One Keychain item, manifestacije-obs-google-credentials, holds base64url(JSON) of EITHER a
+# service-account key ("type": "service_account") OR an OAuth user credential
+# ("type": "authorized_user": client_id, client_secret, refresh_token). Both are minted into a
+# short-lived read-only access token; nothing is cached or printed. Only the two read-only
+# POST endpoints below are ever called; every scope is a *.readonly one.
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_SCOPES = "https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/webmasters.readonly"
+
+
+def _b64u(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def sign_rs256(private_key_pem, data):
+    """RS256 signature via the system openssl. The key goes through a pipe, never a file."""
+    r, w = os.pipe()
+    try:
+        os.write(w, private_key_pem.encode())
+        os.close(w)
+        p = subprocess.run(["openssl", "dgst", "-sha256", "-sign", f"/dev/fd/{r}"], input=data, capture_output=True, pass_fds=(r,))
+    finally:
+        os.close(r)
+    if p.returncode != 0: sys.exit("openssl could not sign the Google assertion: " + p.stderr.decode()[:120])
+    return p.stdout
+
+
+def service_account_assertion(cred, now=None):
+    now = int(now if now is not None else time.time())
+    header = _b64u(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    claims = _b64u(json.dumps({"iss": cred["client_email"], "scope": GOOGLE_SCOPES, "aud": GOOGLE_TOKEN_URL, "iat": now, "exp": now + 3000}).encode())
+    signing_input = f"{header}.{claims}".encode()
+    return f"{header}.{claims}.{_b64u(sign_rs256(cred['private_key'], signing_input))}"
+
+
+def google_credential():
+    raw = key("google-credentials")
+    if not raw: sys.exit("no Google credential in the Keychain: run scripts/observability/store-key.sh google")
+    try:
+        cred = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+    except ValueError:
+        sys.exit("the stored Google credential is not base64url JSON: store it again with store-key.sh google")
+    if cred.get("type") not in ("service_account", "authorized_user"): sys.exit("the Google credential must be a service-account key or an authorized_user JSON")
+    return cred
+
+
+def google_token():
+    cred = google_credential()
+    if cred["type"] == "service_account":
+        form = {"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": service_account_assertion(cred)}
+    else:
+        form = {"grant_type": "refresh_token", "client_id": cred["client_id"], "client_secret": cred["client_secret"], "refresh_token": cred["refresh_token"]}
+    req = urllib.request.Request(GOOGLE_TOKEN_URL, data=urllib.parse.urlencode(form).encode(), method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "manifestacije-obs/1"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r: return json.loads(r.read())["access_token"]
+    except urllib.error.HTTPError as e:
+        # Google's error body names the cause (invalid_grant, ...) and carries no secret.
+        sys.exit(f"Google token request refused: HTTP {e.code} {e.read().decode()[:200]}")
+
+
+def google_post(url, body):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
+        "Authorization": "Bearer " + google_token(), "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "manifestacije-obs/1"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r: return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read())
+        except ValueError: return e.code, None
+
+
+def ga4_url(property_id):
+    if not re.fullmatch(r"\d{1,15}", property_id): sys.exit("GA4 property id: the number only (Admin > Property details), not G-XXXX")
+    return f"https://analyticsdata.googleapis.com/v1beta/properties/{property_id}:runReport"
+
+
+def gsc_url(site):
+    # sc-domain:example.com or https://example.com/ (a URL-prefix property)
+    if not re.fullmatch(r"(sc-domain:[A-Za-z0-9.-]+|https://[A-Za-z0-9.-]+/)", site): sys.exit("Search Console site: sc-domain:host or https://host/")
+    return f"https://www.googleapis.com/webmasters/v3/sites/{urllib.parse.quote(site, safe='')}/searchAnalytics/query"
+
+
 def sentry_projects():
     return "".join(f"&project={i}" for i in SENTRY_PROJECTS.values())
 
@@ -99,6 +183,8 @@ def check():
           lambda d: f": {d[0]['version'][:8] if d else None}")
     probe("langfuse_project", lambda: call("langfuse", "projects"), lambda d: f": {[p.get('name') for p in d.get('data', [])]}")
     probe("langfuse_observations", lambda: call("langfuse", "v2/observations?limit=1&fields=core"))
+    if key("google-credentials"):
+        probe("google_token", lambda: (200, google_token()), lambda d: ": minted")
     print(json.dumps(out, indent=1))
     if any(not v.startswith("HTTP 200") for v in out.values()): sys.exit(1)
 
@@ -241,6 +327,11 @@ def main(a):
     if a[:1] == ["check"]: return check()
     if len(a) == 2 and a[0] == "parser-quality" and a[1].isdigit(): return parser_quality(int(a[1]))
     if len(a) == 2 and a[0] == "parser-trace": return parser_trace(a[1])
+    if len(a) == 3 and a[0] in ("ga4", "gsc"):
+        s, d = google_post(ga4_url(a[1]) if a[0] == "ga4" else gsc_url(a[1]), json.loads(a[2]))
+        print(json.dumps({"status": s, "body": d}, ensure_ascii=False))
+        if s != 200: sys.exit(1)
+        return
     if len(a) != 3 or a[0] not in HOSTS: sys.exit(__doc__)
     svc, cmd, arg = a
     if svc == "posthog" and cmd == "sql": s, d = query({"kind": "HogQLQuery", "query": arg})

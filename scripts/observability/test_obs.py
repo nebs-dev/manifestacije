@@ -121,5 +121,47 @@ class Check(unittest.TestCase):
         self.assertTrue(report["langfuse_project"].startswith("HTTP 200"))
 
 
+class GoogleClient(unittest.TestCase):
+    """Offline: signing, the assertion's shape and the endpoint allowlist. No Google call."""
+
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        # A throwaway RSA key made for this test only; it is not a Google credential.
+        cls.pem = subprocess.run(["openssl", "genrsa", "2048"], capture_output=True, text=True, check=True).stdout
+        cls.pub = subprocess.run(["openssl", "rsa", "-pubout"], input=cls.pem, capture_output=True, text=True, check=True).stdout
+
+    def test_service_account_assertion_is_a_valid_rs256_jwt_with_readonly_scopes(self):
+        import base64, json, subprocess, tempfile
+        jwt = obs.service_account_assertion({"client_email": "sa@p.iam.gserviceaccount.com", "private_key": self.pem}, now=1_000_000)
+        head, claims, sig = jwt.split(".")
+        pad = lambda t: t + "=" * (-len(t) % 4)
+        self.assertEqual(json.loads(base64.urlsafe_b64decode(pad(head))), {"alg": "RS256", "typ": "JWT"})
+        c = json.loads(base64.urlsafe_b64decode(pad(claims)))
+        self.assertEqual((c["iss"], c["aud"], c["iat"], c["exp"]), ("sa@p.iam.gserviceaccount.com", obs.GOOGLE_TOKEN_URL, 1_000_000, 1_003_000))
+        self.assertEqual(set(c["scope"].split()), {"https://www.googleapis.com/auth/analytics.readonly", "https://www.googleapis.com/auth/webmasters.readonly"})
+        with tempfile.NamedTemporaryFile("w", suffix=".pem") as pub, tempfile.NamedTemporaryFile("wb") as sg:
+            pub.write(self.pub); pub.flush(); sg.write(base64.urlsafe_b64decode(pad(sig))); sg.flush()
+            r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", pub.name, "-signature", sg.name], input=f"{head}.{claims}".encode(), capture_output=True)
+        self.assertIn(b"Verified OK", r.stdout)
+
+    def test_endpoints_accept_only_well_formed_ids(self):
+        self.assertTrue(obs.ga4_url("123456789").endswith("/properties/123456789:runReport"))
+        self.assertIn("sites/sc-domain%3Amanifestacije.hr/searchAnalytics/query", obs.gsc_url("sc-domain:manifestacije.hr"))
+        for bad in ("G-ABC123", "123/../x", "123?x=1"):
+            with self.assertRaises(SystemExit): obs.ga4_url(bad)
+        for bad in ("manifestacije.hr", "https://a.hr/../x", "sc-domain:a.hr/x"):
+            with self.assertRaises(SystemExit): obs.gsc_url(bad)
+
+    def test_refuses_a_credential_of_another_kind(self):
+        import base64, json
+        real = obs.key
+        obs.key = lambda name: base64.urlsafe_b64encode(json.dumps({"type": "authorized_user_wrong"}).encode()).decode()
+        try:
+            with self.assertRaises(SystemExit): obs.google_credential()
+        finally:
+            obs.key = real
+
+
 if __name__ == "__main__":
     unittest.main()

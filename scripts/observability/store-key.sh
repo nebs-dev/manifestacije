@@ -6,6 +6,9 @@
 #   store-key.sh sentry      then copy the sntryu_... user auth token
 #   store-key.sh langfuse    then copy the pk-lf-... public key, and after the
 #                            prompt the sk-lf-... secret key (two captures)
+#   store-key.sh google      then copy the whole contents of the Google service-account key
+#                            JSON (or an authorized_user JSON with refresh_token); it is
+#                            validated, base64url-encoded and stored as one Keychain item
 #   store-key.sh claude      then copy the sk-ant-oat01-... token that
 #                            `claude setup-token` prints, for the weekly job
 #
@@ -56,6 +59,23 @@ case "${1:-}" in
     capture "$PH" "PostHog personal API key (phx_…)"; put posthog "$got" ;;
   sentry)
     capture "$SN" "Sentry user auth token (sntryu_…)"; put sentry "$got" ;;
+  google)
+    # The JSON has spaces and newlines, so it cannot use capture's token regex. Take the
+    # clipboard whole, check it is the right kind of credential, and store only its base64url.
+    enc="$(pbpaste | python3 -I -c '
+import base64, json, sys
+try: c = json.load(sys.stdin)
+except ValueError: sys.exit(1)
+ok = (c.get("type") == "service_account" and c.get("private_key") and c.get("client_email")) or \
+     (c.get("type") == "authorized_user" and c.get("refresh_token") and c.get("client_id") and c.get("client_secret"))
+if not ok: sys.exit(1)
+print(base64.urlsafe_b64encode(json.dumps(c).encode()).decode().rstrip("="))
+' 2>/dev/null || true)"
+    if [ -z "$enc" ]; then
+      echo "✗ The clipboard does not hold a service_account key JSON or an authorized_user JSON. Nothing stored." >&2; exit 1
+    fi
+    printf '' | pbcopy
+    put google-credentials "$enc" ;;
   claude)
     capture "$CT" "Claude Code token from claude setup-token (sk-ant-oat01-…)"; put claude-token "$got" ;;
   langfuse)
@@ -69,5 +89,5 @@ case "${1:-}" in
       capture "$SK" "Langfuse SECRET key (sk-lf-…)"; put langfuse-secret "$got"
     fi ;;
   *)
-    echo "usage: store-key.sh posthog|sentry|langfuse|claude" >&2; exit 2 ;;
+    echo "usage: store-key.sh posthog|sentry|langfuse|google|claude" >&2; exit 2 ;;
 esac
