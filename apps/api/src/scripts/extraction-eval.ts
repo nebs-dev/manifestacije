@@ -23,6 +23,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AiEventParserService, EXTRACTION_MODEL, EXTRACTION_OUTPUT_SCHEMA } from "../ai-parser/ai-event-parser.service";
 import { compareRuns, scoreCase, summarize, type CaseResult, type EvalCandidate, type EvalCase, type EvalSummary } from "../evals/extraction-eval";
+import { pinClockTo } from "../evals/reference-clock";
 import { estimateCostUsd, MODEL_PRICING_USD_PER_MTOK, type UsageInfo } from "../observability/ai-trace";
 
 const MODEL = EXTRACTION_MODEL;
@@ -72,7 +73,12 @@ async function live() {
   delete process.env.LANGFUSE_SECRET_KEY;
   delete process.env.SENTRY_DSN;
 
-  const file = JSON.parse(readFileSync(arg("--cases") ?? DEFAULT_CASES, "utf8")) as { cases: EvalCase[] };
+  const file = JSON.parse(readFileSync(arg("--cases") ?? DEFAULT_CASES, "utf8")) as { referenceDate?: string; cases: EvalCase[] };
+  // The cases' expected dates are written against the set's reference day, and
+  // the replay in CI runs on that day. A live run must too: on the real date a
+  // yearless "5. siječnja" or the prompt's "Danas je" would mean something else.
+  if (!file.referenceDate) { console.error("The cases file has no referenceDate; refusing to score against the real date."); process.exit(2); }
+  pinClockTo(file.referenceDate);
   const parser = new AiEventParserService();
   let last: UsageInfo | undefined;
 
