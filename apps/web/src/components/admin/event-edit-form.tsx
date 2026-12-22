@@ -81,6 +81,7 @@ const ID = {
 
 /** Existing API messages that name a field (see EventsService / AdminService). */
 const SERVER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/naziv događaja/i, ID.title],
   [/Lokacija nije mapirana|Unknown cityId/, ID.location],
   [/[Ss]lug/, ID.slug],
   [/Unknown organizerId/, ID.organizer],

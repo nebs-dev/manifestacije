@@ -56,7 +56,7 @@ const ID = {
 
 /** Existing API messages that name a field (EventsService / EventRevisionsService). */
 const SERVER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/Naziv i opis/, ID.title],
+  [/Naziv i opis|naziv događaja/i, ID.title],
   [/kategorij/i, ID.categories],
   [/Nepoznat grad/, ID.location],
   [/termin|Neispravan datum|Završetak|Vrijeme završetka/i, `${ID.schedule}-first`],

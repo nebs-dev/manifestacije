@@ -112,7 +112,7 @@ describe("admin occurrence operations", () => {
     const createdStarts = async (dto: Record<string, unknown>) => {
       let id = 0;
       const createFromDto = jest.fn().mockImplementation(async (input: { startsAt: string }) => ({ id: ++id, organizerId: null, startsAt: input.startsAt }));
-      await makeService({}, { createFromDto }).createEvent(dto as never);
+      await makeService({}, { createFromDto }).createEvent({ title: "Koncert", ...dto } as never);
       return createFromDto.mock.calls.map(([input]: [{ startsAt: string; endsAt?: string }]) => ({ startsAt: input.startsAt, endsAt: input.endsAt }));
     };
 

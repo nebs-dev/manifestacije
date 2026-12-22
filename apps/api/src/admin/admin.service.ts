@@ -30,7 +30,7 @@ function isOurCloudinary(url: string): boolean {
     return false;
   }
 }
-import { EventsService } from "../events/events.service";
+import { assertManualTitle, EventsService } from "../events/events.service";
 import { AiEventParserService, MAX_PARSE_IMAGES, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
 import { DuplicatesService } from "../duplicates/duplicates.service";
 import { dropPastCandidates, flagAlreadyImported, proposeFromFresh, retainCandidateDecisions } from "../ai-parser/candidate-filters";
@@ -195,11 +195,13 @@ export class AdminService {
   }
 
   async updateEvent(id: number, dto: AdminEventDto) {
+    assertManualTitle(dto.title, "edit");
     const result = await this.events.updateEvent(id, dto);
     return result;
   }
 
   async createEvent(dto: AdminEventDto, createdByUserId?: number) {
+    assertManualTitle(dto.title, "create");
     if (dto.repeatWeeklyUntil) return this.createWeeklySeries(dto, createdByUserId);
 
     const result = await this.events.createFromDto(dto, { organizerId: dto.organizerId, status: dto.status ?? EventStatus.DRAFT, createdByUserId });

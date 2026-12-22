@@ -3,7 +3,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, 
 import { EventRevisionsService } from "../event-revisions/event-revisions.service";
 import { EventStatus, EventSourceStatus, EventSourceType, EmailContactSource } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { EventsService } from "../events/events.service";
+import { assertManualTitle, EventsService } from "../events/events.service";
 import { recordEventDeletion } from "../events/event-deletion";
 import { AiEventParserService, MAX_PARSE_IMAGES, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
 import { candidateNeedsReview } from "../ai-parser/date-evidence";
@@ -61,6 +61,7 @@ export class OrganizerService {
   /** organizerId always comes from the authenticated user, never the body;
    *  status is derived from that organizer's own trust level. */
   async createEvent(organizerId: number, dto: OrganizerEventDto, organizerEmail?: string, userId?: number) {
+    assertManualTitle(dto.title, "create");
     const organizer = await this.prisma.organizer.findUniqueOrThrow({ where: { id: organizerId } });
     const status = organizer.status === "TRUSTED" ? EventStatus.PUBLISHED : EventStatus.PENDING_REVIEW;
     const event = await this.events.createFromDto(pickOrganizerEventInput(dto), { organizerId, status, sourceType: "ORGANIZER_FORM", createdByUserId: userId });
@@ -153,6 +154,7 @@ export class OrganizerService {
   }
 
   async updateEvent(organizerId: number, id: number, dto: OrganizerEventDto, userId?: number) {
+    assertManualTitle(dto.title, "edit");
     const event = await this.prisma.event.findFirst({ where: { id, organizerId } });
     if (!event) throw new BadRequestException("Event not found for organizer");
     if (this.revisions) return this.revisions.saveOrganizerEdit(id, organizerId, userId, pickOrganizerEventInput(dto));

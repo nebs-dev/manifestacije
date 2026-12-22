@@ -106,6 +106,16 @@ describe("admin create form validation (UX-001)", () => {
     expect(byId("event-title").getAttribute("aria-invalid")).toBeNull()
   })
 
+  it("shows the API's title refusal on the title field", async () => {
+    api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "POST" && !path.endsWith("/check") ? failed(400, "Unesite naziv događaja.") : ok(path.endsWith("/check") ? { hiddenMatch: false, matches: [] } : lists(path)))
+    await render(<EventCreateForm />)
+    await type(byId("event-title"), "Koncert u parku")
+    await type(container.querySelector<HTMLInputElement>('input[type="date"]')!, "2099-07-09")
+    await submit()
+    expect(errorOf("event-title")).toBe("Unesite naziv događaja.")
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
   it("sends one request when submitted twice before the save state renders", async () => {
     await render(<EventCreateForm />)
     await type(byId("event-title"), "Koncert u parku")
