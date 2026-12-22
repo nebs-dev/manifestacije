@@ -19,7 +19,7 @@ import { reportError } from "./report";
  * allowed to carry text, apart from that call's own structural trace. Langfuse
  * Cloud's free plan has no retention setting (its 30-day window hides data,
  * it does not delete it), so the API deletes every content trace older than
- * LANGFUSE_CONTENT_RETENTION_DAYS through the public API. The structural
+ * seven days (`CONTENT_RETENTION_DAYS`) through the public API. The structural
  * traces, with the editors' scores and the quality metrics, are never touched.
  *
  * What to delete comes from a ledger in our own database, written before any
@@ -37,8 +37,7 @@ export const CONTENT_OBSERVATION_NAME = "event-extraction-content";
 /** No content trace can be older: capture did not exist before this. */
 export const CONTENT_CAPTURE_EPOCH = "2026-12-01T00:00:00.000Z";
 
-const DEFAULT_RETENTION_DAYS = 7;
-const MAX_RETENTION_DAYS = 14;
+export const CONTENT_RETENTION_DAYS = 7;
 /** The API takes up to 1000 trace IDs per deletion. */
 const DELETE_BATCH = 1000;
 /** Hobby allows 50 deletion requests a day: two an hour stays inside it. */
@@ -59,12 +58,13 @@ const LISTING_REACH_MS = 29 * DAY_MS;
 /** Fail and retry on the next hourly run rather than wait or retry here. */
 const REQUEST_OPTIONS = { maxRetries: 0, timeoutInSeconds: 30 };
 
-/** LANGFUSE_CONTENT_RETENTION_DAYS: a whole number from 1 to 14, otherwise 7. */
+/**
+ * Days captured text is kept before the API deletes it: seven, fixed in code,
+ * because the privacy page promises seven. There is no setting; changing it
+ * is a code change that updates the privacy page with it.
+ */
 export function contentRetentionDays(): number {
-  const raw = process.env.LANGFUSE_CONTENT_RETENTION_DAYS?.trim() ?? "";
-  if (!/^\d+$/.test(raw)) return DEFAULT_RETENTION_DAYS;
-  const days = Number(raw);
-  return days >= 1 && days <= MAX_RETENTION_DAYS ? days : DEFAULT_RETENTION_DAYS;
+  return CONTENT_RETENTION_DAYS;
 }
 
 export type PurgeResult = { ok: boolean; deleted: number; skipped?: true };
