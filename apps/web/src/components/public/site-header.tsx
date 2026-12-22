@@ -45,7 +45,7 @@ export function SiteHeader({
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6 lg:h-[72px] lg:px-8">
         {/* Logo */}
         <Link href="/" className="flex shrink-0 items-center gap-2">
-          <Image src="/logo/logo.svg" alt="Manifestacije" width={36} height={36} className="size-9 rounded-xl" />
+          <Image src="/logo/logo.svg" alt="" width={36} height={36} className="size-9 rounded-xl" />
           <span className="font-heading text-xl font-bold tracking-tight">
             Manifestacije
           </span>
@@ -111,6 +111,7 @@ export function SiteHeader({
             isInk ? "hover:bg-white/10" : "hover:bg-muted",
           )}
           aria-label="Izbornik"
+          aria-expanded={menuOpen}
         >
           {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
         </button>

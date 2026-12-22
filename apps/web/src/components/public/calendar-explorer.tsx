@@ -55,6 +55,18 @@ function weekdayShort(d: Date) {
   return WEEKDAY_SHORT_HR[(d.getDay() + 6) % 7]
 }
 
+/**
+ * The accessible name of a day button. WCAG 2.5.3 (label in name): the visible
+ * text is "PON 14" (weekday abbreviation, day number), so the name starts with
+ * exactly that and then spells the date out for screen-reader and
+ * voice-control users.
+ */
+export function dayButtonLabel(d: Date, eventCount: number): string {
+  const parts = dateParts(dateKey(d))
+  const events = eventCount > 0 ? `, ${eventCount} ${eventCount === 1 ? "termin" : "termina"}` : ""
+  return `${weekdayShort(d)} ${d.getDate()}, ${parts.weekday.toLowerCase()} ${parts.day}. ${parts.monthLong}${events}`
+}
+
 function isMultiDay(event: CroEvent) {
   return Boolean(event.endDate && event.endDate !== event.date)
 }
@@ -215,6 +227,7 @@ export function CalendarExplorer({
     <div className="grid min-w-0 grid-cols-1 gap-8 lg:grid-cols-[260px_minmax(0,1fr)]">
       <aside className="hidden lg:block">
         <div className="sticky top-24 flex flex-col gap-6">
+          <h2 className="sr-only">Filtri</h2>
           <div className="rounded-2xl border border-border/60 bg-card/50 p-5">
             <EventFilters />
           </div>
@@ -234,11 +247,11 @@ export function CalendarExplorer({
       <div className="min-w-0">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <button onClick={goPrev} aria-label={view === "tjedan" ? "Prethodni tjedan" : "Prethodni mjesec"} className="inline-flex size-9 items-center justify-center rounded-full border border-border bg-card transition-colors hover:bg-muted">
+            <button onClick={goPrev} aria-label={view === "tjedan" ? "Prethodni tjedan" : "Prethodni mjesec"} className="inline-flex size-11 md:size-9 items-center justify-center rounded-full border border-border bg-card transition-colors hover:bg-muted">
               <ChevronLeft className="size-5" aria-hidden />
             </button>
             <h2 className="min-w-44 font-heading text-2xl font-semibold md:text-3xl">{heading}</h2>
-            <button onClick={goNext} aria-label={view === "tjedan" ? "Sljedeći tjedan" : "Sljedeći mjesec"} className="inline-flex size-9 items-center justify-center rounded-full border border-border bg-card transition-colors hover:bg-muted">
+            <button onClick={goNext} aria-label={view === "tjedan" ? "Sljedeći tjedan" : "Sljedeći mjesec"} className="inline-flex size-11 md:size-9 items-center justify-center rounded-full border border-border bg-card transition-colors hover:bg-muted">
               <ChevronRight className="size-5" aria-hidden />
             </button>
           </div>
@@ -285,14 +298,16 @@ export function CalendarExplorer({
                   key={key}
                   onClick={() => selectDate(d)}
                   aria-pressed={isSelected}
-                  aria-label={`Odaberi ${key}`}
+                  aria-label={dayButtonLabel(d, count)}
                   className={cn(
                     "flex w-12 shrink-0 flex-col items-center gap-1 rounded-2xl border py-2.5 transition-colors",
                     isSelected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:border-foreground/30",
-                    !count && "opacity-60",
+                    // Days without events are dimmed with a lighter border, not with
+                    // opacity: faded text fails the 4.5:1 contrast requirement.
+                    !count && !isSelected && "border-border/60 bg-card/60",
                   )}
                 >
-                  <span className={cn("text-[0.65rem] font-medium uppercase", isSelected ? "text-primary-foreground/80" : "text-muted-foreground")}>{weekdayShort(d)}</span>
+                  <span className={cn("text-[0.65rem] font-medium uppercase", isSelected ? "text-primary-foreground" : "text-muted-foreground")}>{weekdayShort(d)}</span>{" "}
                   <span className="font-heading text-lg font-semibold leading-none">{d.getDate()}</span>
                   <span className={cn("size-1.5 rounded-full", count ? (isSelected ? "bg-primary-foreground" : "bg-accent") : "bg-transparent")} aria-hidden />
                 </button>
@@ -401,7 +416,7 @@ function AgendaRow({ event, entry, returnTo }: { event: CroEvent; entry: string;
             {!event.allDay && <span className="inline-flex items-center gap-1 font-semibold text-primary"><Clock className="size-3.5" aria-hidden />{eventTimeLabel(event)}</span>}
             {multiDay && <span className="text-muted-foreground">· višednevno</span>}
           </div>
-          <h4 className="break-words font-heading text-base font-semibold leading-snug transition-colors group-hover:text-primary sm:text-lg">{event.title}</h4>
+          <h3 className="break-words font-heading text-base font-semibold leading-snug transition-colors group-hover:text-primary sm:text-lg">{event.title}</h3>
           <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
             <MapPin className="size-3.5 shrink-0 text-primary/70" aria-hidden />
             <span className="truncate">{locationLabel}</span>
@@ -463,7 +478,8 @@ function MiniMonth({
               onClick={() => onSelect(date)}
               className={cn(
                 "relative flex aspect-square items-center justify-center rounded-lg text-xs transition-colors",
-                !inMonth && "text-muted-foreground/40",
+                !inMonth && "text-muted-foreground",
+                inMonth && !isSelected && !isToday && "font-medium text-foreground",
                 isSelected && "bg-primary font-semibold text-primary-foreground",
                 !isSelected && isToday && "font-semibold text-accent-foreground ring-1 ring-accent",
                 !isSelected && !isToday && "hover:bg-muted",

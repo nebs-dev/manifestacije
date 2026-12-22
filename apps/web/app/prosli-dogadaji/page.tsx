@@ -59,6 +59,7 @@ export default async function PastEventsPage({ searchParams }: { searchParams: R
         ) : (
           <>
             <p className="mb-6 text-sm text-muted-foreground">{data.total} održanih događanja · stranica {data.page} od {data.pageCount}</p>
+            <h2 className="sr-only">Popis prošlih događanja</h2>
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
               {data.items.map((event) => (
                 <EventCard key={event.slug} event={event} ended imageSizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw" />

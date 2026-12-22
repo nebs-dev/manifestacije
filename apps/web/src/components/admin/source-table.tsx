@@ -199,6 +199,7 @@ export function SourceTable({
                 <input
                   type="checkbox"
                   checked={allSelected}
+                  aria-label="Odaberi sve izvore na stranici"
                   onChange={toggleAll}
                   className="size-4 cursor-pointer rounded border-border accent-primary"
                 />
@@ -221,6 +222,7 @@ export function SourceTable({
                     <input
                       type="checkbox"
                       checked={selected.has(s.id)}
+                      aria-label={`Odaberi izvor ${primary}`}
                       onChange={() => toggle(s.id)}
                       className="size-4 cursor-pointer rounded border-border accent-primary"
                     />
@@ -276,13 +278,13 @@ export function SourceTable({
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={reparsingId === s.id ? "Reparsiranje u tijeku" : "Ponovno parsiraj"}
+                        aria-label={reparsingId === s.id ? `Reparsiranje u tijeku: ${primary}` : `Ponovno parsiraj: ${primary}`}
                         onClick={() => reparse(s.id, primary)}
                         disabled={reparsingId !== null}
                       >
-                        {reparsingId === s.id ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                        {reparsingId === s.id ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
                       </Button>
-                      <DeleteButton onDelete={() => deleteSource(s.id, primary)} />
+                      <DeleteButton label={`Obriši izvor ${primary}`} onDelete={() => deleteSource(s.id, primary)} />
                     </div>
                   </TableCell>
                 </TableRow>
@@ -298,7 +300,7 @@ export function SourceTable({
           </div>
           <div className="flex items-center gap-2">
             <Select items={PAGE_SIZE_OPTIONS} value={String(pagination.pageSize)} onValueChange={(v) => { if (v) onPageSizeChange?.(Number(v)) }}>
-              <SelectTrigger className="w-28">
+              <SelectTrigger className="w-28" aria-label="Broj izvora po stranici">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

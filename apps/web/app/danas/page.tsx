@@ -36,6 +36,7 @@ export default async function TodayPage() {
         <p className="text-sm font-medium uppercase tracking-[0.18em] text-accent-foreground">Danas</p>
         <h1 className="mt-2 font-heading text-3xl font-semibold md:text-4xl">Događanja danas</h1>
         <p className="mb-8 mt-2 text-muted-foreground">{events.length} događanja</p>
+        <h2 className="sr-only">Popis događanja</h2>
         <ResultsGrid events={events} />
       </main>
       <SiteFooter />

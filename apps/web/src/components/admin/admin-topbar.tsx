@@ -44,6 +44,7 @@ export function AdminTopbar({ user, menuOpen, onOpenMenu, menuButtonRef }: { use
   const initial = user?.name?.[0]?.toUpperCase() ?? user?.email?.[0]?.toUpperCase() ?? "A"
   const displayName = user?.name || user?.email || "Administrator"
   const totalPending = counts?.unread ?? ((counts?.sources ?? 0) + (counts?.events ?? 0) + (counts?.organizers ?? 0) + (counts?.revisions ?? 0))
+  const badgeText = totalPending > 99 ? "99+" : String(totalPending)
 
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-background/95 px-4 backdrop-blur md:px-6">
@@ -54,12 +55,13 @@ export function AdminTopbar({ user, menuOpen, onOpenMenu, menuButtonRef }: { use
         </button>
       )}
       <div className="ml-auto flex items-center gap-2">
-        <Link href="/admin/notifications" aria-label="Obavijesti" title={counts ? `${totalPending} nepročitano · ${counts.pending ?? counts.revisions ?? 0} čeka pregled` : "Obavijesti"}>
-          <span aria-label="Obavijesti" className="relative inline-flex size-9 items-center justify-center rounded-md hover:bg-muted">
-            <Bell className="size-4" />
+        <Link href="/admin/notifications" title={counts ? `${totalPending} nepročitano · ${counts.pending ?? counts.revisions ?? 0} čeka pregled` : "Obavijesti"}>
+          <span className="relative inline-flex size-9 items-center justify-center rounded-md hover:bg-muted">
+            <Bell className="size-4" aria-hidden />
+            <span className="sr-only">Obavijesti</span>
             {totalPending > 0 && (
               <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-destructive-foreground">
-                {totalPending > 99 ? "99+" : totalPending}
+                {badgeText}
               </span>
             )}
           </span>
@@ -75,11 +77,11 @@ export function AdminTopbar({ user, menuOpen, onOpenMenu, menuButtonRef }: { use
         )}
 
         <Button variant="ghost" size="icon" aria-label="Postavke kolačića" title="Postavke kolačića" onClick={openConsentPreferences}>
-          <Cookie className="size-4" />
+          <Cookie className="size-4" aria-hidden />
         </Button>
 
         <Button variant="ghost" size="icon" aria-label="Odjava" onClick={logout}>
-          <LogOut className="size-4" />
+          <LogOut className="size-4" aria-hidden />
         </Button>
       </div>
     </header>

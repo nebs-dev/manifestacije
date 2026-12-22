@@ -20,6 +20,7 @@ function PasswordInput({ name, placeholder, required, autoComplete }: { name: st
         name={name}
         type={show ? "text" : "password"}
         placeholder={placeholder}
+        aria-label={placeholder}
         required={required}
         autoComplete={autoComplete}
         className="pr-10"
@@ -28,9 +29,10 @@ function PasswordInput({ name, placeholder, required, autoComplete }: { name: st
         type="button"
         onClick={() => setShow(!show)}
         className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-        tabIndex={-1}
+        aria-label={show ? "Sakrij lozinku" : "Prikaži lozinku"}
+        aria-pressed={show}
       >
-        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        {show ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
       </button>
     </div>
   )
@@ -92,7 +94,7 @@ export default function LoginPage() {
       </CardHeader>
       <CardContent>
         <form id="organizer-login-form" onSubmit={submit} className="flex flex-col gap-3">
-          <Input name="email" type="email" placeholder="Email" required autoComplete="email" />
+          <Input name="email" type="email" placeholder="Email" aria-label="Email" required autoComplete="email" />
           <PasswordInput name="password" placeholder="Lozinka" required autoComplete="current-password" />
           {notice && !error && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -110,7 +112,7 @@ export default function LoginPage() {
           </Link>
           <p className="text-center text-sm text-muted-foreground">
             Nemate račun?{" "}
-            <Link href="/organizer/register" className="text-primary hover:underline">Registrirajte se</Link>
+            <Link href="/organizer/register" className="text-primary underline">Registrirajte se</Link>
           </p>
         </form>
         <AuthHelp />

@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
+import { ChevronDown } from "lucide-react"
 import { authedFetch } from "@/lib/admin/api"
 import { eventFilterParams, type EventFilters } from "@/lib/admin/event-filters"
 
@@ -13,6 +14,12 @@ export function EventCreatorReport({ filters, onChange }: { filters: EventFilter
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [retry, setRetry] = useState(0)
+  // Below 640 px the author/date filters sit behind a "Filtri" disclosure so the
+  // search field and the first rows are not pushed two screens down (UX-006).
+  // From 640 px up the panel is always visible and the button is not rendered.
+  const [open, setOpen] = useState(false)
+  const panelId = useId()
+  const activeCount = [filters.createdByUserId, filters.createdFrom, filters.createdTo].filter(Boolean).length
   const params = eventFilterParams({ ...filters, createdByUserId: "" }).toString()
   useEffect(() => {
     const controller = new AbortController()
@@ -25,11 +32,17 @@ export function EventCreatorReport({ filters, onChange }: { filters: EventFilter
     return () => controller.abort()
   }, [params, retry])
   const change = (patch: Partial<EventFilters>) => onChange({ ...filters, ...patch })
-  return <section aria-label="Autori i razdoblje unosa" className="mb-4 space-y-3 rounded-lg border p-4">
+  return <section aria-label="Autori i razdoblje unosa" className="mb-4 space-y-3 rounded-lg border p-3 sm:p-4">
+    <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(value => !value)}
+      className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md text-sm font-medium sm:hidden">
+      <span>Filtri{activeCount > 0 ? ` (aktivno: ${activeCount})` : ""}</span>
+      <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+    </button>
     {filters.organizerId && <div className="flex flex-wrap items-center gap-2 text-sm">
       <span>Povezani organizator: <strong>{report?.organizer?.id === Number(filters.organizerId) ? report.organizer.name : `#${filters.organizerId}`}</strong></span>
       <button type="button" className="underline" onClick={() => change({ organizerId: "" })}>Ukloni filtar organizatora</button>
     </div>}
+    <div id={panelId} className={`space-y-3 ${open ? "block" : "hidden"} sm:block`}>
     <div className="grid gap-3 sm:grid-cols-3">
       <label className="space-y-1 text-sm">Dodao
         <select aria-label="Dodao" className="block h-9 w-full rounded-md border bg-background px-2" value={filters.createdByUserId || ""} onChange={e => change({ createdByUserId: e.target.value })}>
@@ -60,5 +73,6 @@ export function EventCreatorReport({ filters, onChange }: { filters: EventFilter
         </tr>)}<tr className="border-t"><td className="p-2">Nepoznato</td><td className="p-2">—</td><td className="p-2">{report.unknownCount}</td><td className="p-2"><button type="button" className="underline" onClick={() => change({ createdByUserId: "unknown" })}>Prikaži unose</button></td></tr></tbody>
       </table></div>
     </details>}
+    </div>
   </section>
 }
