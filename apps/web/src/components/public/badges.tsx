@@ -56,8 +56,10 @@ export function PriceBadge({
     <span
       title={clamp ? label : undefined}
       className={cn(
-        clamp && "block max-w-full truncate",
         free === false ? "inline-flex items-center rounded-full bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground" : "inline-flex items-center rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground",
+        // After the base classes, so `block` replaces `inline-flex`: an
+        // ellipsis needs a block box, a flex container never shows one.
+        clamp && "block max-w-full truncate",
         className,
       )}
     >

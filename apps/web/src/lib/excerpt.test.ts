@@ -44,4 +44,12 @@ describe("plainExcerpt", () => {
     expect(out.endsWith("…")).toBe(true)
     expect(out).not.toMatch(/\uFFFD|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
   })
+
+  it("summarises a very long description from its start only", () => {
+    const long = "Uvod u program. " + "*a ".repeat(20000) + "KRAJ"
+    const out = plainExcerpt(long)
+    expect(out.startsWith("Uvod u program.")).toBe(true)
+    expect(out).not.toContain("KRAJ")
+    expect(Array.from(out).length).toBeLessThanOrEqual(220)
+  })
 })

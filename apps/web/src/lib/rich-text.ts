@@ -112,6 +112,8 @@ export function richTextToPlain(source: string | null | undefined): string {
   }).join("\n\n")
 }
 
+const SUMMARY_INPUT_LIMIT = 4000
+
 /**
  * Single-line plain-text summary for cards, rails, meta descriptions and JSON-LD.
  *
@@ -124,8 +126,12 @@ export function richTextToPlain(source: string | null | undefined): string {
  */
 export function richTextSummary(source: string | null | undefined, max = 300): string {
   if (!source) return ""
+  // A summary needs only the start of the text, and the cleanup regexes below
+  // scan per position: bounding the input keeps a pathological description
+  // (tens of thousands of stray markers) from costing real CPU on a request.
+  const head = source.length > SUMMARY_INPUT_LIMIT ? source.slice(0, SUMMARY_INPUT_LIMIT) : source
   let text = richTextToPlain(
-    source
+    head
       // images and links (also unsafe or oddly nested URLs) -> their text
       .replace(/!\[([^\]\n]*)\]\((?:[^()\s]|\([^)\s]*\))*\)/g, "$1")
       .replace(/\[([^\]\n]+)\]\((?:[^()\s]|\([^)\s]*\))*\)/g, "$1"),

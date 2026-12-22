@@ -57,8 +57,10 @@ export function EventCard({ event, className, displayDate, priorityImage, imageS
         <div className="absolute left-4 top-4">
           <DateBadge date={dateForCard.date} size="md" />
         </div>
-        <div className="absolute right-4 top-4">
-          {ended && <span className="rounded-full bg-ink/80 px-3 py-1 text-xs font-semibold text-ink-foreground backdrop-blur">Završeno</span>}
+        <div className="absolute right-4 top-4 max-w-[60%]">
+          {ended
+            ? <span className="rounded-full bg-ink/80 px-3 py-1 text-xs font-semibold text-ink-foreground backdrop-blur">Završeno</span>
+            : <PriceBadge free={event.free} price={event.price} clamp />}
         </div>
       </div>
 
@@ -72,11 +74,6 @@ export function EventCard({ event, className, displayDate, priorityImage, imageS
               <span aria-hidden>·</span>
               <span className="shrink-0">{eventTimeLabel(event)}</span>
             </>
-          )}
-          {!ended && (
-            <div className="ml-auto min-w-0 max-w-[60%]">
-              <PriceBadge free={event.free} price={event.price} clamp />
-            </div>
           )}
         </div>
 

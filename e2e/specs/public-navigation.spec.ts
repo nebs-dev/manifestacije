@@ -96,6 +96,9 @@ test("@mobile event cards: plain excerpt, two chips + counter, price clear of th
       );
       expect(overlap, "the price pill covers the date badge").toBe(false);
       expect(priceBox!.x + priceBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 1);
+      // The long text is cut with an ellipsis, not wrapped or spilling out.
+      const priceStyle = await price.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, ellipsis: getComputedStyle(el).textOverflow }));
+      expect(priceStyle).toEqual({ cut: true, ellipsis: "ellipsis" });
 
       // Nothing scrolls sideways and the card stays inside the viewport.
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
