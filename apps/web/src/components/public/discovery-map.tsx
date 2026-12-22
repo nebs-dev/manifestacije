@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { MapContainer, TileLayer, Marker, Popup, useMap, useMapEvents } from "react-leaflet"
 import L from "leaflet"
 import {
@@ -10,6 +10,8 @@ import {
 import { coordsFor, priceLabel, regionName, type CroEvent } from "@/lib/data"
 import { PrefetchEventLink } from "./prefetch-event-link"
 import { cartoBasemapUrl } from "@/lib/carto-basemap"
+import { initialTileState, tileReducer, TILE_TIMEOUT_MS } from "@/lib/tile-status"
+import { MapTileNotice } from "./map-tile-status"
 
 const tileUrl = cartoBasemapUrl(process.env.NEXT_PUBLIC_CARTO_BASEMAP_KEY)
 if (!tileUrl) {
@@ -95,23 +97,40 @@ export default function DiscoveryMap({
 }) {
   const selectedEvent = useMemo(() => events.find((e) => e.slug === selected), [events, selected])
 
+  const [tiles, dispatchTile] = useReducer(tileReducer, Boolean(tileUrl), initialTileState)
+  // A hung connection fires no tile event at all: report it after a while.
+  useEffect(() => {
+    if (tiles.phase !== "loading") return
+    const timer = setTimeout(() => dispatchTile("timeout"), TILE_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  }, [tiles.phase])
+
   return (
-    <MapContainer
-      bounds={CROATIA_BOUNDS}
-      maxZoom={MAP_MAX_ZOOM}
-      scrollWheelZoom
-      className="h-full w-full"
-      style={{ background: "oklch(0.94 0.01 83)" }}
-    >
-      {tileUrl && <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        url={tileUrl}
-      />}
-      <FlyTo event={selectedEvent} />
-      <CityView center={cityCenter} />
-      <FitToEvents events={events} cityActive={Boolean(cityCenter)} />
-      <ClusteredMarkers events={events} selected={selected} onSelect={onSelect} />
-    </MapContainer>
+    <div className="relative h-full w-full">
+      <MapContainer
+        bounds={CROATIA_BOUNDS}
+        maxZoom={MAP_MAX_ZOOM}
+        scrollWheelZoom
+        className="h-full w-full"
+        style={{ background: "oklch(0.94 0.01 83)" }}
+      >
+        {tileUrl && <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          url={tileUrl}
+          eventHandlers={{
+            loading: () => dispatchTile("loading"),
+            tileload: () => dispatchTile("tileload"),
+            tileerror: () => dispatchTile("tileerror"),
+            load: () => dispatchTile("load"),
+          }}
+        />}
+        <FlyTo event={selectedEvent} />
+        <CityView center={cityCenter} />
+        <FitToEvents events={events} cityActive={Boolean(cityCenter)} />
+        <ClusteredMarkers events={events} selected={selected} onSelect={onSelect} />
+      </MapContainer>
+      <MapTileNotice phase={tiles.phase} />
+    </div>
   )
 }
 

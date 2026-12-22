@@ -34,15 +34,31 @@ test("the header search stays on the other public pages", async ({ page }) => {
   }
 });
 
-test("@mobile on a phone /eventi keeps search in the menu and in the filter drawer", async ({ page }) => {
+test("@mobile on a phone /eventi shows the search above the results, with no drawer to open", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/eventi");
+  await page.goto("/eventi?kada=ovaj-mjesec");
   await expect(page.getByRole("heading", { name: "Sva događanja" })).toBeVisible();
 
+  // One visible search, on the first screen; the filters stay behind "Filtri".
+  const search = page.getByRole("searchbox", { name: "Pretraži naziv, grad ili lokaciju" });
+  await expect(page.getByRole("searchbox")).toHaveCount(1);
+  await expect(search).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Filtri" })).toBeVisible();
+
+  await search.fill("jazz");
+  await search.press("Enter");
+  await expect(page).toHaveURL(/[?&]q=jazz/);
+  await expect(page).toHaveURL(/[?&]kada=ovaj-mjesec/);
+
+  // The drawer holds the other filters, not a second search.
+  await page.getByRole("button", { name: "Filtri" }).click();
+  await expect(page.getByRole("button", { name: "Prikaži rezultate" })).toBeVisible();
+  await expect(page.getByRole("searchbox")).toHaveCount(1);
+});
+
+test("@mobile the menu keeps its search on /eventi", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/eventi");
   await page.getByRole("button", { name: "Izbornik" }).click();
   await expect(page.getByRole("textbox", { name: "Pretraži događaje" })).toBeVisible();
-  await page.getByRole("button", { name: "Izbornik" }).click();
-
-  await page.getByRole("button", { name: "Filtri" }).click();
-  await expect(page.getByRole("searchbox", { name: "Pretraži naziv, grad ili lokaciju" })).toBeVisible();
 });

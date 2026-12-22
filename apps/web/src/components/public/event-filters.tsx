@@ -21,34 +21,18 @@ const toggles = [
   { key: "besplatno", label: "Besplatno" },
 ]
 
-export function EventFilters({
-  categories: fetchedCategories,
-  categoryCounts,
-}: {
-  categories?: PublicCategory[]
-  categoryCounts?: Record<string, number>
-}) {
+/**
+ * Applies one filter change to the URL. Whatever is typed in the search box is
+ * committed with it, so clearing the box and then clicking a category cannot
+ * leave a stale q= behind. Shared by the filter list and the phone search.
+ */
+function useFilterUpdate(q: string) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
-  const [q, setQ] = useState(params.get("q") ?? "")
-
-  // Fall back to static lists if nothing fetched yet
-  const allCategories = fetchedCategories?.length
-    ? fetchedCategories
-    : staticCategories.map((c) => ({ id: 0, slug: c.slug, name: categoryName(c.slug), sortOrder: 0 }))
-
-  useEffect(() => {
-    setQ(params.get("q") ?? "")
-  }, [params])
-
-  const update = useCallback(
+  return useCallback(
     (key: string, value: string | null) => {
       const next = normalizeDiscoveryParams(new URLSearchParams(params.toString()))
-      // Any filter change also commits whatever is currently typed in the
-      // search box — otherwise clearing it without pressing Enter left a
-      // stale q= behind the next time a different filter (e.g. category)
-      // was clicked, silently narrowing results by the old search term too.
       if (q) next.set("q", q)
       else next.delete("q")
       const changed = changeDiscoveryFilter(next, key, value)
@@ -58,6 +42,71 @@ export function EventFilters({
     },
     [params, pathname, router, q],
   )
+}
+
+/** The search text typed in the box, starting from (and following) the URL's q. */
+function useSearchText() {
+  const params = useSearchParams()
+  const [q, setQ] = useState(params.get("q") ?? "")
+  useEffect(() => {
+    setQ(params.get("q") ?? "")
+  }, [params])
+  return [q, setQ] as const
+}
+
+const SEARCH_LABEL = "Pretraži naziv, grad ili lokaciju"
+
+function SearchInput({ q, setQ, className }: { q: string; setQ: (value: string) => void; className?: string }) {
+  return (
+    <>
+      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+      <input
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        type="search"
+        placeholder="Pretraži naziv, grad ili lokaciju…"
+        aria-label={SEARCH_LABEL}
+        className={className}
+      />
+    </>
+  )
+}
+
+const SEARCH_INPUT_CLASS = "w-full rounded-full border border-input bg-card py-2.5 pl-10 pr-4 text-sm pointer-coarse:min-h-11 outline-none ring-ring/40 transition focus:ring-2"
+
+/**
+ * The search on its own, for a phone's /eventi: a full-width input above the
+ * results, so it needs no drawer. It searches exactly like the filter list's
+ * box does (same URL state, same analytics), with the other filters kept.
+ */
+export function EventSearchBox({ id = "events-page-search-form" }: { id?: string }) {
+  const [q, setQ] = useSearchText()
+  const update = useFilterUpdate(q)
+  return (
+    <form id={id} role="search" onSubmit={(e) => { e.preventDefault(); update("q", q || null) }} className="relative">
+      <SearchInput q={q} setQ={setQ} className={cn(SEARCH_INPUT_CLASS, "py-3 pointer-coarse:min-h-12")} />
+    </form>
+  )
+}
+
+export function EventFilters({
+  categories: fetchedCategories,
+  categoryCounts,
+  hideSearch = false,
+}: {
+  categories?: PublicCategory[]
+  categoryCounts?: Record<string, number>
+  /** Leave the search out, where the page already shows it (a phone's /eventi drawer). */
+  hideSearch?: boolean
+}) {
+  const params = useSearchParams()
+  const [q, setQ] = useSearchText()
+  const update = useFilterUpdate(q)
+
+  // Fall back to static lists if nothing fetched yet
+  const allCategories = fetchedCategories?.length
+    ? fetchedCategories
+    : staticCategories.map((c) => ({ id: 0, slug: c.slug, name: categoryName(c.slug), sortOrder: 0 }))
 
   const onSearch = (e: React.FormEvent) => {
     e.preventDefault()
@@ -72,17 +121,11 @@ export function EventFilters({
 
   return (
     <div className="flex flex-col gap-7">
-      <form id="event-filters-search-form" onSubmit={onSearch} className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          type="search"
-          placeholder="Pretraži naziv, grad ili lokaciju…"
-          aria-label="Pretraži naziv, grad ili lokaciju"
-          className="w-full rounded-full border border-input bg-card py-2.5 pl-10 pr-4 text-sm pointer-coarse:min-h-11 outline-none ring-ring/40 transition focus:ring-2"
-        />
-      </form>
+      {!hideSearch && (
+        <form id="event-filters-search-form" onSubmit={onSearch} className="relative">
+          <SearchInput q={q} setQ={setQ} className={SEARCH_INPUT_CLASS} />
+        </form>
+      )}
 
       <FilterGroup label="Kada">
         <div className="flex flex-wrap gap-2">
