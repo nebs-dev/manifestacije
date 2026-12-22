@@ -81,6 +81,7 @@ const ID = {
 
 /** Existing API messages that name a field (see EventsService / AdminService). */
 const SERVER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/naziv događaja/i, ID.title],
   [/Lokacija nije mapirana|Unknown cityId/, ID.location],
   [/[Ss]lug/, ID.slug],
   [/Unknown organizerId/, ID.organizer],
@@ -133,7 +134,7 @@ export function EventEditForm({
   const { errors, show, clear } = useFieldErrors()
   const submitting = useRef(false)
   const { dirty, markClean } = useDirtyTracker({ form, scheduleRows, image, selectedCategoryIds, location })
-  useUnsavedChangesGuard(dirty)
+  const { release } = useUnsavedChangesGuard(dirty)
   const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
   const E = (id: string) => errors[id] ? <FieldError id={errorIdFor(id)}>{errors[id]}</FieldError> : null
 
@@ -226,6 +227,9 @@ export function EventEditForm({
       })
       if (res.ok) {
         markClean()
+        // The guard's extra history entry goes first, so once the editor
+        // sees the confirmation, Back leaves the page in one press.
+        await release()
         if (!options?.silent) toast.success("Promjene spremljene", { description: form.title })
         onUpdate?.()
         return true

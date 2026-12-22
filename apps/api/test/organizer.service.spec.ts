@@ -429,7 +429,7 @@ describe("OrganizerService createEvent", () => {
     const contacts = contactsMock();
     const service = new OrganizerService(withTx(prisma) as never, events as never, {} as never, { findCandidates: jest.fn().mockResolvedValue([]) } as never, emailMock() as never, contacts as never, { revalidate: jest.fn().mockResolvedValue(true) } as never);
 
-    await service.createEvent(7, {} as never, "organizer@example.hr", 42);
+    await service.createEvent(7, { title: "Koncert" } as never, "organizer@example.hr", 42);
 
     expect(contacts.syncEventSubmitter).toHaveBeenCalledWith("organizer@example.hr", "EVENT_SUBMISSION", organizer, 42);
   });
@@ -445,7 +445,7 @@ describe("OrganizerService notification email triggers", () => {
   }
   it("sends one trusted publication notice to admin and one confirmation to the authenticated organizer", async () => {
     const { service, email, events } = fixture("TRUSTED");
-    await service.createEvent(7, {} as never, "signed-in@example.test", 42);
+    await service.createEvent(7, { title: "Koncert" } as never, "signed-in@example.test", 42);
     expect(events.createFromDto).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ status: "PUBLISHED", createdByUserId: 42 }));
     expect(email.sendAdminAutoPublished).toHaveBeenCalledTimes(1);
     expect(email.sendAdminAutoPublished).toHaveBeenCalledWith(expect.objectContaining({ title: event.title, adminEventUrl: "https://manifestacije.hr/admin/events/51", publicEventUrl: "https://manifestacije.hr/eventi/novi-dogadaj" }), 51);
@@ -455,13 +455,13 @@ describe("OrganizerService notification email triggers", () => {
   });
   it("preserves the pending-submission email without sending a publication email", async () => {
     const { service, email } = fixture("VERIFIED");
-    await service.createEvent(7, {} as never, "signed-in@example.test", 42);
+    await service.createEvent(7, { title: "Koncert" } as never, "signed-in@example.test", 42);
     expect(email.sendAdminNewSubmission).toHaveBeenCalledTimes(1); expect(email.sendAdminAutoPublished).not.toHaveBeenCalled();
     expect(email.sendEventSubmitted).toHaveBeenCalledTimes(1); expect(email.sendEventPublished).not.toHaveBeenCalled();
   });
   it("never emails scraped or unclaimed profile addresses", async () => {
     const { service, email } = fixture("TRUSTED");
-    await service.createEvent(7, {} as never, undefined, 42);
+    await service.createEvent(7, { title: "Koncert" } as never, undefined, 42);
     expect(email.sendEventPublished).not.toHaveBeenCalled(); expect(email.sendEventSubmitted).not.toHaveBeenCalled();
     expect(email.sendAdminAutoPublished).toHaveBeenCalledTimes(1);
   });
@@ -471,7 +471,7 @@ describe("OrganizerService notification email triggers", () => {
     const held = () => new Promise<void>((resolve) => pending.push(resolve));
     email.sendEventSubmitted.mockImplementation(held);
     email.sendAdminNewSubmission.mockImplementation(held);
-    const saving = service.createEvent(7, {} as never, "signed-in@example.test", 42);
+    const saving = service.createEvent(7, { title: "Koncert" } as never, "signed-in@example.test", 42);
     await new Promise((resolve) => setImmediate(resolve));
     // Each send is a provider round-trip; awaiting them in turn added one to every submission.
     expect(email.sendEventSubmitted).toHaveBeenCalledTimes(1);
@@ -482,11 +482,11 @@ describe("OrganizerService notification email triggers", () => {
   it("still notifies the admin when the organizer's email fails", async () => {
     const { service, email } = fixture("VERIFIED");
     email.sendEventSubmitted.mockRejectedValue(new Error("Provider unavailable"));
-    await expect(service.createEvent(7, {} as never, "signed-in@example.test", 42)).resolves.toEqual(event);
+    await expect(service.createEvent(7, { title: "Koncert" } as never, "signed-in@example.test", 42)).resolves.toEqual(event);
     expect(email.sendAdminNewSubmission).toHaveBeenCalledTimes(1);
   });
   it("keeps creation successful if the admin email dependency fails", async () => {
     const { service, email } = fixture("TRUSTED"); email.sendAdminAutoPublished.mockRejectedValue(new Error("Provider unavailable"));
-    await expect(service.createEvent(7, {} as never, undefined, 42)).resolves.toEqual(event);
+    await expect(service.createEvent(7, { title: "Koncert" } as never, undefined, 42)).resolves.toEqual(event);
   });
 });
