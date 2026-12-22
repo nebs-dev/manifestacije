@@ -27,7 +27,7 @@ type Offender = { tag: string; name: string; w: number; h: number };
 
 async function undersizedControls(page: Page): Promise<Offender[]> {
   return page.evaluate((min) => {
-    const roots = Array.from(document.querySelectorAll("main, header"));
+    const roots = Array.from(document.querySelectorAll("main, header, [role=dialog]"));
     const selector = [
       "button",
       "a[href]",
@@ -85,8 +85,24 @@ async function expectTouchSized(page: Page, where: string) {
   expect(bad, `${where}: controls under ${MIN}x${MIN}px`).toEqual([]);
 }
 
-test("@mobile admin screens have touch-sized controls", async ({ adminPage: page, adminApi, organizerApi, hasTouch }) => {
-  test.skip(!hasTouch, "Coarse-pointer rule: only the phone projects");
+/** With a mouse the same controls keep their compact desktop size. */
+async function expectCompact(page: Page, names: (string | RegExp)[]) {
+  for (const name of names) {
+    const control = page.getByRole("button", { name }).or(page.getByRole("link", { name })).first();
+    await expect(control).toBeVisible();
+    const box = await control.boundingBox();
+    expect(box?.height, `${String(name)} must stay compact with a mouse`).toBeLessThan(MIN);
+  }
+}
+
+test("@mobile admin screens have touch-sized controls on a touch screen, compact ones with a mouse", async ({ adminPage: page, adminApi, organizerApi, hasTouch }) => {
+  if (!hasTouch) {
+    await page.goto("/admin/events");
+    await expect(page.getByRole("heading", { name: "Događaji", exact: true })).toBeVisible();
+    // An icon button, a small outline button and a default button.
+    await expectCompact(page, ["Odjava", /Kolone/, "Novi događaj"]);
+    return;
+  }
   const title = unique("E2E dodir admin");
   await createPendingOrganizerEvent(organizerApi, adminApi, title, futureDate(28));
 
@@ -97,12 +113,24 @@ test("@mobile admin screens have touch-sized controls", async ({ adminPage: page
   await expect(page.getByText(title).first()).toBeVisible();
   await expectTouchSized(page, "/admin/events");
 
+  // A source row, so the sources table has row controls to measure. Plain
+  // text without the AI parser: no model call.
+  const source = await adminApi.post("/api/admin/event-sources/manual-email", { data: { rawText: `${title} 12.1. u 19 h, Osijek`, useLlm: false } });
+  expect(source.ok(), await source.text()).toBeTruthy();
+
   for (const path of ["/admin/events/pending", "/admin/sources", "/admin/notifications"]) {
     await page.goto(path);
     await expect(page.getByRole("button", { name: "Otvori izbornik" })).toBeVisible();
     await expect(page.locator("main h1").first()).toBeVisible();
+    if (path === "/admin/sources") await expect(page.getByRole("checkbox", { name: /^Odaberi izvor / }).first()).toBeVisible();
     await expectTouchSized(page, path);
   }
+
+  // The navigation drawer.
+  await page.getByRole("button", { name: "Otvori izbornik" }).click();
+  await expect(page.getByRole("dialog", { name: "Administracijski izbornik" })).toBeVisible();
+  await expectTouchSized(page, "admin navigation drawer");
+  await page.keyboard.press("Escape");
 
   await page.goto("/admin/events/new");
   await expect(page.getByRole("button", { name: "Otvori izbornik" })).toBeVisible();
@@ -110,8 +138,12 @@ test("@mobile admin screens have touch-sized controls", async ({ adminPage: page
   await expectTouchSized(page, "/admin/events/new");
 });
 
-test("@mobile organizer screens have touch-sized controls", async ({ organizerPage: page, organizerApi, adminApi, hasTouch }) => {
-  test.skip(!hasTouch, "Coarse-pointer rule: only the phone projects");
+test("@mobile organizer screens have touch-sized controls on a touch screen, compact ones with a mouse", async ({ organizerPage: page, organizerApi, adminApi, hasTouch }) => {
+  if (!hasTouch) {
+    await page.goto("/organizer/events/new");
+    await expectCompact(page, ["Pošalji na pregled", "Odustani"]);
+    return;
+  }
   const title = unique("E2E dodir organizator");
   await createPendingOrganizerEvent(organizerApi, adminApi, title, futureDate(29));
 
@@ -122,13 +154,4 @@ test("@mobile organizer screens have touch-sized controls", async ({ organizerPa
   await page.goto("/organizer/events/new");
   await expect(page.locator("main input").first()).toBeVisible();
   await expectTouchSized(page, "/organizer/events/new");
-});
-
-test("an admin icon button keeps its compact size with a mouse", async ({ adminPage: page, isMobile }) => {
-  test.skip(isMobile, "Density is only pinned for the fine-pointer desktop project");
-  await page.goto("/admin/events");
-  const bell = page.getByRole("button", { name: "Odjava" });
-  await expect(bell).toBeVisible();
-  const box = await bell.boundingBox();
-  expect(box?.height, "desktop icon buttons must stay compact").toBeLessThan(MIN);
 });

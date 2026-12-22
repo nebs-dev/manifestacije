@@ -4,7 +4,8 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useOrganizerAuth } from "@/hooks/use-organizer-auth"
 import { SESSION_UNAVAILABLE_MESSAGE } from "@/lib/session-check"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { CalendarPlus, List, LogOut, Link2, Cookie } from "lucide-react"
 import { openConsentPreferences } from "@/lib/consent"
 
@@ -55,10 +56,12 @@ export function OrganizerShell({ children }: { children: React.ReactNode }) {
               { href: "/organizer/events/new", label: "Dodaj događaj", icon: <CalendarPlus className="size-4" aria-hidden /> },
               { href: "/organizer/submit-link", label: "Pošalji link", icon: <Link2 className="size-4" aria-hidden /> },
             ].map((item) => (
-              <Button key={item.href} variant="ghost" size="sm" className="gap-1.5" nativeButton={false}
-                render={<Link href={item.href} aria-current={pathname === item.href ? "page" : undefined} />}>
+              // A plain link styled as a button: Base UI's Button rendered as a
+              // link announces it as a button, and these are navigation.
+              <Link key={item.href} href={item.href} aria-current={pathname === item.href ? "page" : undefined}
+                className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "gap-1.5")}>
                 {item.icon}{item.label}
-              </Button>
+              </Link>
             ))}
           </nav>
         </div>
