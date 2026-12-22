@@ -80,7 +80,12 @@ export default function DiscoveryMap({
           key={e.slug}
           position={coordsFor(e)}
           icon={markerIcon(e.slug === selected)}
-          eventHandlers={{ click: () => onSelect(e.slug) }}
+          eventHandlers={{
+            click: () => onSelect(e.slug),
+            // Leaflet gives a keyboard-focusable marker role="button" but no
+            // name; the event's title is the name (UX-005, aria-command-name).
+            add: (added) => (added.target as L.Marker).getElement()?.setAttribute("aria-label", e.title),
+          }}
         >
           <Popup>
             <span className="block font-semibold leading-tight">{e.title}</span>

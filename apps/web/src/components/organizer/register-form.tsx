@@ -19,6 +19,7 @@ function PasswordInput({ name, placeholder, required, autoComplete }: { name: st
         name={name}
         type={show ? "text" : "password"}
         placeholder={placeholder}
+        aria-label={placeholder}
         required={required}
         autoComplete={autoComplete}
         className="pr-10"
@@ -27,9 +28,10 @@ function PasswordInput({ name, placeholder, required, autoComplete }: { name: st
         type="button"
         onClick={() => setShow(!show)}
         className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
-        tabIndex={-1}
+        aria-label={show ? "Sakrij lozinku" : "Prikaži lozinku"}
+        aria-pressed={show}
       >
-        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        {show ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
       </button>
     </div>
   )
@@ -82,18 +84,18 @@ export function RegisterForm({ initialEmail = "" }: { initialEmail?: string }) {
       </CardHeader>
       <CardContent>
         <form id="organizer-register-form" onSubmit={submit} className="flex flex-col gap-3">
-          <Input name="name" placeholder="Vaše ime i prezime" required />
-          <Input name="organizerName" placeholder="Naziv organizatora / udruge" required />
-          <Input name="email" type="email" placeholder="Email" required autoComplete="email" defaultValue={initialEmail} />
+          <Input name="name" placeholder="Vaše ime i prezime" aria-label="Vaše ime i prezime" required />
+          <Input name="organizerName" placeholder="Naziv organizatora / udruge" aria-label="Naziv organizatora / udruge" required />
+          <Input name="email" type="email" placeholder="Email" aria-label="Email" required autoComplete="email" defaultValue={initialEmail} />
           <PasswordInput name="password" placeholder="Lozinka (min 8 znakova)" required autoComplete="new-password" />
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <Button type="submit" disabled={loading}>{loading ? "Registracija…" : "Registriraj se"}</Button>
           <p className="text-center text-sm text-muted-foreground">
             Već imate račun?{" "}
-            <Link href="/organizer/login" className="text-primary hover:underline">Prijavite se</Link>
+            <Link href="/organizer/login" className="text-primary underline">Prijavite se</Link>
           </p>
           <Link href="/forgot-password" className="text-center text-sm text-primary hover:underline">Zaboravili ste lozinku?</Link>
-          <p className="text-xs leading-relaxed text-muted-foreground/70">
+          <p className="text-xs leading-relaxed text-muted-foreground">
             Registracijom na manifestacije.hr stvarate korisnički račun koji vam omogućuje unos, uređivanje i upravljanje događajima na platformi. Podatke koje unesete koristimo isključivo za rad platforme, komunikaciju vezanu uz vaše događaje, moderaciju sadržaja, sigurnost korisničkog računa i poboljšanje usluge. Vaše podatke ne prodajemo trećim stranama. Marketinške obavijesti i newsletter šaljemo samo ako za to date posebnu privolu, koju u svakom trenutku možete povući.
           </p>
         </form>

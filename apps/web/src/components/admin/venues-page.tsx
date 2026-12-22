@@ -123,7 +123,9 @@ export function VenuesPage() {
           <Button type="button" size="sm" variant="outline" onClick={() => void load(search)} disabled={loading}>Pretraži</Button>
         </div>
         {error && <p role="alert" className="text-destructive">{error}</p>}
-        <div className="overflow-x-auto rounded-lg border border-border">
+        {/* Scrolls sideways on a phone and holds nothing focusable, so keyboard users
+            need the region itself in the tab order (axe: scrollable-region-focusable). */}
+        <div className="overflow-x-auto rounded-lg border border-border" role="region" aria-label="Popis mjesta" tabIndex={0}>
           <table className="w-full text-sm">
             <thead className="bg-muted/50">
               <tr>

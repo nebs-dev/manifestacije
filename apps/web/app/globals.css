@@ -16,6 +16,8 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-text: var(--destructive-text);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -69,6 +71,10 @@
   --accent: oklch(0.79 0.135 67);
   --accent-foreground: oklch(0.27 0.05 56);
   --destructive: oklch(0.577 0.245 27.325);
+  /* white on the destructive red: 4.8:1 (the bell badge uses it) */
+  --destructive-foreground: oklch(0.985 0 0);
+  /* the destructive red darkened for text on its own 10-15 % tint (>= 4.5:1) */
+  --destructive-text: oklch(0.5 0.22 27);
   --border: oklch(0.9 0.012 83);
   --input: oklch(0.9 0.012 83);
   --ring: oklch(0.38 0.088 256);
@@ -77,9 +83,9 @@
   --ink-foreground: oklch(0.96 0.01 85);
   --ink-muted: oklch(0.72 0.02 260);
   --ink-card: oklch(0.26 0.028 262);
-  --success: oklch(0.52 0.13 150);
+  --success: oklch(0.46 0.12 150);
   --success-foreground: oklch(0.98 0.01 150);
-  --warning: oklch(0.62 0.13 70);
+  --warning: oklch(0.5 0.12 70);
   --warning-foreground: oklch(0.25 0.05 70);
   --info: oklch(0.52 0.12 250);
   --info-foreground: oklch(0.98 0.01 250);

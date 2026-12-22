@@ -506,7 +506,7 @@ function Chart({ bars, compact, onPick }: {
               className="w-full cursor-pointer rounded-t bg-primary/70 hover:bg-primary"
               style={{ height: `${barHeight(bar.value, max)}%` }} />
           ) : (
-            <div title={bar.title} aria-label={bar.title} className="w-full rounded-t bg-primary/70"
+            <div title={bar.title} role="img" aria-label={bar.title} className="w-full rounded-t bg-primary/70"
               style={{ height: `${barHeight(bar.value, max)}%` }} />
           )}
           <span className="truncate text-[10px] text-muted-foreground">{bar.label}</span>

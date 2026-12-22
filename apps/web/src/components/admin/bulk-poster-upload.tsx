@@ -132,6 +132,8 @@ export function BulkPosterUpload() {
         <input
           ref={inputRef}
           id="bulk-posters"
+          aria-label="Odaberi plakate za obradu"
+          tabIndex={-1}
           type="file"
           multiple
           accept={ACCEPTED.join(",")}
@@ -139,10 +141,10 @@ export function BulkPosterUpload() {
           onChange={event => { addFiles(event.target.files); event.target.value = "" }}
         />
         <Button type="button" variant="outline" onClick={() => inputRef.current?.click()} disabled={running || items.length >= MAX_POSTERS}>
-          <Upload className="size-4" /> Odaberi plakate
+          <Upload className="size-4" aria-hidden /> Odaberi plakate
         </Button>
         <Button type="button" onClick={() => processAll()} disabled={running || !items.some(item => item.status !== "done")}>
-          {running && <Loader2 className="size-4 animate-spin" />} Obradi sve
+          {running && <Loader2 className="size-4 animate-spin" aria-hidden />} Obradi sve
         </Button>
         {running && (
           <Button type="button" variant="outline" onClick={() => { stopRef.current = true; toast.info("Zaustavljanje nakon trenutnih plakata.") }}>
@@ -198,7 +200,7 @@ export function BulkPosterUpload() {
                     URL.revokeObjectURL(item.previewUrl)
                     return current.filter(other => other.id !== item.id)
                   })}>
-                  <X className="size-4" />
+                  <X className="size-4" aria-hidden />
                 </button>
               )}
             </div>

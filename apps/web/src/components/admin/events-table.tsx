@@ -153,9 +153,11 @@ export function InlinePricingCell({ value, title, onSave }: {
 // Inline datetime-local cell: click to edit, blur/Enter to save, Escape to cancel.
 function InlineDateCell({
   value,
+  label,
   onSave,
 }: {
   value: string | null
+  label: string
   onSave: (iso: string | null) => Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
@@ -167,6 +169,7 @@ function InlineDateCell({
       <button
         type="button"
         onClick={() => { setDraft(toLocalInput(value)); setEditing(true) }}
+        aria-label={`${label}: ${formatDateTime(value)}. Uredi`}
         className="cursor-pointer rounded px-1 py-0.5 text-left text-sm hover:bg-muted"
       >
         {formatDateTime(value)}
@@ -187,6 +190,7 @@ function InlineDateCell({
   return (
     <input
       type="datetime-local"
+      aria-label={label}
       autoFocus
       value={draft}
       disabled={saving}
@@ -204,10 +208,12 @@ function InlineDateCell({
 // Inline free-text cell (used for city name): click to edit, blur/Enter to save.
 function InlineTextCell({
   value,
+  label,
   placeholder = "—",
   onSave,
 }: {
   value: string | null
+  label: string
   placeholder?: string
   onSave: (value: string) => Promise<void>
 }) {
@@ -220,6 +226,7 @@ function InlineTextCell({
       <button
         type="button"
         onClick={() => { setDraft(value ?? ""); setEditing(true) }}
+        aria-label={`${label}: ${value || placeholder}. Uredi`}
         className="block w-full cursor-pointer whitespace-nowrap rounded px-1 py-0.5 text-left text-sm hover:bg-muted"
       >
         {value || placeholder}
@@ -242,6 +249,7 @@ function InlineTextCell({
   return (
     <input
       type="text"
+      aria-label={label}
       autoFocus
       value={draft}
       disabled={saving}
@@ -258,9 +266,11 @@ function InlineTextCell({
 
 function InlineStatusCell({
   status,
+  title,
   onSave,
 }: {
   status: EventStatus
+  title: string
   onSave: (status: EventStatus) => Promise<void>
 }) {
   const [saving, setSaving] = useState(false)
@@ -273,7 +283,7 @@ function InlineStatusCell({
         try { await onSave(v as EventStatus) } finally { setSaving(false) }
       }}
     >
-      <SelectTrigger className="h-7 border-transparent bg-transparent px-1 hover:border-input disabled:opacity-100" disabled={saving}>
+      <SelectTrigger aria-label={`Status: ${EVENT_STATUS_OPTIONS.find((o) => o.value === status)?.label ?? status} (${title})`} className="h-7 border-transparent bg-transparent px-1 hover:border-input disabled:opacity-100" disabled={saving}>
         <SelectValue>
           <StatusBadge status={status} />
         </SelectValue>
@@ -682,13 +692,13 @@ export function EventsTable({
       )
     }
     if (column === "startsAt") {
-      return <InlineDateCell value={event.startsAt} onSave={(iso) => patchEvent(event.id, { startsAt: iso })} />
+      return <InlineDateCell value={event.startsAt} label={`Početak: ${event.title}`} onSave={(iso) => patchEvent(event.id, { startsAt: iso })} />
     }
     if (column === "endsAt") {
-      return <InlineDateCell value={event.endsAt} onSave={(iso) => patchEvent(event.id, { endsAt: iso })} />
+      return <InlineDateCell value={event.endsAt} label={`Završetak: ${event.title}`} onSave={(iso) => patchEvent(event.id, { endsAt: iso })} />
     }
     if (column === "city") {
-      return <InlineTextCell value={event.city} onSave={(cityName) => patchEvent(event.id, { cityName })} />
+      return <InlineTextCell value={event.city} label={`Grad: ${event.title}`} onSave={(cityName) => patchEvent(event.id, { cityName })} />
     }
     if (column === "categories") {
       return (
@@ -704,7 +714,7 @@ export function EventsTable({
       return <InlinePricingCell value={event.isFree} title={event.title} onSave={(isFree) => patchEvent(event.id, { isFree })} />
     }
     if (column === "status") {
-      return <InlineStatusCell status={event.status} onSave={(next) => patchEvent(event.id, { status: toApiEventStatus(next) })} />
+      return <InlineStatusCell status={event.status} title={event.title} onSave={(next) => patchEvent(event.id, { status: toApiEventStatus(next) })} />
     }
     if (column === "confidence") {
       return <ConfidenceBadge value={event.confidence} />
@@ -733,7 +743,7 @@ export function EventsTable({
           type="button"
           onClick={() => toggleSort(sortColumn)}
           className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-muted"
-          aria-label={`Sortiraj po datumu ${dateSort === "asc" ? "silazno" : "uzlazno"}`}
+          aria-label={`${EVENT_COLUMNS.find((item) => item.key === column)?.label ?? column}, sortiraj ${dateSort === "asc" ? "silazno" : "uzlazno"}`}
         >
           {EVENT_COLUMNS.find((item) => item.key === column)?.label} <span aria-hidden>{sortArrow(sortColumn)}</span>
         </button>
@@ -750,8 +760,9 @@ export function EventsTable({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
+            aria-label="Pretraži događaje"
             placeholder="Pretraži naziv, grad, kategoriju…"
             value={searchDraft}
             onChange={(e) => setSearchDraft(e.target.value)}
@@ -761,7 +772,7 @@ export function EventsTable({
         <div className="flex items-center gap-1.5">
           <span className="text-sm text-muted-foreground">Sort:</span>
           <Select value={sortBy} onValueChange={(v) => { if (v) onSortByChange(v as EventSortBy) }}>
-            <SelectTrigger className="w-44">
+            <SelectTrigger className="w-44" aria-label="Sortiraj po">
               <SelectValue>{sortBy === "createdAt" ? "Datum dodavanja" : "Datum događaja"}</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -839,7 +850,7 @@ export function EventsTable({
               return (
                 <div key={filter.id} className="flex flex-wrap items-center gap-2">
                   <Select value={filter.field} onValueChange={(v) => { if (v) updateFieldFilter(filter.id, { field: v }) }}>
-                    <SelectTrigger className="w-52">
+                    <SelectTrigger className="w-52" aria-label="Polje filtra">
                       <SelectValue>{EVENT_COLUMNS.find((column) => column.key === filter.field)?.label ?? filter.field}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
@@ -853,7 +864,7 @@ export function EventsTable({
                     </SelectContent>
                   </Select>
                   <Select value={filter.op} onValueChange={(v) => { if (v) updateFieldFilter(filter.id, { op: v }) }}>
-                    <SelectTrigger className="w-32">
+                    <SelectTrigger className="w-32" aria-label="Uvjet filtra">
                       <SelectValue>{ops.find((op) => op.value === filter.op)?.label ?? filter.op}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
@@ -871,7 +882,7 @@ export function EventsTable({
                       label="Filter načina naplate" onChange={value => updateFieldFilter(filter.id, { value: value === null ? "null" : String(value) })} />
                   ) : opNeedsValue && kind === "boolean" ? (
                     <Select value={filter.value || "true"} onValueChange={(v) => { if (v) updateFieldFilter(filter.id, { value: v }) }}>
-                      <SelectTrigger className="w-28">
+                      <SelectTrigger className="w-28" aria-label="Vrijednost filtra">
                         <SelectValue>{filter.value === "false" ? "Ne" : "Da"}</SelectValue>
                       </SelectTrigger>
                       <SelectContent>
@@ -886,12 +897,13 @@ export function EventsTable({
                       type={kind === "date" ? "date" : kind === "number" ? "number" : "text"}
                       value={filter.value}
                       onChange={(e) => updateFieldFilter(filter.id, { value: e.target.value })}
+                      aria-label="Vrijednost filtra"
                       placeholder="Vrijednost"
                       className="w-56"
                     />
                   ) : null}
                   <Button variant="ghost" size="icon-sm" onClick={() => removeFieldFilter(filter.id)} aria-label="Ukloni filter">
-                    <X className="size-4" />
+                    <X className="size-4" aria-hidden />
                   </Button>
                 </div>
               )
@@ -908,7 +920,7 @@ export function EventsTable({
 
           <div className="flex items-center gap-2">
             <Select value={bulkCategoryId} onValueChange={(v) => setBulkCategoryId(v ?? "")}>
-              <SelectTrigger className="h-8 w-44 text-xs">
+              <SelectTrigger className="h-8 w-44 text-xs" aria-label="Kategorija za odabrane događaje">
                 <SelectValue placeholder="Odaberi kategoriju" />
               </SelectTrigger>
               <SelectContent>
@@ -929,7 +941,7 @@ export function EventsTable({
 
           <div className="flex items-center gap-2 border-l border-border pl-3">
             <Select value={bulkStatus} onValueChange={(v) => setBulkStatus(v ?? "")}>
-              <SelectTrigger className="h-8 w-40 text-xs">
+              <SelectTrigger className="h-8 w-40 text-xs" aria-label="Status za odabrane događaje">
                 <SelectValue placeholder="Odaberi status" />
               </SelectTrigger>
               <SelectContent>
@@ -948,6 +960,7 @@ export function EventsTable({
           <div className="flex items-center gap-2 border-l border-border pl-3">
             <Input
               type="number"
+              aria-label="Pomak datuma u danima"
               placeholder="±dani"
               value={bulkShiftDays}
               onChange={(e) => setBulkShiftDays(e.target.value)}
@@ -997,6 +1010,7 @@ export function EventsTable({
                   <input
                     type="checkbox"
                     checked={allSelected}
+                    aria-label="Odaberi sve događaje na stranici"
                     onChange={toggleAll}
                     className="size-4 cursor-pointer rounded border-border accent-primary"
                   />
@@ -1014,6 +1028,7 @@ export function EventsTable({
                     <input
                       type="checkbox"
                       checked={selected.has(e.id)}
+                      aria-label={`Odaberi događaj ${e.title}`}
                       onChange={() => toggle(e.id)}
                       className="size-4 cursor-pointer rounded border-border accent-primary"
                     />
@@ -1031,7 +1046,7 @@ export function EventsTable({
                         <Pencil data-icon="inline-start" />
                         Uredi
                       </Button>
-                      <DeleteButton onDelete={() => deleteEvent(e.id, e.title)} />
+                      <DeleteButton label={`Obriši događaj ${e.title}`} onDelete={() => deleteEvent(e.id, e.title)} />
                     </div>
                   </TableCell>
                 </TableRow>
@@ -1046,7 +1061,7 @@ export function EventsTable({
         </div>
         <div className="flex items-center gap-2">
           <Select value={String(pagination.pageSize)} onValueChange={(v) => { if (v) onPageSizeChange(Number(v)) }}>
-            <SelectTrigger className="w-28">
+            <SelectTrigger className="w-28" aria-label="Broj događaja po stranici">
               <SelectValue>{pagination.pageSize} / str.</SelectValue>
             </SelectTrigger>
             <SelectContent>

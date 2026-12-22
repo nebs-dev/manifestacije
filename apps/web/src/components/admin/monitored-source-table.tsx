@@ -126,22 +126,22 @@ export function MonitoredSourceTable({ sources, onChange }: { sources: Monitored
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={runningId === s.id ? "Provjera u tijeku" : "Provjeri sada"}
+                    aria-label={runningId === s.id ? `Provjera u tijeku: ${s.name}` : `Provjeri sada: ${s.name}`}
                     onClick={() => runNow(s.id, s.name)}
                     disabled={runningId !== null}
                   >
-                    {runningId === s.id ? <Loader2 className="animate-spin" /> : <Play />}
+                    {runningId === s.id ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
                   </Button>
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={s.isActive ? "Pauziraj" : "Nastavi"}
+                    aria-label={s.isActive ? `Pauziraj: ${s.name}` : `Nastavi: ${s.name}`}
                     onClick={() => toggleActive(s)}
                     disabled={togglingId !== null}
                   >
-                    {togglingId === s.id ? <Loader2 className="animate-spin" /> : s.isActive ? <Pause /> : <PlayCircle />}
+                    {togglingId === s.id ? <Loader2 className="animate-spin" aria-hidden /> : s.isActive ? <Pause aria-hidden /> : <PlayCircle aria-hidden />}
                   </Button>
-                  <DeleteButton onDelete={() => deleteSource(s.id, s.name)} />
+                  <DeleteButton label={`Obriši izvor ${s.name}`} onDelete={() => deleteSource(s.id, s.name)} />
                 </div>
               </TableCell>
             </TableRow>

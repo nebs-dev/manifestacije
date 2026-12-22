@@ -66,6 +66,7 @@ function PasswordInput({ value, onChange, placeholder, className, onKeyDown, aut
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        aria-label={placeholder ?? "Lozinka"}
         className={className}
         onKeyDown={onKeyDown}
         autoFocus={autoFocus}
@@ -75,9 +76,10 @@ function PasswordInput({ value, onChange, placeholder, className, onKeyDown, aut
         type="button"
         onClick={() => setShow(!show)}
         className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-        tabIndex={-1}
+        aria-label={show ? "Sakrij lozinku" : "Prikaži lozinku"}
+        aria-pressed={show}
       >
-        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        {show ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
       </button>
     </div>
   )
@@ -131,19 +133,19 @@ function OrgRow({ org, onChanged, onViewed, selected, onToggle }: { org: Organiz
     return (
       <TableRow className="bg-muted/20">
         <TableCell>
-          <input type="checkbox" checked={selected} onChange={onToggle} className="size-4 cursor-pointer rounded border-border accent-primary" />
+          <input type="checkbox" aria-label={`Odaberi organizatora ${org.name}`} checked={selected} onChange={onToggle} className="size-4 cursor-pointer rounded border-border accent-primary" />
         </TableCell>
-        <TableCell><Input value={form.name} onChange={(e) => set("name", e.target.value)} className="h-8" autoFocus /></TableCell>
-        <TableCell><Input value={form.email} onChange={(e) => set("email", e.target.value)} placeholder="email" className="h-8" /></TableCell>
-        <TableCell><Input value={form.websiteUrl} onChange={(e) => set("websiteUrl", e.target.value)} placeholder="https://..." className="h-8" /></TableCell>
-        <TableCell><Input value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+385..." className="h-8" /></TableCell>
+        <TableCell><Input aria-label="Naziv organizatora" value={form.name} onChange={(e) => set("name", e.target.value)} className="h-8" autoFocus /></TableCell>
+        <TableCell><Input aria-label="E-mail organizatora" value={form.email} onChange={(e) => set("email", e.target.value)} placeholder="email" className="h-8" /></TableCell>
+        <TableCell><Input aria-label="Web stranica organizatora" value={form.websiteUrl} onChange={(e) => set("websiteUrl", e.target.value)} placeholder="https://..." className="h-8" /></TableCell>
+        <TableCell><Input aria-label="Telefon organizatora" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+385..." className="h-8" /></TableCell>
         <TableCell />
         <TableCell />
         <TableCell />
         <TableCell className="text-right">
           <div className="flex items-center justify-end gap-1">
-            <Button size="icon-sm" variant="ghost" className="text-success" onClick={save} disabled={busy}><Check /></Button>
-            <Button size="icon-sm" variant="ghost" onClick={() => { setEditing(false); setForm({ name: org.name, email: org.email ?? "", websiteUrl: org.websiteUrl ?? "", phone: org.phone ?? "" }) }}><X /></Button>
+            <Button size="icon-sm" variant="ghost" className="text-success" aria-label="Spremi" onClick={save} disabled={busy}><Check aria-hidden /></Button>
+            <Button size="icon-sm" variant="ghost" aria-label="Odustani" onClick={() => { setEditing(false); setForm({ name: org.name, email: org.email ?? "", websiteUrl: org.websiteUrl ?? "", phone: org.phone ?? "" }) }}><X aria-hidden /></Button>
           </div>
         </TableCell>
       </TableRow>
@@ -153,7 +155,7 @@ function OrgRow({ org, onChanged, onViewed, selected, onToggle }: { org: Organiz
   return (
     <TableRow className={selected ? "bg-muted/30" : !org.adminViewedAt ? "bg-primary/5" : undefined}>
       <TableCell>
-        <input type="checkbox" checked={selected} onChange={onToggle} className="size-4 cursor-pointer rounded border-border accent-primary" />
+        <input type="checkbox" aria-label={`Odaberi organizatora ${org.name}`} checked={selected} onChange={onToggle} className="size-4 cursor-pointer rounded border-border accent-primary" />
       </TableCell>
       <TableCell className={!org.adminViewedAt ? "font-bold" : "font-medium"}>{org.name}</TableCell>
       <TableCell className="text-muted-foreground">{org.email ?? "—"}</TableCell>
@@ -176,13 +178,13 @@ function OrgRow({ org, onChanged, onViewed, selected, onToggle }: { org: Organiz
               className="h-8 w-44 text-xs"
               autoFocus
             />
-            <Button size="icon-sm" variant="ghost" className="text-success" onClick={resetPassword} disabled={busy}><Check /></Button>
-            <Button size="icon-sm" variant="ghost" onClick={() => { setResettingPw(false); setNewPassword("") }}><X /></Button>
+            <Button size="icon-sm" variant="ghost" className="text-success" aria-label="Spremi novu lozinku" onClick={resetPassword} disabled={busy}><Check aria-hidden /></Button>
+            <Button size="icon-sm" variant="ghost" aria-label="Odustani" onClick={() => { setResettingPw(false); setNewPassword("") }}><X aria-hidden /></Button>
           </div>
         ) : (
           <div className="flex items-center justify-end gap-1">
-            <IconAction label="Uredi" onClick={viewOrganizer}><Pencil /></IconAction>
-            <IconAction label="Resetiraj lozinku" onClick={() => setResettingPw(true)}><KeyRound /></IconAction>
+            <IconAction label={`Uredi: ${org.name}`} onClick={viewOrganizer}><Pencil aria-hidden /></IconAction>
+            <IconAction label={`Resetiraj lozinku: ${org.name}`} onClick={() => setResettingPw(true)}><KeyRound aria-hidden /></IconAction>
             {!org.hasUser && org.email && (
               <ConfirmIconAction
                 icon={<Send />}
@@ -195,7 +197,7 @@ function OrgRow({ org, onChanged, onViewed, selected, onToggle }: { org: Organiz
                 }}
               />
             )}
-            <DeleteButton onDelete={async () => { const r = await authedFetch(`/api/admin/organizers/${org.id}`, { method: "DELETE" }); if (r.ok) { toast.success(`Obrisano: ${org.name}`); onChanged() } else toast.error("Greška pri brisanju") }} />
+            <DeleteButton label={`Obriši organizatora ${org.name}`} onDelete={async () => { const r = await authedFetch(`/api/admin/organizers/${org.id}`, { method: "DELETE" }); if (r.ok) { toast.success(`Obrisano: ${org.name}`); onChanged() } else toast.error("Greška pri brisanju") }} />
           </div>
         )}
       </TableCell>
@@ -234,17 +236,17 @@ function AddRow({ onCreated }: { onCreated: () => void }) {
   return (
     <TableRow className="bg-primary/5">
       <TableCell />
-      <TableCell><Input value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="Naziv *" className="h-8" autoFocus /></TableCell>
-      <TableCell><Input value={form.email} onChange={(e) => set("email", e.target.value)} placeholder="email" className="h-8" /></TableCell>
-      <TableCell><Input value={form.websiteUrl} onChange={(e) => set("websiteUrl", e.target.value)} placeholder="https://..." className="h-8" /></TableCell>
-      <TableCell><Input value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+385..." className="h-8" /></TableCell>
+      <TableCell><Input aria-label="Naziv organizatora" value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="Naziv *" className="h-8" autoFocus /></TableCell>
+      <TableCell><Input aria-label="E-mail organizatora" value={form.email} onChange={(e) => set("email", e.target.value)} placeholder="email" className="h-8" /></TableCell>
+      <TableCell><Input aria-label="Web stranica organizatora" value={form.websiteUrl} onChange={(e) => set("websiteUrl", e.target.value)} placeholder="https://..." className="h-8" /></TableCell>
+      <TableCell><Input aria-label="Telefon organizatora" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+385..." className="h-8" /></TableCell>
       <TableCell />
       <TableCell />
       <TableCell />
       <TableCell className="text-right">
         <div className="flex items-center justify-end gap-1">
-          <Button size="icon-sm" variant="ghost" className="text-success" onClick={save} disabled={busy || !form.name.trim()}><Check /></Button>
-          <Button size="icon-sm" variant="ghost" onClick={() => setOpen(false)}><X /></Button>
+          <Button size="icon-sm" variant="ghost" className="text-success" onClick={save} aria-label="Spremi organizatora" disabled={busy || !form.name.trim()}><Check aria-hidden /></Button>
+          <Button size="icon-sm" variant="ghost" aria-label="Odustani" onClick={() => setOpen(false)}><X aria-hidden /></Button>
         </div>
       </TableCell>
     </TableRow>
@@ -404,7 +406,7 @@ export default function OrganizersPage() {
               <TableHeader>
                 <TableRow className="bg-muted/40">
                   <TableHead className="w-10">
-                    <input type="checkbox" checked={allSelected} onChange={toggleAll} className="size-4 cursor-pointer rounded border-border accent-primary" />
+                    <input type="checkbox" aria-label="Odaberi sve organizatore" checked={allSelected} onChange={toggleAll} className="size-4 cursor-pointer rounded border-border accent-primary" />
                   </TableHead>
                   <TableHead>Naziv</TableHead>
                   <TableHead>E-mail</TableHead>
