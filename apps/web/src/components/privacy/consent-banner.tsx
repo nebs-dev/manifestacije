@@ -39,9 +39,9 @@ export function ConsentBanner({ offersAnalytics, offersReplay }: { offersAnalyti
     setDetails(false)
   }
 
-  // D-2: compact by default (about 90–110 px on a phone instead of ~225 px).
-  // One sentence that names what is optional and why, the three choices on one
-  // row with "Odbij sve" and "Prihvati sve" equally prominent, and the detail
+  // D-2: compact by default (about 110 px on a phone instead of ~225 px).
+  // One sentence that names what is optional and why, links to the cookie and
+  // privacy pages, and the three choices on one row, styled alike, and the detail
   // (categories, tools, links) behind "Postavke". Nothing is preselected and
   // nothing is decided by dismissing or scrolling: the banner stays until a
   // button is pressed.
@@ -65,7 +65,9 @@ export function ConsentBanner({ offersAnalytics, offersReplay }: { offersAnalyti
       ) : (
         <p className="text-xs leading-snug text-muted-foreground sm:text-sm">
           Uz vaš pristanak koristimo analitiku i dijagnostiku{offersReplay ? " (i snimanje sesija)" : ""} da bismo pronašli i popravili greške; nužni kolačići rade uvijek.{" "}
-          <Link href="/kolacici" className="underline underline-offset-2">Više</Link>
+          <Link href="/kolacici" className="underline underline-offset-2">Kolačići</Link>
+          {" · "}
+          <Link href="/pravila-privatnosti" className="underline underline-offset-2">Privatnost</Link>
         </p>
       )}
 
@@ -93,7 +95,7 @@ export function ConsentBanner({ offersAnalytics, offersReplay }: { offersAnalyti
         {details ? (
           <Button type="button" size="sm" onClick={() => decide({ analytics, replay })}>Spremi odabir</Button>
         ) : (
-          <Button type="button" variant="ghost" size="sm" className="underline underline-offset-2" onClick={() => setDetails(true)}>Postavke</Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setDetails(true)}>Postavke</Button>
         )}
         <Button type="button" variant="outline" size="sm" onClick={() => decide({ analytics: false, replay: false })}>Odbij sve</Button>
         <Button type="button" variant="outline" size="sm" onClick={() => decide({ analytics: true, replay: true })}>Prihvati sve</Button>

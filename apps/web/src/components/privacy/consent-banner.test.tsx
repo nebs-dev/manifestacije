@@ -26,7 +26,9 @@ describe("compact consent banner (D-2)", () => {
     expect(dialog.textContent).toMatch(/analitiku i dijagnostiku \(i snimanje sesija\)/)
     expect([...dialog.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual(["Postavke", "Odbij sve", "Prihvati sve"])
     expect(button("Odbij sve").className).toBe(button("Prihvati sve").className)
+    expect(button("Postavke").className).toBe(button("Prihvati sve").className)
     expect(dialog.querySelector('a[href="/kolacici"]')).not.toBeNull()
+    expect(dialog.querySelector('a[href="/pravila-privatnosti"]')).not.toBeNull()
     expect(dialog.querySelector('input[type="checkbox"]')).toBeNull()
   })
   it("names session recording only when it is offered", async () => {
