@@ -143,4 +143,23 @@ describe("event page discovery", () => {
     const many = Array.from({ length: 9 }, (_, n) => make(`osijek-${n}`, "Osijek", `2027-01-${String(n + 10).padStart(2, "0")}`))
     expect(buildEventDiscovery(current, many, NOW)[0].events).toHaveLength(4)
   })
+  it("tops up a small town's short list with the general ranking, never repeating an event", () => {
+    // Požega has one other event and nothing within 60 km in the feed.
+    const current = make("current", "Požega", "2027-01-15")
+    const other = make("pozega-other", "Požega", "2027-01-20")
+    const far = [make("split-a", "Split", "2027-01-10"), make("split-b", "Split", "2027-01-11")]
+    const sections = buildEventDiscovery(current, [current, other, ...far], NOW)
+    expect(sections.map((section) => section.id)).toEqual(["same_town", "fallback"])
+    expect(slugs(sections[0])).toEqual(["pozega-other"])
+    expect(slugs(sections[1])).toEqual(["split-a", "split-b"])
+  })
+
+  it("links a weekend block to this weekend's listing even when the event is today", () => {
+    // Saturday 26 Dec 2026, in the morning.
+    const saturday = new Date("2026-12-26T08:00:00Z")
+    const current = make("current", "Osijek", "2026-12-26")
+    const sections = buildEventDiscovery(current, [current, make("valpovo-sunday", "Valpovo", "2026-12-27")], saturday)
+    const weekend = sections.find((section) => section.id === "same_day")
+    expect(weekend).toMatchObject({ title: "Isti vikend u blizini", link: { href: "/ovaj-vikend" } })
+  })
 })

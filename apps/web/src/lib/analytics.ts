@@ -17,7 +17,9 @@ type DiscoveryParams = {
 }
 
 /** Where on an event page a related-event link sits (RelatedEventsSection). */
-export type RelatedSection = "same_town" | "same_day" | "nearby" | "fallback"
+import type { RelatedSection } from "./event-discovery"
+
+export type { RelatedSection }
 
 export type SearchQueryLength = "0" | "1-2" | "3-5" | "6-10" | "11+"
 
@@ -25,8 +27,10 @@ export type SearchQueryLength = "0" | "1-2" | "3-5" | "6-10" | "11+"
 // recommended key events and reports are in docs/analytics/tracking-plan.md.
 // Keeping them here (instead of inline calls scattered through components)
 // means every call site sends the same param shape, so reports can rely on a
-// fixed schema. Nothing here may carry what a visitor typed: search text is
-// reduced to a length bucket (searchResultsParams).
+// fixed schema. No event parameter carries what a visitor typed: search text
+// is reduced to a length bucket (searchResultsParams). Google Analytics still
+// receives each page's own address, /eventi?q=… included; redacting q there is
+// a GA4 setting (docs/analytics/tracking-plan.md).
 type AnalyticsEvent =
   | { name: "home_search"; params: { has_text: boolean; has_city: boolean } }
   | { name: "filter_change"; params: { source_page: string; filter: string; action: "apply" | "remove" } }
@@ -70,6 +74,8 @@ type Params = Record<string, string | number | boolean>
  * withdrawal switches it off (privacy-tools.tsx).
  */
 let googleReady = false
+/** On a page where the tag never mounts (/organizer, /admin, auth): nothing waits for it. */
+let googleAbsent = false
 const heldForGoogle: [string, Params][] = []
 const MAX_HELD = 20
 
@@ -78,12 +84,26 @@ function sendToGoogle(name: string, params: Params) {
     sendGAEvent("event", name, params)
     return
   }
+  if (googleAbsent) return
   if (heldForGoogle.length < MAX_HELD && getConsent()?.analytics === true) heldForGoogle.push([name, params])
+}
+
+/**
+ * Called by PublicAnalytics on a route where the tag is not mounted. If the
+ * tag loaded earlier in the visit it is still there and events keep going to
+ * it; otherwise they are dropped instead of being held for a later public
+ * page, where they would be reported under the wrong address.
+ */
+export function markGoogleAnalyticsAbsent(): void {
+  if (googleReady) return
+  googleAbsent = true
+  heldForGoogle.length = 0
 }
 
 /** Called by PublicAnalytics once the tag has mounted. */
 export function markGoogleAnalyticsReady(): void {
   googleReady = true
+  googleAbsent = false
   const held = heldForGoogle.splice(0)
   if (getConsent()?.analytics !== true) return
   for (const [name, params] of held) {
@@ -95,11 +115,12 @@ export function markGoogleAnalyticsReady(): void {
 
 export function resetGoogleAnalyticsForTests(): void {
   googleReady = false
+  googleAbsent = false
   heldForGoogle.length = 0
 }
 
-/** An outbound address as analytics may carry it: no query, no fragment. */
-function withoutQuery(url: string): string {
+/** An address as analytics may carry it: no query, no fragment. */
+export function withoutQuery(url: string): string {
   return url.split(/[?#]/, 1)[0]
 }
 

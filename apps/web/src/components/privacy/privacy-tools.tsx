@@ -8,6 +8,11 @@ import { getConsent, subscribeConsent } from "@/lib/consent"
 import { rememberLandingAttribution } from "@/lib/attribution"
 import { applyConsent, applyRoute, posthogConfigured } from "@/lib/posthog/client"
 
+// The campaign of the page the visit began on, kept in memory only
+// (lib/attribution.ts). Read when this module first runs in the browser,
+// before any page's effect can rewrite the address.
+if (typeof window !== "undefined") rememberLandingAttribution()
+
 /** Stops a Google Analytics tag that already loaded, and removes its cookies. */
 function disableGoogleAnalytics(gaId: string, disabled: boolean) {
   ;(window as unknown as Record<string, unknown>)[`ga-disable-${gaId}`] = disabled
@@ -31,9 +36,6 @@ export function PrivacyTools({ gaId }: { gaId?: string }) {
   const pathname = usePathname() || ""
   const analytics = consent?.analytics === true
 
-  // First, before either tool can start: the campaign of the page the visit
-  // began on, kept in memory only (lib/attribution.ts).
-  useEffect(() => { rememberLandingAttribution() }, [])
   useEffect(() => { void applyConsent(consent) }, [consent])
   useEffect(() => { applyRoute(pathname) }, [pathname])
   useEffect(() => { if (gaId) disableGoogleAnalytics(gaId, !analytics) }, [gaId, analytics])

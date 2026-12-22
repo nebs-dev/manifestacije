@@ -1,4 +1,3 @@
-import type { RelatedSection } from "./analytics"
 import type { CroEvent } from "./data"
 import { normalizeCity } from "./discovery-filters"
 import { eventHasEnded } from "./event-schedule"
@@ -15,9 +14,10 @@ import { zagrebDateKey } from "./event-end"
  * 1. more in the same town, soonest first, with a link to the town's listing;
  * 2. the same day (or the same Friday–Sunday weekend) within reach, closest
  *    first, with a link to that day's listing;
- * 3. when the town has little else, the nearest upcoming events in towns
+ * 3. when the town has little else, the soonest upcoming events in towns
  *    within reach, with a link to the region;
- * 4. when nothing is within reach, the previous ranking (related-events.ts).
+ * 4. when all of that lists fewer than three events (a small town far from
+ *    others), the previous ranking (related-events.ts) tops the list up.
  *
  * Pure and synchronous: it works on the public feed the page already fetched
  * (cached, shared by every event page), so it adds no request and no query.
@@ -31,6 +31,8 @@ export type DiscoverySectionData = {
 }
 
 const PER_SECTION = 4
+/** Below this many events in all, the general ranking tops the list up. */
+const MIN_LISTED = 3
 /** About 45 minutes by car on Slavonian roads. */
 const NEARBY_KM = 60
 const SAME_DAY_KM = 50
@@ -45,7 +47,12 @@ function km(a: Point, b: Point): number {
   return Math.hypot(dLat, dLng)
 }
 
-const townKey = (event: CroEvent) => normalizeCity(event.citySlug || event.city)
+/** Which discovery block an event was listed under; reported with related clicks. */
+export type RelatedSection = "same_town" | "same_day" | "nearby" | "fallback"
+
+// normalizeCity folds case, diacritics and spacing; it serves titles as well as town names.
+const foldText = normalizeCity
+const townKey = (event: CroEvent) => foldText(event.citySlug || event.city)
 const pointOf = (event: CroEvent): Point | null => (event.lat != null && event.lng != null ? { lat: event.lat, lng: event.lng } : null)
 
 function dayNumber(isoDate: string): number {
@@ -89,7 +96,7 @@ function originOf(current: CroEvent, candidates: CroEvent[]): Point | null {
 }
 
 export function buildEventDiscovery(current: CroEvent, candidates: CroEvent[], now = new Date()): DiscoverySectionData[] {
-  const identity = (event: CroEvent) => `${normalizeCity(event.title)}|${townKey(event)}|${event.date}|${event.time}`
+  const identity = (event: CroEvent) => `${foldText(event.title)}|${townKey(event)}|${event.date}|${event.time}`
   const seenSlugs = new Set([current.slug])
   const seenIdentities = new Set([identity(current)])
   const pool: CroEvent[] = []
@@ -147,10 +154,11 @@ export function buildEventDiscovery(current: CroEvent, candidates: CroEvent[], n
     if (sameDay.length) {
       const today = zagrebDateKey(now)
       const thisWeekend = currentWeekendDisplayRange(now)
-      const link = day === today
-        ? { href: "/danas", label: "Sva događanja danas" }
-        : weekend && weekend.from === thisWeekend.startKey
-          ? { href: "/ovaj-vikend", label: "Sva događanja ovaj vikend" }
+      // The link names what the block lists: a weekend block opens the weekend.
+      const link = weekend && weekend.from === thisWeekend.startKey
+        ? { href: "/ovaj-vikend", label: "Sva događanja ovaj vikend" }
+        : !weekend && day === today
+          ? { href: "/danas", label: "Sva događanja danas" }
           : { href: `/kalendar?pogled=tjedan&datum=${day}`, label: "Taj tjedan u kalendaru" }
       sections.push({ id: "same_day", title: weekend ? "Isti vikend u blizini" : "Isti dan u blizini", events: sameDay, link })
     }
@@ -169,8 +177,9 @@ export function buildEventDiscovery(current: CroEvent, candidates: CroEvent[], n
     }
   }
 
-  if (!sections.length) {
-    const related = rankRelatedEvents(current, pool, now)
+  const listed = sections.reduce((total, section) => total + section.events.length, 0)
+  if (listed < MIN_LISTED) {
+    const related = take(rankRelatedEvents(current, pool, now))
     if (related.length) sections.push({ id: "fallback", title: "Moglo bi te zanimati", events: related, link: { href: "/eventi", label: "Sva događanja" } })
   }
   return sections

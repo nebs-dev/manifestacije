@@ -17,8 +17,8 @@ export function RelatedEventsSection({ eventSlug, sections }: { eventSlug: strin
       <h2 id="related-events-heading" className="sr-only">Još događanja</h2>
       <div className="grid grid-cols-1 gap-10 lg:grid-cols-2">
         {sections.map((section) => (
-          <div key={section.id} data-related-section={section.id}>
-            <h3 className="mb-4 font-heading text-xl font-semibold">{section.title}</h3>
+          <section key={section.id} aria-labelledby={`related-${section.id}`}>
+            <h3 id={`related-${section.id}`} className="mb-4 font-heading text-xl font-semibold">{section.title}</h3>
             <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
               {section.events.map((event, index) => (
                 <li key={event.slug}>
@@ -53,7 +53,7 @@ export function RelatedEventsSection({ eventSlug, sections }: { eventSlug: strin
                 {section.link.label} <ArrowRight className="size-4" aria-hidden />
               </RelatedListingLink>
             )}
-          </div>
+          </section>
         ))}
       </div>
     </section>

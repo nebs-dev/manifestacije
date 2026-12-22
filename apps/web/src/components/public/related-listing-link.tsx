@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import type { ComponentProps } from "react"
-import { trackEvent, type RelatedSection } from "@/lib/analytics"
+import { trackEvent, withoutQuery, type RelatedSection } from "@/lib/analytics"
 
 type Props = Omit<ComponentProps<typeof Link>, "href"> & {
   href: string
@@ -18,8 +18,7 @@ export function RelatedListingLink({ href, eventSlug, section, onClick, ...props
       href={href}
       onClick={(event) => {
         onClick?.(event)
-        // The destination's path only: a calendar date is not a visitor's input, but the rule is one shape everywhere.
-        trackEvent({ name: "related_listing_click", params: { event_slug: eventSlug, section, destination: href.split("?", 1)[0] } })
+        trackEvent({ name: "related_listing_click", params: { event_slug: eventSlug, section, destination: withoutQuery(href) } })
       }}
     />
   )

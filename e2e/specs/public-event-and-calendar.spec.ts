@@ -178,7 +178,7 @@ test("@critical an event page leads on to what else is on in the same town, and 
   const current = await createPublishedEvent(adminApi, { title: unique("E2E polazni"), cityName: "Ilok", date: futureDate(80) });
 
   await page.goto(`/eventi/${current.slug}`);
-  const sameTown = page.locator("[data-related-section=same_town]");
+  const sameTown = page.getByRole("region", { name: "Još u Iloku" });
   await expect(sameTown.getByRole("heading", { name: "Još u Iloku" })).toBeVisible();
   // The page never recommends itself.
   await expect(sameTown.getByRole("link", { name: new RegExp(current.title) })).toHaveCount(0);

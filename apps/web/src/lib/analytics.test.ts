@@ -7,7 +7,7 @@ vi.mock("@/lib/consent", () => ({ getConsent: () => ({ analytics: consent.analyt
 
 import { sendGAEvent } from "@next/third-parties/google"
 import { captureAnalytics } from "@/lib/posthog/client"
-import { analyticsSourcePage, markGoogleAnalyticsReady, resetGoogleAnalyticsForTests, searchResultsParams, trackDiscoveryNavigation, trackEvent } from "./analytics"
+import { analyticsSourcePage, markGoogleAnalyticsAbsent, markGoogleAnalyticsReady, resetGoogleAnalyticsForTests, searchResultsParams, trackDiscoveryNavigation, trackEvent } from "./analytics"
 
 const send = vi.mocked(sendGAEvent)
 const capture = vi.mocked(captureAnalytics)
@@ -144,5 +144,19 @@ describe("events tracked before the Google tag has mounted", () => {
     consent.analytics = true
     markGoogleAnalyticsReady()
     expect(send).not.toHaveBeenCalled()
+  })
+  it("drops, rather than carries to a later public page, what a page without the tag tracked", () => {
+    // An organizer opens /organizer/register directly: the tag never mounts there.
+    markGoogleAnalyticsAbsent()
+    trackEvent({ name: "organizer_registered", params: {} })
+    markGoogleAnalyticsReady()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it("keeps sending on a page without the tag once the tag loaded earlier in the visit", () => {
+    markGoogleAnalyticsReady()
+    markGoogleAnalyticsAbsent()
+    trackEvent({ name: "organizer_registered", params: {} })
+    expect(send.mock.calls.map((call) => call[1])).toEqual(["organizer_registered"])
   })
 })

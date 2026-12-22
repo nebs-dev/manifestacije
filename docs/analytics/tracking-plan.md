@@ -50,8 +50,17 @@ Declared but not sent today: `submit_event_started`, `newsletter_signup`.
 
 The Google tag is not mounted on `/organizer*` and `/admin*`. It stays loaded
 after a visitor moves there from a public page in the same visit, so the two
-organizer events reach GA4 when the visit began on a public page (typically
-`/dodaj-event`); they always reach PostHog when the organizer has consented.
+organizer events reach GA4 only when the visit began on a public page
+(typically `/dodaj-event`); an organizer who opens an organizer page directly
+is not counted in GA4 (the event is dropped, never held for a later public
+page). `organizer_registered` always reaches PostHog with consent, and every
+submission is counted on the server as `event_submitted`, so **PostHog is the
+reliable organizer funnel**; GA4 shows only the share that came from the public
+site, which is the share a campaign can influence.
+
+`view_event_detail` overlaps PostHog's own `$pageview` on `/eventi/*`; it is
+kept because it carries the event's slug and title, which `$pageview` (query
+stripped, slug only in the path) does not give as a property.
 
 ## Campaigns (UTM) and the consent banner
 
@@ -93,8 +102,10 @@ failure. Measure these instead of bounce rate:
 ## Recommended GA4 configuration (owner, GA4 Admin; not changed from code)
 
 1. **Key events**: `click_ticket_or_source`, `click_map_or_directions`,
-   `calendar_provider_selected`, `share_event`, `organizer_registered`,
-   `submit_event_completed`. All are already sent; GA4 only needs them marked.
+   `calendar_provider_selected`, `share_event`, and, for campaign attribution
+   of the organizer funnel only, `organizer_registered` and
+   `submit_event_completed` (see the note on organizer pages above). All are
+   already sent; GA4 only needs them marked.
 2. **Custom dimensions (event scope)**: `link_type`, `section`, `method`,
    `query_length`, `zero_results`, `event_slug`. Metric: `result_count`.
 3. **Search text — action needed.** GA4 receives the page URL, and on
