@@ -65,7 +65,7 @@ export function EventCreateForm() {
     address: "",
     repeatWeekly: false,
     repeatWeeklyUntil: "",
-    isFree: true as boolean | null,
+    isFree: null as boolean | null,
     priceText: "",
     ticketUrl: "",
     sourceUrl: "",
@@ -304,7 +304,7 @@ export function EventCreateForm() {
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="isFree">Način naplate</FieldLabel>
-                <PricingSelect id="isFree" value={form.isFree} onChange={(v) => update("isFree", v)} />
+                <PricingSelect id="isFree" value={form.isFree} onChange={(v) => update("isFree", v)} priceInputId={ID.price} />
               </Field>
               <Field><FieldLabel htmlFor={ID.price}>Cijena</FieldLabel><Input id={ID.price} value={form.priceText} onChange={(e) => update("priceText", e.target.value)} /></Field>
               <Field><FieldLabel htmlFor={ID.ticketUrl}>URL ulaznica</FieldLabel><Input id={ID.ticketUrl} value={form.ticketUrl} onChange={(e) => update("ticketUrl", e.target.value)} /></Field>

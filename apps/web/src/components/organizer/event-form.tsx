@@ -121,7 +121,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   const [categoryIds, setCategoryIds] = useState<number[]>(
     initial?.categoryIds?.length ? initial.categoryIds : initial?.categoryId ? [initial.categoryId] : []
   )
-  const [isFree, setIsFree] = useState<boolean | null>(initial ? initial.isFree ?? null : true)
+  const [isFree, setIsFree] = useState<boolean | null>(initial?.isFree ?? null)
   const [location, setLocation] = useState<LocationValue | null>(null)
   const savedAddress = initial?.address ?? initial?.venueName ?? null
   const [image, setImage] = useState<EventImageValue>({
@@ -338,7 +338,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
         <CardHeader><CardTitle>Ulaznice i cijena</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-4">
           <Field label="Način naplate" htmlFor="organizer-pricing">
-            <PricingSelect id="organizer-pricing" value={isFree} onChange={setIsFree} />
+            <PricingSelect id="organizer-pricing" value={isFree} onChange={setIsFree} priceInputId={ID.price} />
           </Field>
           <Field label="Cijena (tekst, neobavezno)" htmlFor={ID.price}>
             <ClearableInput id={ID.price} name="priceText" value={priceText} onChange={setPriceText} placeholder="npr. 10 EUR" clearLabel="Obriši cijenu" />
