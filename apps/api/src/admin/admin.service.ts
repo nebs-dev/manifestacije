@@ -767,7 +767,7 @@ export class AdminService {
     const screenshots = (dto.screenshots ?? []).map(({ base64, mediaType }) => ({ base64, mediaType }));
     const sourceImageUrls = (dto.screenshots ?? []).map(shot => shot.imageUrl).filter((url): url is string => Boolean(url));
     const parsed = (dto.useLlm || dto.screenshotBase64 || screenshots.length)
-      ? await this.parser.parseBatchWithLlm({ rawText: dto.rawText, sourceUrl: dto.sourceUrl, screenshotBase64: dto.screenshotBase64, screenshotMediaType: dto.screenshotMediaType, screenshots, contextHint: dto.contextHint, telemetry: { operation: "admin.manual_source", contentOrigin: "third_party" } })
+      ? await this.parser.parseBatchWithLlm({ rawText: dto.rawText, sourceUrl: dto.sourceUrl, screenshotBase64: dto.screenshotBase64, screenshotMediaType: dto.screenshotMediaType, screenshots, contextHint: dto.contextHint, telemetry: { operation: "admin.manual_source", contentOrigin: "request_input" } })
       : await this.parser.parseBatch({ rawText: dto.rawText, sourceUrl: dto.sourceUrl });
     // Screenshots stay attached for review and later re-parsing (EVT-07): by
     // URL when uploaded, otherwise inline.

@@ -6,6 +6,7 @@ import { context, propagation, trace } from "@opentelemetry/api";
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import { Logger } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
+import { AdminService } from "../src/admin/admin.service";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { contentCaptureUserIds, flushLangfuse, initLangfuse, resetLangfuseForTests, setContentLedger, type ContentLedger } from "../src/observability/langfuse";
 import { compareExtraction, sendExtractionFeedback } from "../src/observability/extraction-feedback";
@@ -357,8 +358,9 @@ describe("AI extraction traces sent to Langfuse", () => {
     ["the operator supplementing an existing event, whose stored details may be an organizer's", { userId: 30, role: "ADMIN" }, { operation: "admin.event_supplement", contentOrigin: "stored_source" }],
     ["the operator pressing Run now on a monitored source (automated ingestion)", { userId: 30, role: "ADMIN" }, { operation: "monitored_source.enrich", contentOrigin: "automated" }],
     ["the operator on a call that does not say where its text came from", { userId: 30, role: "ADMIN" }, { operation: "admin.manual_source" }],
-    ["the operator's admin account pasting a message into a manual source", { userId: 30, role: "ADMIN" }, { operation: "admin.manual_source", contentOrigin: "third_party" }],
     ["the operator's admin account parsing a page from a URL", { userId: 30, role: "ADMIN" }, { operation: "admin.parse_url", contentOrigin: "third_party" }],
+    ["an admin who is not an approved operator submitting a manual source", { userId: 8, role: "ADMIN" }, { operation: "admin.manual_source", contentOrigin: "request_input" }],
+    ["an organizer who is not an approved operator submitting her own text", { userId: 12, role: "ORGANIZER" }, { operation: "organizer.submission", contentOrigin: "request_input" }],
     ["the operator's organizer account submitting a URL", { userId: 32, role: "ORGANIZER" }, { operation: "organizer.submission", contentOrigin: "third_party" }],
     ["a listed user with a role that is neither admin nor organizer", { userId: 32, role: "VIEWER" }, { operation: "organizer.submission", contentOrigin: "request_input" }],
     ["a scheduled monitored-source run, with no user behind it", undefined, { operation: "monitored_source.enrich", contentOrigin: "automated" }],
@@ -384,6 +386,128 @@ describe("AI extraction traces sent to Langfuse", () => {
     } finally {
       await langfuse.close();
     }
+  });
+
+  describe("the two approved operators' own parsing workflows", () => {
+    // Andrijana works through admin account 30: a manual source (pasted text,
+    // a poster or screenshots; the bulk poster upload sends each poster
+    // through the same endpoint). Vanesa works through organizer accounts 32
+    // and 33: an organizer submission without a URL. Both are text the
+    // signed-in operator submitted in that request, whatever her role.
+    const ALL_OPERATORS = { LANGFUSE_CAPTURE_CONTENT: "true", LANGFUSE_CAPTURE_CONTENT_USER_IDS: "30,32,33" };
+    const manualSourceAs = async (actor: { userId: number; role: string }) => {
+      const created = { id: 501 };
+      const prisma = { eventSource: { create: jest.fn().mockResolvedValue(created) } };
+      const service = new AdminService(prisma as never, {} as never, new AiEventParserService() as never, {} as never, { revalidate: jest.fn() } as never, {} as never, { uploadEventImageFromUrl: async () => null } as never);
+      await runWithRequestContext("req-manual-source", () => service.createManualEmail({ rawText: SOURCE, screenshots: [{ base64: SCREENSHOT_BASE64, mediaType: "image/png" }], useLlm: true }), { actor });
+      return prisma.eventSource.create.mock.calls[0][0].data.parsedJson as { candidates: { _ai?: Record<string, unknown> }[] };
+    };
+
+    it("captures Andrijana's manual source from admin account 30, through the real admin service", async () => {
+      const langfuse = await fakeLangfuse();
+      try {
+        configure(langfuse.baseUrl, true, ALL_OPERATORS);
+        expect((await purgeExpiredContent()).ok).toBe(true);
+        const parsed = await manualSourceAs({ userId: 30, role: "ADMIN" });
+        await flushLangfuse();
+
+        const finished = spans.getFinishedSpans();
+        const generation = finished.find((span) => span.name === "event-extraction")!;
+        const content = finished.find((span) => span.name === CONTENT_OBSERVATION_NAME)!;
+        expect(JSON.stringify(generation.attributes)).toContain("admin.manual_source");
+        expect(JSON.stringify(content.attributes)).toContain("Queen & ABBA Pod Svijećama");
+        // The stored candidate points at its own parse: corrections score that
+        // model call, and the content trace is where its text can be read.
+        expect(parsed.candidates[0]._ai).toMatchObject({ traceId: generation.spanContext().traceId, observationId: generation.spanContext().spanId, contentCaptured: true, contentTraceId: content.spanContext().traceId });
+        expect(recordedTraces).toEqual([content.spanContext().traceId]);
+        // Redaction still applies to captured text.
+        const everything = exported() + langfuse.received.map((r) => r.body).join("\n");
+        for (const leaked of [SCREENSHOT_BASE64.slice(0, 40), "urednica@example.com", "091 234 5678"]) expect(everything).not.toContain(leaked);
+      } finally {
+        await langfuse.close();
+      }
+    });
+
+    it("does not capture the same manual source from an admin who is not an approved operator, even when listed in configuration", async () => {
+      const langfuse = await fakeLangfuse();
+      try {
+        configure(langfuse.baseUrl, true, { ...ALL_OPERATORS, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "8,30,32,33" });
+        expect((await purgeExpiredContent()).ok).toBe(true);
+        const parsed = await manualSourceAs({ userId: 8, role: "ADMIN" });
+        await flushLangfuse();
+
+        expect(exported()).not.toContain("Queen & ABBA");
+        expect(exported()).not.toContain(CONTENT_OBSERVATION_NAME);
+        expect(parsed.candidates[0]._ai).toMatchObject({ contentCaptured: false });
+      } finally {
+        await langfuse.close();
+      }
+    });
+
+    it("does not capture Andrijana's manual source when configuration leaves account 30 out", async () => {
+      const langfuse = await fakeLangfuse();
+      try {
+        configure(langfuse.baseUrl, true, { ...ALL_OPERATORS, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "32,33" });
+        expect((await purgeExpiredContent()).ok).toBe(true);
+        const parsed = await manualSourceAs({ userId: 30, role: "ADMIN" });
+        await flushLangfuse();
+
+        expect(exported()).not.toContain("Queen & ABBA");
+        expect(parsed.candidates[0]._ai).toMatchObject({ contentCaptured: false });
+      } finally {
+        await langfuse.close();
+      }
+    });
+
+    it.each([32, 33])("captures Vanesa's own submission from organizer account %i, and each parse keeps its own trace", async (userId) => {
+      const langfuse = await fakeLangfuse();
+      try {
+        configure(langfuse.baseUrl, true, ALL_OPERATORS);
+        expect((await purgeExpiredContent()).ok).toBe(true);
+        const first = await extractAs({ userId, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 90 }, contentOrigin: "request_input" });
+        const second = await extractAs({ userId, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 91 }, contentOrigin: "request_input" });
+        await flushLangfuse();
+
+        const generations = spans.getFinishedSpans().filter((span) => span.name === "event-extraction");
+        expect(generations).toHaveLength(2);
+        expect(first.candidates[0]._ai).toMatchObject({ contentCaptured: true, traceId: generations[0].spanContext().traceId });
+        expect(second.candidates[0]._ai).toMatchObject({ contentCaptured: true, traceId: generations[1].spanContext().traceId });
+        expect(first.candidates[0]._ai?.traceId).not.toBe(second.candidates[0]._ai?.traceId);
+        expect(first.candidates[0]._ai?.contentTraceId).not.toBe(second.candidates[0]._ai?.contentTraceId);
+        expect(recordedTraces).toHaveLength(2);
+      } finally {
+        await langfuse.close();
+      }
+    });
+
+    it("scores an editor's correction of Andrijana's captured parse on that parse's trace, and points the example at its content trace", async () => {
+      const langfuse = await fakeLangfuse();
+      try {
+        configure(langfuse.baseUrl, true, ALL_OPERATORS);
+        expect((await purgeExpiredContent()).ok).toBe(true);
+        const parsed = await manualSourceAs({ userId: 30, role: "ADMIN" });
+        const ai = parsed.candidates[0]._ai as { traceId: string; observationId: string; contentCaptured: boolean; contentTraceId: string };
+        // The model read the 21st; the source and the editor say the 20th: a
+        // confirmed extraction error, so it is also filed as an example.
+        const extracted = { title: "Queen & ABBA Pod Svijećama", startsAt: "2026-12-21T19:00:00+01:00", city: "Osijek" };
+        const feedback = compareExtraction({ ai: extracted, final: { ...extracted, startsAt: "2026-12-20T19:00:00+01:00" }, decision: "approved_auto", sourceText: SOURCE });
+        sendExtractionFeedback({ feedback, ai, ids: { eventSourceId: 501, candidateIndex: 0, eventId: 9 } });
+        await new Promise((resolve) => setImmediate(resolve));
+        await flushLangfuse();
+        for (let i = 0; i < 20 && !langfuse.received.some((r) => r.path.includes("dataset-items")); i++) await new Promise((r) => setTimeout(r, 25));
+
+        const scores = langfuse.received.filter((r) => r.path.includes("/scores")).map((r) => r.body).join("\n");
+        expect(scores).toContain("editor_decision");
+        expect(scores).toContain(ai.traceId);
+        expect(scores).not.toContain(`"traceId":"${ai.contentTraceId}"`);
+        const item = langfuse.received.find((r) => r.path.includes("dataset-items"));
+        expect(item?.body).toContain(`${ai.traceId}-c0`);
+        expect(item?.body).toContain(ai.contentTraceId);
+        expect(item?.body).not.toContain("Queen & ABBA");
+      } finally {
+        await langfuse.close();
+      }
+    });
   });
 
   it("files no source text in a dataset example, even from a captured trace: it points at the content trace instead", async () => {

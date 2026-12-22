@@ -121,13 +121,15 @@ export function contentCaptureUserIds(): ReadonlySet<number> {
 
 /**
  * Where the text of a model call came from. Every call site states it:
- * - "request_input": text and images the signed-in user typed or uploaded
- *   in this request, with no page fetched (an organizer submission without
- *   a URL);
- * - "third_party": anything someone else wrote, even when the operator
- *   passes it on: a page fetched from a URL (an admin URL parse, an
- *   organizer submission with a URL) or a message pasted in an admin's
- *   manual source, which is usually another organizer's email;
+ * - "request_input": text and images the signed-in user explicitly
+ *   submitted for parsing in this request, with no page fetched: an
+ *   organizer submission without a URL, or an admin's manual source (pasted
+ *   text, screenshots, a poster; the bulk poster upload sends each poster
+ *   through it). The role does not matter: an approved operator's own
+ *   submission is eligible whether she works through an admin or an
+ *   organizer account;
+ * - "third_party": a page someone else wrote, fetched from a URL (an admin
+ *   URL parse, an organizer submission with a URL);
  * - "stored_source": text read back from the database, which may be anyone's
  *   (a re-parse, a supplement to an existing event's stored details);
  * - "automated": scheduled or automatic ingestion and scripts, whoever
@@ -200,8 +202,8 @@ export function contentPurgeFresh(now: Date = new Date()): boolean {
  * header) is an approved operator whose ID is also on the configured list;
  * that user is an ADMIN or an ORGANIZER; the text is what they supplied in
  * this request ("request_input"); a ledger can record the trace; and deletion
- * of old text is working. Someone else's text (a fetched page, a pasted
- * message), text read back from the database (a re-parse, a supplement) and
+ * of old text is working. A fetched page, text read back from the database
+ * (a re-parse, a supplement, a stored source) and
  * automated ingestion are never captured, whoever triggers
  * them, and a call that does not say where its text came from is treated as
  * not capturable. What the operation is called plays no part.

@@ -360,19 +360,18 @@ Even with the flag on, a model call carries text only when all of these hold:
   is ignored.
 - their role is `ADMIN` or `ORGANIZER` (any other role: never). No role is
   changed or raised for capture: user 30 parses as an admin, users 32 and 33
-  through their organizer accounts. No admin operation is `request_input`
-  today, so user 30's parsing is never captured; capturing it would need a
-  code change and a privacy-page change.
-- the text is what that user supplied in this request: every call to the
-  model states `contentOrigin` on its telemetry, and only `request_input`
-  can be captured: text or images an organizer account typed or uploaded in
-  that submission, with no URL. `third_party` (a page fetched from a URL,
-  by an admin's URL parse or an organizer submission with a URL, and a
-  message pasted into an admin's manual source, usually another organizer's
-  email), `stored_source` (a re-parse, a supplement to an existing
-  event, which reads the event's stored details) and `automated` (monitored
-  sources, including an admin's "Run now", and scripts) are never captured,
-  whoever triggers them. TypeScript requires `contentOrigin` whenever a call
+  through their organizer accounts, and the same rules apply to both roles.
+- the text is what that user explicitly submitted for parsing in this
+  request: every call to the model states `contentOrigin` on its telemetry,
+  and only `request_input` can be captured. That is an admin's manual source
+  (pasted text, screenshots or a poster; the bulk poster upload sends each
+  poster through it, `admin.manual_source`) and an organizer submission
+  without a URL (`organizer.submission`). Nothing is fetched for either.
+  `third_party` (a page fetched from a URL, by an admin's URL parse or an
+  organizer submission with a URL), `stored_source` (a re-parse, a
+  supplement to an existing event, which reads the event's stored details)
+  and `automated` (monitored sources, including an admin's "Run now", and
+  scripts) are never captured, whoever triggers them. TypeScript requires `contentOrigin` whenever a call
   passes telemetry; a call without telemetry, or without `contentOrigin`, is
   never captured.
 

@@ -14,8 +14,11 @@ const EXPECTED: Record<string, string> = {
   // What an organizer account typed or uploaded itself; a URL means a page
   // someone else wrote was fetched and read with it.
   "organizer.submission": 'sourceUrl ? "third_party" : "request_input"',
-  // Someone else's words: a fetched page, a pasted (usually forwarded) email.
-  "admin.manual_source": '"third_party"',
+  // What an admin account typed, pasted or uploaded itself in this request
+  // (text, screenshots, a poster; bulk posters use the same call). Nothing
+  // is fetched, so it is the operator's own submission, as an organizer's is.
+  "admin.manual_source": '"request_input"',
+  // Someone else's words: a page fetched from a URL.
   "admin.parse_url": '"third_party"',
   // Text read back from the database: may be anyone's.
   "admin.source_reparse": '"stored_source"',
