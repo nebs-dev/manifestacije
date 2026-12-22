@@ -77,7 +77,7 @@ describe("admin create form validation (UX-001)", () => {
     const label = container.querySelector('label[for="event-title"]')!
     expect(label.textContent).toContain("*")
     expect(byId("event-title").getAttribute("aria-required")).toBe("true")
-    expect(label.textContent?.replace("*", "")).toBe("Naziv")
+    expect(label.textContent?.replaceAll("*", "")).toBe("Naziv")
   })
 
   it("keeps everything typed after a server 400 and shows a schedule error inline", async () => {
