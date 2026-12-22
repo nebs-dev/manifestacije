@@ -2,6 +2,7 @@ import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUn
 import Anthropic from "@anthropic-ai/sdk";
 import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
 import { isTimeRange, sourceDates, sourceTimes } from "./date-evidence";
+import { datePlausibilityWarnings } from "./date-plausibility";
 import { isOver } from "./candidate-filters";
 import { safeFetch } from "../common/ssrf";
 import { setPipelinePhase } from "../observability/request-context";
@@ -941,6 +942,10 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         const normalized = parseZagrebWallTime(date, time);
         if (!normalized) warnings.push("Nevažeće ili dvosmisleno vrijeme pri promjeni sata; potreban je pregled.");
         if (!/20\d{2}/.test(evidence.dateText || "")) warnings.push(`Godina nije navedena; provjerite pretpostavljenu godinu ${date.slice(0, 4)}.`);
+        // Advisory, per occurrence: the year the parser settled on against the
+        // years the source itself writes next to this day. Never changes the date.
+        // Text typed or pasted next to a poster is evidence too; the pixels are not.
+        warnings.push(...datePlausibilityWarnings({ date, dateText: evidence.dateText || "", sourceText: text, now: new Date() }));
         return normalized;
       };
       const normalizeEnd = (raw: string | null | undefined, evidence: Evidence, start: string): string => {

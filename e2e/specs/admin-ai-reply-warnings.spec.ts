@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 import { expect, test, unique } from "../support/fixtures";
 import { wellFormedCandidate } from "../support/ai-stub";
+import { futureDate } from "../support/dates";
+import { confirmDuplicateIfOffered } from "../support/flows";
 
 /**
  * A reply that parses but is not whole must reach the editor as a warning on
@@ -12,8 +14,14 @@ import { wellFormedCandidate } from "../support/ai-stub";
 async function pasteAndOpenSource(page: Page, text: string) {
   await page.goto("/admin/sources");
   const form = page.locator("#admin-source-screenshot-form");
-  await form.getByLabel(/^Tekst/).fill(text);
+  const textField = form.getByLabel(/^Tekst/);
+  await textField.fill(text);
   await form.getByLabel("AI parser (Claude)").check();
+  // What the form holds when it is sent. A WebKit run once timed out waiting
+  // for this request with no request in the API log; checking both here
+  // makes a repeat name the step that lost the input.
+  await expect(textField).toHaveValue(text);
+  await expect(form.getByLabel("AI parser (Claude)")).toBeChecked();
   const response = page.waitForResponse((res) => res.url().endsWith("/api/admin/event-sources/manual-email"));
   await form.getByRole("button", { name: "Kreiraj izvor" }).click();
   const created = await response;
@@ -48,4 +56,23 @@ test("@critical a reply cut off at the output limit is flagged on every candidat
   await expect(page.getByLabel("Naslov")).toHaveValue(`${label} 1`);
   await expect(page.getByText("AI odgovor je prekinut prije kraja", { exact: false })).toBeVisible();
   await expect(page.getByRole("button", { name: "Kreiraj događaj", exact: true })).toBeEnabled();
+});
+
+test("@critical a year the source contradicts is flagged on the candidate, and the event can still be created", async ({ adminPage: page, adminApi, ai }) => {
+  const title = unique("E2E Sajam");
+  // The poster's own year is the previous one; the quote the model gives has no year at all.
+  const { candidate, sourceText, date } = wellFormedCandidate({ title, dateText: `${futureDate(30).day}.${futureDate(30).month}.` });
+  await ai.willReturn([candidate]);
+
+  await pasteAndOpenSource(page, `${sourceText}\n\nPlakat iz prošle godine: ${date.day}.${date.month}.${date.year - 1}.`);
+
+  await expect(page.getByLabel("Naslov")).toHaveValue(title);
+  await expect(page.getByText("nije potvrđena izvorom", { exact: false })).toBeVisible();
+  await expect(page.getByText(`izvor navodi ${date.year - 1}`, { exact: false })).toBeVisible();
+  // Advisory only: the editor can still confirm it.
+  await page.getByRole("button", { name: "Kreiraj i objavi" }).click();
+  await confirmDuplicateIfOffered(page);
+  await expect(page.getByText("Događaj kreiran i objavljen")).toBeVisible();
+  const events = (await (await adminApi.get(`/api/admin/events?search=${encodeURIComponent(title)}`)).json()) as { items: { title: string }[] };
+  expect(events.items.some((event) => event.title === title)).toBe(true);
 });

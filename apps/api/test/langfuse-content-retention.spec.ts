@@ -60,7 +60,7 @@ function memoryLedger(rows: ContentLedgerRow[] = []): ContentLedger & { rows: Co
 describe("captured text in Langfuse is deleted after the retention period", () => {
   const originalEnv = process.env;
   const NOW = new Date("2026-12-20T12:00:00.000Z");
-  const OPERATOR = { userId: 7, role: "ADMIN" };
+  const OPERATOR = { userId: 30, role: "ADMIN" };
   const MINUTE = 60 * 1000;
   const HOUR = 60 * MINUTE;
   const DAY = 24 * HOUR;
@@ -75,8 +75,7 @@ describe("captured text in Langfuse is deleted after the retention period", () =
       LANGFUSE_SECRET_KEY: "sk-lf-test-secret",
       LANGFUSE_BASE_URL: baseUrl,
       LANGFUSE_CAPTURE_CONTENT: "true",
-      LANGFUSE_CAPTURE_CONTENT_USER_IDS: "7",
-      LANGFUSE_CONTENT_RETENTION_DAYS: "7",
+      LANGFUSE_CAPTURE_CONTENT_USER_IDS: "30",
       ...extraEnv,
     };
     expect(initLangfuse(new InMemorySpanExporter())).toBe(true);
@@ -107,6 +106,25 @@ describe("captured text in Langfuse is deleted after the retention period", () =
       expect(query.get("toStartTime")).toBe("2026-12-13T12:00:00.000Z");
       expect(ledger.rows.find((r) => r.traceId === "due-1")?.deleteSentAt).toEqual(NOW);
       expect(ledger.rows.find((r) => r.traceId === "young")?.deleteSentAt).toBeNull();
+    } finally {
+      await langfuse.close();
+    }
+  });
+
+  it.each(["1", "14", "30"])("deletes captured text at seven days even with LANGFUSE_CONTENT_RETENTION_DAYS=%s", async (days) => {
+    // The privacy page promises seven days: a setting must neither keep text
+    // longer (14, 30) nor change which rows are due (1).
+    const langfuse = await fakeLangfuse();
+    const ledger = memoryLedger([
+      { traceId: "eight-days", createdAt: ago(7 * DAY + 10 * MINUTE), deleteSentAt: null },
+      { traceId: "six-days", createdAt: ago(6 * DAY), deleteSentAt: null },
+    ]);
+    try {
+      configure(langfuse.baseUrl, { LANGFUSE_CONTENT_RETENTION_DAYS: days }, ledger);
+      langfuse.list([]);
+      expect(await purgeExpiredContent(NOW)).toEqual({ ok: true, deleted: 1 });
+      expect(langfuse.deletes()).toEqual([["eight-days"]]);
+      expect(ledger.rows.find((r) => r.traceId === "six-days")?.deleteSentAt).toBeNull();
     } finally {
       await langfuse.close();
     }
@@ -147,7 +165,7 @@ describe("captured text in Langfuse is deleted after the retention period", () =
 
       expect(result.ok).toBe(false);
       expect(langfuse.deletes()).toEqual([["stuck"]]);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(false);
       expect(report.reportError).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ operation: "langfuse.content_purge" }));
     } finally {
       await langfuse.close();
@@ -166,7 +184,7 @@ describe("captured text in Langfuse is deleted after the retention period", () =
       expect(langfuse.deletes()).toEqual([["old"]]);
       expect(ledger.rows.map((r) => r.traceId)).toEqual(["old"]);
       expect(result.ok).toBe(false);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(false);
     } finally {
       await langfuse.close();
     }
@@ -196,12 +214,12 @@ describe("captured text in Langfuse is deleted after the retention period", () =
     try {
       configure(langfuse.baseUrl, {}, ledger);
       expect((await purgeExpiredContent(NOW)).ok).toBe(true);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(true);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(true);
 
       ledger.rows.push({ traceId: "stuck", createdAt: ago(7 * DAY + 3 * HOUR), deleteSentAt: ago(60 * MINUTE) });
       langfuse.list([{ id: "o1", traceId: "stuck", startTime: ago(7 * DAY + 3 * HOUR).toISOString() }]);
       expect((await purgeExpiredContent(NOW)).ok).toBe(false);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(false);
       expect(contentPurgeState(NOW)).toBe("stale");
     } finally {
       await langfuse.close();
@@ -216,7 +234,7 @@ describe("captured text in Langfuse is deleted after the retention period", () =
       expect((await purgeExpiredContent(NOW)).ok).toBe(true);
       failing = true;
       expect((await purgeExpiredContent(NOW)).ok).toBe(false);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(false);
     } finally {
       await langfuse.close();
     }
@@ -243,16 +261,16 @@ describe("captured text in Langfuse is deleted after the retention period", () =
     const langfuse = await fakeLangfuse();
     try {
       configure(langfuse.baseUrl);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(false);
       expect(contentPurgeState(NOW)).toBe("stale");
 
       await purgeExpiredContent(NOW);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(true);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(true);
       expect(contentPurgeState(NOW)).toBe("ok");
       // Deletion runs hourly. Three hours without a successful one and the
       // text could outlive its period unnoticed, so capture stops.
-      expect(capturesContentFor(OPERATOR, false, later(2 * HOUR))).toBe(true);
-      expect(capturesContentFor(OPERATOR, false, later(3 * HOUR + 1))).toBe(false);
+      expect(capturesContentFor(OPERATOR, "request_input", later(2 * HOUR))).toBe(true);
+      expect(capturesContentFor(OPERATOR, "request_input", later(3 * HOUR + 1))).toBe(false);
       expect(contentPurgeState(later(3 * HOUR + 1))).toBe("stale");
     } finally {
       await langfuse.close();
@@ -265,7 +283,7 @@ describe("captured text in Langfuse is deleted after the retention period", () =
       configure(langfuse.baseUrl);
       await purgeExpiredContent(NOW);
       setContentLedger(undefined);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(false);
     } finally {
       await langfuse.close();
     }
@@ -310,7 +328,7 @@ describe("captured text in Langfuse is deleted after the retention period", () =
       const result = await purgeExpiredContent(NOW);
 
       expect(result.ok).toBe(false);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(false);
       expect(report.reportError).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ operation: "langfuse.content_purge" }));
     } finally {
       await langfuse.close();
@@ -330,7 +348,7 @@ describe("captured text in Langfuse is deleted after the retention period", () =
       // until a run has sent everything due.
       expect(result).toEqual({ ok: false, deleted: 2000 });
       expect(ledger.rows.filter((r) => r.deleteSentAt === null)).toHaveLength(500);
-      expect(capturesContentFor(OPERATOR, false, NOW)).toBe(false);
+      expect(capturesContentFor(OPERATOR, "request_input", NOW)).toBe(false);
     } finally {
       await langfuse.close();
     }
@@ -343,11 +361,10 @@ describe("captured text in Langfuse is deleted after the retention period", () =
     expect(contentPurgeState(NOW)).toBe("off");
   });
 
-  it.each([
-    [undefined, 7], ["", 7], ["3", 3], ["14", 14], ["0", 7], ["15", 7], ["2.5", 7], ["7d", 7],
-  ])("reads LANGFUSE_CONTENT_RETENTION_DAYS=%p as %p days", (value, days) => {
+  it.each([undefined, "", "1", "3", "14", "30", "0", "7d"])("keeps captured text seven days whatever LANGFUSE_CONTENT_RETENTION_DAYS says (%p)", (value) => {
+    // The privacy page promises seven days; no setting may lengthen or shorten it.
     process.env = { ...originalEnv, LANGFUSE_CONTENT_RETENTION_DAYS: value };
     if (value === undefined) delete process.env.LANGFUSE_CONTENT_RETENTION_DAYS;
-    expect(contentRetentionDays()).toBe(days);
+    expect(contentRetentionDays()).toBe(7);
   });
 });

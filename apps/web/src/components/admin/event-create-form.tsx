@@ -139,6 +139,9 @@ export function EventCreateForm() {
     const found = validate()
     if (Object.keys(found).length > 0) { show(found); return }
     submitting.current = true
+    // What this request saves: a change made while it is in flight (a pasted
+    // image ignores the save lock) must stay unsaved afterwards.
+    const sent = { form, categoryIds, scheduleRows, image }
     const primaryCategoryId = categoryIds[0]
     setSaving(true)
     try {
@@ -175,7 +178,7 @@ export function EventCreateForm() {
         return
       }
       const event = await res.json() as { id: number; _seriesCount?: number }
-      markClean()
+      markClean(sent)
       const message = event._seriesCount && event._seriesCount > 1
         ? `Kreirano ${event._seriesCount} termina`
         : "Događaj kreiran"

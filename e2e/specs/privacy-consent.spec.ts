@@ -275,7 +275,7 @@ test.describe("session replay addresses", () => {
   // The recorder writes the page's address into the recording itself (at each
   // full snapshot and on each navigation), and keeps every attribute of the
   // page, where links carry the page's query onward (the calendar's returnTo).
-  test("a recording keeps no query string from the page, its links, a navigation or the referrer", async ({ page, adminApi }) => {
+  test("a recording keeps no query string from the page, its links, a navigation or the referrer", async ({ page, adminApi, baseURL }) => {
     const date = futureDate(45);
     const title = unique("E2E snimka kalendar");
     const event = await createPublishedEvent(adminApi, { title, date });
@@ -287,8 +287,12 @@ test.describe("session replay addresses", () => {
     };
     const recorded = () => JSON.stringify(posthog.named("$snapshot"));
 
-    await page.goto("/");
-    const referrer = new URL("/kalendar?probe=e2e-replay-referrer-secret", page.url()).href;
+    // The calendar is the tab's first page. PostHog keeps the referrer of a
+    // session's first page for all its events (save_referrer registers it
+    // once, in sessionStorage), so a page opened before this one would fix
+    // it to "$direct" whenever PostHog started there before the next
+    // navigation: the test failed or passed by that race.
+    const referrer = new URL("/kalendar?probe=e2e-replay-referrer-secret", baseURL).href;
     await page.goto(`/kalendar?pogled=mjesec&datum=${date.iso}&probe=e2e-replay-initial-secret`, { referer: referrer });
     // The page itself holds the query in a link: what the recording must not keep.
     const card = page.getByRole("link").filter({ hasText: title }).first();

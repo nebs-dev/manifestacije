@@ -147,6 +147,25 @@ describe("admin create form validation (UX-001)", () => {
     confirm.mockRestore()
   })
 
+  it("keeps a change made while the create was in flight unsaved (a pasted image, for one)", async () => {
+    let respond!: (value: unknown) => void
+    api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "POST" && !path.endsWith("/check")
+      ? new Promise((done) => { respond = done })
+      : ok(path.endsWith("/check") ? { hiddenMatch: false, matches: [] } : lists(path)))
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false)
+    await render(<EventCreateForm />)
+    await type(byId("event-title"), "Koncert u parku")
+    await type(container.querySelector<HTMLInputElement>('input[type="date"]')!, "2099-07-09")
+    await submit()
+    // The paste listener ignores the save lock; a typed change stands in for it here.
+    await type(byId("event-title"), "Koncert u parku 2")
+    await act(async () => respond(ok({ id: 9 })))
+    const open = (toastSuccess.mock.calls.at(-1)?.[1] as { action: { onClick: () => void } }).action
+    await act(async () => open.onClick())
+    expect(confirm).toHaveBeenCalledTimes(1)
+    confirm.mockRestore()
+  })
+
   it("requires an end date for a weekly repeat", async () => {
     await render(<EventCreateForm />)
     await type(byId("event-title"), "Koncert")

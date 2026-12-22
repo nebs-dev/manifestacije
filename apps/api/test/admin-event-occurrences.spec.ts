@@ -139,6 +139,24 @@ describe("admin occurrence operations", () => {
       ]);
     });
 
+    it("returns to the series' wall-clock time after an occurrence that falls in the spring DST gap", async () => {
+      // 28 March 2027 has no 02:00–02:59 in Zagreb. That one occurrence moves to 03:30 CEST;
+      // the weeks after it are 02:30 again, not 03:30.
+      const starts = await createdStarts({ startsAt: "2027-03-21T02:30:00+01:00", repeatWeeklyUntil: "2027-04-11" });
+      expect(starts.map((s) => s.startsAt)).toEqual([
+        "2027-03-21T01:30:00.000Z", "2027-03-28T01:30:00.000Z", "2027-04-04T00:30:00.000Z", "2027-04-11T00:30:00.000Z",
+      ]);
+    });
+
+    it("keeps the entered end time when the first occurrence spans the change to summer time", async () => {
+      // 01:30 CET to 04:30 CEST is two elapsed hours on 28 March, three on every later night.
+      const starts = await createdStarts({ startsAt: "2027-03-28T01:30:00+01:00", endsAt: "2027-03-28T04:30:00+02:00", repeatWeeklyUntil: "2027-04-04" });
+      expect(starts).toEqual([
+        { startsAt: "2027-03-28T00:30:00.000Z", endsAt: "2027-03-28T02:30:00.000Z" },
+        { startsAt: "2027-04-03T23:30:00.000Z", endsAt: "2027-04-04T02:30:00.000Z" },
+      ]);
+    });
+
     it("still refuses an end date before the start day", async () => {
       await expect(createdStarts({ startsAt: "2027-01-08T19:00:00+01:00", repeatWeeklyUntil: "2027-01-07" })).rejects.toBeInstanceOf(BadRequestException);
     });
