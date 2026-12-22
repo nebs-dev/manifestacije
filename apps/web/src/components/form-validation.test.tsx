@@ -127,6 +127,19 @@ describe("admin create form validation (UX-001)", () => {
     expect(errorOf("event-repeat-until")).toBe("Odaberite do kojeg datuma se događaj ponavlja.")
     expect(document.activeElement).toBe(byId("event-repeat-until"))
   })
+
+  it("accepts the start day itself as the last day of a weekly repeat, and refuses an earlier day", async () => {
+    await render(<EventCreateForm />)
+    await type(byId("event-title"), "Koncert")
+    await type(container.querySelector<HTMLInputElement>('input[type="date"]')!, "2099-07-09")
+    await act(async () => byId("repeat-weekly").click())
+    await type(byId("event-repeat-until"), "2099-07-08")
+    await submit()
+    expect(errorOf("event-repeat-until")).toBe("Datum ponavljanja ne smije biti prije početka.")
+    await type(byId("event-repeat-until"), "2099-07-09")
+    await submit()
+    expect(byId("event-repeat-until").getAttribute("aria-invalid")).toBeNull()
+  })
 })
 
 describe("admin edit form validation", () => {

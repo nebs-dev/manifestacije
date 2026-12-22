@@ -64,6 +64,13 @@ describe("shared deterministic duplicate matching", () => {
     expect(matchDuplicate(input({ repeatWeeklyUntil: "2026-07-24T18:00:00Z" }), event({ startsAt: "2026-07-17T18:00:00Z", endsAt: null }))).not.toBeNull();
     expect(duplicateSlots(input({ repeatWeeklyUntil: "2099-07-24" }))).toHaveLength(52);
   });
+  it("checks the same weekly days the creation makes: the last day included, the Zagreb time kept", () => {
+    // The admin form sends the chosen last day as UTC midnight.
+    const lastDay = duplicateSlots(input({ startsAt: "2027-01-08T19:00:00+01:00", endsAt: undefined, repeatWeeklyUntil: "2027-01-29T00:00:00.000Z" }));
+    expect(lastDay.map((s) => s.start.toISOString())).toEqual(["2027-01-08T18:00:00.000Z", "2027-01-15T18:00:00.000Z", "2027-01-22T18:00:00.000Z", "2027-01-29T18:00:00.000Z"]);
+    const acrossSummerTime = duplicateSlots(input({ startsAt: "2027-03-26T19:00:00+01:00", endsAt: undefined, repeatWeeklyUntil: "2027-04-02" }));
+    expect(acrossSummerTime.map((s) => s.start.toISOString())).toEqual(["2027-03-26T18:00:00.000Z", "2027-04-02T17:00:00.000Z"]);
+  });
 });
 
 describe("disclosure and no mutations", () => {

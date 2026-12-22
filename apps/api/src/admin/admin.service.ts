@@ -221,27 +221,46 @@ export class AdminService {
    * learn to expand, each occurrence becomes its own real, single-day Event
    * row — the shape every existing query already assumes.
    */
+  /**
+   * The last day of a weekly repeat, as a Zagreb calendar day (YYYY-MM-DD).
+   * The admin form sends the chosen date as UTC midnight
+   * (`new Date("2027-01-29").toISOString()`); the date part is the day the
+   * editor picked, and "Ponavlja se do (uključivo)" includes all of it.
+   */
+  private repeatUntilDay(value: string | undefined): string {
+    const day = /^(\d{4}-\d{2}-\d{2})/.exec(value ?? "")?.[1];
+    if (!day || Number.isNaN(new Date(`${day}T12:00:00Z`).getTime())) throw new BadRequestException("Neispravan datum ponavljanja");
+    return day;
+  }
+
+  /**
+   * Weekly starts from `first` to `untilDay` inclusive, each on the same
+   * Zagreb wall-clock time, so a 19:00 event stays at 19:00 after the change
+   * to or from summer time. At most 52: a year of weekly repeats is a
+   * generous ceiling against a mistyped end date.
+   */
+  private weeklyStarts(first: Date, untilDay: string): Date[] {
+    const MAX_OCCURRENCES = 52;
+    const starts: Date[] = [];
+    for (let at = first; zagrebDateKey(at) <= untilDay && starts.length < MAX_OCCURRENCES; at = shiftZagrebCalendarDays(at, 7)) {
+      starts.push(at);
+    }
+    return starts;
+  }
+
   private async createWeeklySeries(dto: AdminEventDto, createdByUserId?: number) {
     if (dto.occurrences) throw new BadRequestException("Tjedno ponavljanje podržava jedan početni termin bez occurrences rasporeda");
     if (!dto.startsAt) throw new BadRequestException("startsAt je obavezan za ponavljajući događaj");
     const start = new Date(dto.startsAt);
-    const until = new Date(dto.repeatWeeklyUntil!);
     if (Number.isNaN(start.getTime())) throw new BadRequestException("Neispravan datum početka");
-    if (Number.isNaN(until.getTime())) throw new BadRequestException("Neispravan datum ponavljanja");
-    if (until < start) throw new BadRequestException("Datum ponavljanja mora biti nakon početka");
+    const untilDay = this.repeatUntilDay(dto.repeatWeeklyUntil);
+    if (untilDay < zagrebDateKey(start)) throw new BadRequestException("Datum ponavljanja ne smije biti prije početka");
 
-    const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-    const MAX_OCCURRENCES = 52; // one year of weekly repeats — a generous ceiling against a mistyped end date
     const durationMs = dto.endsAt ? new Date(dto.endsAt).getTime() - start.getTime() : null;
-
-    const occurrences: { startsAt: string; endsAt?: string }[] = [];
-    for (let occurrenceStart = start.getTime(); occurrenceStart <= until.getTime(); occurrenceStart += WEEK_MS) {
-      if (occurrences.length >= MAX_OCCURRENCES) break;
-      occurrences.push({
-        startsAt: new Date(occurrenceStart).toISOString(),
-        endsAt: durationMs != null ? new Date(occurrenceStart + durationMs).toISOString() : undefined,
-      });
-    }
+    const occurrences = this.weeklyStarts(start, untilDay).map((occurrenceStart) => ({
+      startsAt: occurrenceStart.toISOString(),
+      endsAt: durationMs != null ? new Date(occurrenceStart.getTime() + durationMs).toISOString() : undefined,
+    }));
     if (occurrences.length === 0) throw new BadRequestException("Nijedan termin ne pada u zadani raspon");
 
     const { repeatWeeklyUntil: _repeatWeeklyUntil, ...base } = dto;
@@ -292,18 +311,11 @@ export class AdminService {
     const firstEnd = endHm ? zagrebLocalToUtc(firstDay.year, firstDay.month, firstDay.day, endHm[0], endHm[1]) : null;
     if (firstEnd && firstEnd <= firstStart) throw new BadRequestException("Vrijeme završetka mora biti nakon početka");
 
-    const until = new Date(`${dto.repeatWeeklyUntil}T23:59:59`);
-    if (Number.isNaN(until.getTime())) throw new BadRequestException("Neispravan datum ponavljanja");
-    if (until < firstStart) throw new BadRequestException("Datum ponavljanja mora biti nakon prvog termina");
+    const untilDay = this.repeatUntilDay(dto.repeatWeeklyUntil);
+    if (untilDay < zagrebDateKey(firstStart)) throw new BadRequestException("Datum ponavljanja ne smije biti prije prvog termina");
 
-    const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-    const MAX_OCCURRENCES = 52; // one year of weekly repeats — a generous ceiling against a mistyped end date
     const durationMs = firstEnd ? firstEnd.getTime() - firstStart.getTime() : null;
-
-    const occurrenceStarts: number[] = [];
-    for (let t = firstStart.getTime(); t <= until.getTime() && occurrenceStarts.length < MAX_OCCURRENCES; t += WEEK_MS) {
-      occurrenceStarts.push(t);
-    }
+    const occurrenceStarts = this.weeklyStarts(firstStart, untilDay).map((start) => start.getTime());
     if (occurrenceStarts.length === 0) throw new BadRequestException("Nijedan termin ne pada u zadani raspon");
 
     const updatedFirst = await this.prisma.event.update({

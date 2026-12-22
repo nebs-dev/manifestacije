@@ -1,3 +1,4 @@
+import { shiftZagrebCalendarDays } from "../common/weekend";
 import { zagrebDateKey } from "../common/zagreb-time";
 
 export type DuplicateInput = {
@@ -31,9 +32,11 @@ export function duplicateSlots(input: DuplicateInput) {
   });
   // Mirrors the existing admin weekly creation rule (up to 52 real Events).
   if (!input.occurrences?.length && slots.length === 1 && input.repeatWeeklyUntil) {
-    const until = new Date(input.repeatWeeklyUntil).getTime(), first = slots[0];
-    for (let week = 1; week < 52 && first.start.getTime() + week * 604800000 <= until; week++) {
-      slots.push({ ...first, start: new Date(first.start.getTime() + week * 604800000), end: new Date(first.end.getTime() + week * 604800000) });
+    // Same days as the creation: the last Zagreb day included, wall-clock time kept.
+    const untilDay = /^\d{4}-\d{2}-\d{2}/.exec(input.repeatWeeklyUntil)?.[0] ?? "", first = slots[0];
+    const duration = first.end.getTime() - first.start.getTime();
+    for (let week = 1, at = shiftZagrebCalendarDays(first.start, 7); week < 52 && zagrebDateKey(at) <= untilDay; week++, at = shiftZagrebCalendarDays(at, 7)) {
+      slots.push({ ...first, start: at, end: new Date(at.getTime() + duration) });
     }
   }
   return slots;

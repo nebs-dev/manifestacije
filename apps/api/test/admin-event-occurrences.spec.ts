@@ -107,4 +107,40 @@ describe("admin occurrence operations", () => {
       occurrences: [{ startsAt: "2026-08-14T18:00:00+02:00" }],
     })).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  describe("weekly series from the admin create form", () => {
+    const createdStarts = async (dto: Record<string, unknown>) => {
+      let id = 0;
+      const createFromDto = jest.fn().mockImplementation(async (input: { startsAt: string }) => ({ id: ++id, organizerId: null, startsAt: input.startsAt }));
+      await makeService({}, { createFromDto }).createEvent(dto as never);
+      return createFromDto.mock.calls.map(([input]: [{ startsAt: string; endsAt?: string }]) => ({ startsAt: input.startsAt, endsAt: input.endsAt }));
+    };
+
+    it("includes the last day of \"Ponavlja se do (uključivo)\", as the form sends it (UTC midnight of the chosen date)", async () => {
+      const starts = await createdStarts({ startsAt: "2027-01-08T19:00:00+01:00", repeatWeeklyUntil: new Date("2027-01-29").toISOString() });
+      expect(starts.map((s) => s.startsAt)).toEqual([
+        "2027-01-08T18:00:00.000Z", "2027-01-15T18:00:00.000Z", "2027-01-22T18:00:00.000Z", "2027-01-29T18:00:00.000Z",
+      ]);
+    });
+
+    it("accepts a plain date, and an end date equal to the start day gives one occurrence", async () => {
+      const starts = await createdStarts({ startsAt: "2027-01-08T19:00:00+01:00", repeatWeeklyUntil: "2027-01-08" });
+      expect(starts.map((s) => s.startsAt)).toEqual(["2027-01-08T18:00:00.000Z"]);
+    });
+
+    it("keeps the Zagreb wall-clock time across the change to summer time", async () => {
+      // Summer time starts on 28 March 2027: 19:00 is 18:00Z before, 17:00Z after.
+      const starts = await createdStarts({ startsAt: "2027-03-19T19:00:00+01:00", endsAt: "2027-03-19T21:00:00+01:00", repeatWeeklyUntil: "2027-04-09" });
+      expect(starts).toEqual([
+        { startsAt: "2027-03-19T18:00:00.000Z", endsAt: "2027-03-19T20:00:00.000Z" },
+        { startsAt: "2027-03-26T18:00:00.000Z", endsAt: "2027-03-26T20:00:00.000Z" },
+        { startsAt: "2027-04-02T17:00:00.000Z", endsAt: "2027-04-02T19:00:00.000Z" },
+        { startsAt: "2027-04-09T17:00:00.000Z", endsAt: "2027-04-09T19:00:00.000Z" },
+      ]);
+    });
+
+    it("still refuses an end date before the start day", async () => {
+      await expect(createdStarts({ startsAt: "2027-01-08T19:00:00+01:00", repeatWeeklyUntil: "2027-01-07" })).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
 });

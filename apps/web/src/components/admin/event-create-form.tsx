@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { EventImagePicker, type EventImageValue } from "@/components/admin/event-image-picker"
 import { authedFetch } from "@/lib/admin/api"
+import { zagrebDateKey } from "@/lib/event-end"
 import { EVENT_STATUS_OPTIONS, toApiEventStatus } from "@/lib/admin/status"
 import type { AdminOrganizer, EventStatus } from "@/lib/admin/types"
 import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-duplicate-warning"
@@ -120,7 +121,8 @@ export function EventCreateForm() {
       if (!form.repeatWeeklyUntil) found[ID.repeatUntil] = "Odaberite do kojeg datuma se događaj ponavlja."
       else if (Object.keys(scheduleErrors).length === 0 && scheduleRows.length === 1) {
         const first = scheduleRowsToApi(scheduleRows)[0]
-        if (new Date(form.repeatWeeklyUntil) < new Date(first.startsAt)) found[ID.repeatUntil] = "Datum ponavljanja mora biti nakon početka."
+        // Calendar days in Zagreb: the last day is included, so the start day itself is allowed.
+        if (form.repeatWeeklyUntil < zagrebDateKey(new Date(first.startsAt))) found[ID.repeatUntil] = "Datum ponavljanja ne smije biti prije početka."
       }
     }
     // Publishing needs a place the API can map to a region (assertPublishableLocation).
