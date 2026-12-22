@@ -60,11 +60,12 @@ export function EventScheduleEditor({
             const value = field === "date" ? row.date : field === "start" ? row.startTime : row.endTime
             return (
               <div key={field} className="flex flex-col gap-1.5">
-                <Label htmlFor={id}>{text}{field !== "end" && <RequiredMark />}</Label>
+                <div className="flex items-center"><Label htmlFor={id}>{text}</Label>{field !== "end" && <RequiredMark />}</div>
                 <Input
                   id={id}
                   type={field === "date" ? "date" : "time"}
                   value={value}
+                  aria-required={field === "end" ? undefined : true}
                   disabled={disabled || (field !== "date" && row.isAllDay)}
                   {...fieldA11y(id, errors)}
                   onChange={(event) => update(row.key, field === "date" ? { date: event.target.value } : field === "start" ? { startTime: event.target.value } : { endTime: event.target.value })}

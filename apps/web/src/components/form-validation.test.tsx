@@ -72,11 +72,12 @@ describe("admin create form validation (UX-001)", () => {
     expect(container.querySelector("#event-title-error")).toBeNull()
   })
 
-  it("marks required fields visibly and for assistive technology", async () => {
+  it("marks required fields visibly (asterisk) and for assistive technology (aria-required), leaving the label name intact", async () => {
     await render(<EventCreateForm />)
     const label = container.querySelector('label[for="event-title"]')!
     expect(label.textContent).toContain("*")
-    expect(label.querySelector(".sr-only")?.textContent).toContain("obavezno")
+    expect(byId("event-title").getAttribute("aria-required")).toBe("true")
+    expect(label.textContent?.replace("*", "")).toBe("Naziv")
   })
 
   it("keeps everything typed after a server 400 and shows a schedule error inline", async () => {
@@ -151,16 +152,22 @@ describe("admin edit form validation", () => {
 })
 
 describe("organizer form validation (UX-001)", () => {
-  it("marks title, description, schedule and category inline and focuses the title", async () => {
+  it("marks title, schedule and category inline and focuses the title; description only for published edits", async () => {
     await render(<OrganizerEventForm />)
     await submit()
     expect(errorOf("organizer-title")).toBe("Unesite naziv događaja.")
-    expect(errorOf("organizer-description")).toBe("Unesite opis događaja.")
+    expect(byId("organizer-description").getAttribute("aria-invalid")).toBeNull()
     expect(document.querySelector("#organizer-category-first-error")?.textContent).toBe("Odaberite barem jednu kategoriju.")
     expect(container.querySelector('input[type="date"]')!.getAttribute("aria-invalid")).toBe("true")
     expect(document.activeElement).toBe(byId("organizer-title"))
     expect(toastError).not.toHaveBeenCalled()
     expect(saves()).toHaveLength(0)
+  })
+  it("requires a description when editing a published event (the API's revision rule)", async () => {
+    await render(<OrganizerEventForm eventId={5} published initial={{ title: "Jazz", description: "", startsAt: "2099-07-09T20:00:00Z", categoryId: 1 }} />)
+    await submit()
+    expect(errorOf("organizer-description")).toBe("Unesite opis događaja.")
+    expect(document.activeElement).toBe(byId("organizer-description"))
   })
   it("keeps the entered data when the server rejects the save", async () => {
     api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "POST" && !path.endsWith("/check") ? failed(400, "Odaberite barem jednu kategoriju.") : ok({ hiddenMatch: false, matches: [] }))

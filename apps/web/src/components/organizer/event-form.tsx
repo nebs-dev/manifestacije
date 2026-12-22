@@ -169,10 +169,12 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   }
 
   /** The rules the API applies on this path today, reported per field. */
+  const descriptionRequired = Boolean(eventId && published)
   function validate() {
     const found: Record<string, string> = {}
     if (!title.trim()) found[ID.title] = "Unesite naziv događaja."
-    if (!description.trim()) found[ID.description] = "Unesite opis događaja."
+    // The API demands a description only for edits to a published event.
+    if (descriptionRequired && !description.trim()) found[ID.description] = "Unesite opis događaja."
     Object.assign(found, validateScheduleRows(scheduleRows, ID.schedule))
     if (categoryIds.length === 0) found[ID.categories] = "Odaberite barem jednu kategoriju."
     const urls = organizerUrlErrors({ ticketUrl, sourceUrl }, initial)
@@ -256,9 +258,9 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
           <Field label="Naziv događaja" htmlFor={ID.title} required error={errors[ID.title]}>
             <Input id={ID.title} name="title" value={title} onChange={e => { clear(ID.title); setTitle(e.target.value) }} placeholder="npr. Jazz večer u Galeriji" aria-required="true" {...A(ID.title)} />
           </Field>
-          <Field label="Opis" htmlFor={ID.description} required error={errors[ID.description]}>
+          <Field label="Opis" htmlFor={ID.description} required={descriptionRequired} error={errors[ID.description]}>
             <RichTextEditor id={ID.description} name="description" value={description} onChange={(value) => { clear(ID.description); setDescription(value) }} rows={5} placeholder="Opišite događaj…"
-              required invalid={Boolean(errors[ID.description])} describedBy={errors[ID.description] ? errorIdFor(ID.description) : undefined} />
+              required={descriptionRequired} invalid={Boolean(errors[ID.description])} describedBy={errors[ID.description] ? errorIdFor(ID.description) : undefined} />
           </Field>
         </CardContent>
       </Card>

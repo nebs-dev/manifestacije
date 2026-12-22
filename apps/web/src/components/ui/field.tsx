@@ -167,14 +167,10 @@ function FieldSeparator({
   )
 }
 
-/** Visible asterisk for a required field, with the word for assistive tech. */
+/** Visible asterisk for a required field. It is decorative: the control itself
+ *  carries `aria-required`, which keeps the label's accessible name unchanged. */
 function RequiredMark({ className }: { className?: string }) {
-  return (
-    <>
-      <span aria-hidden className={cn("text-destructive", className)}>*</span>
-      <span className="sr-only"> (obavezno)</span>
-    </>
-  )
+  return <span aria-hidden className={cn("ml-0.5 text-destructive", className)}>*</span>
 }
 
 function FieldError({

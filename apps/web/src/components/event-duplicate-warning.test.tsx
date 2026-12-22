@@ -168,7 +168,7 @@ describe("actual creation forms", () => {
     expect(JSON.parse(creates()[0][1].body).startsAt).toBe("2099-07-09T20:00:00.000Z")
   })
   it("organizer uses the private-aware endpoint before creating, while edits bypass this creation warning", async () => {
-    await render(<OrganizerEventForm initial={{ ...input, description: "Opis", categoryId: 1, isFree: true }} />)
+    await render(<OrganizerEventForm initial={{ ...input, categoryId: 1, isFree: true }} />)
     await submit()
     expect(api).toHaveBeenCalledWith("/api/organizer/duplicates/check", expect.objectContaining({ method: "POST" }))
     expect(creates()).toHaveLength(0)

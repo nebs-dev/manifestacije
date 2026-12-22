@@ -38,7 +38,7 @@ export async function confirmDuplicateIfOffered(page: Page, timeout = 4000): Pro
  * appeared — identical behaviour in both engines once the field is on screen.
  */
 export async function pickLocation(page: Page, query: string, option: RegExp): Promise<void> {
-  const box: Locator = page.getByRole("combobox", { name: /Pretraži adresu|Pretraži/ }).first();
+  const box: Locator = page.getByRole("combobox", { name: /Pretraži adresu|Pretraži|Precizna lokacija/ }).first();
   await box.scrollIntoViewIfNeeded();
   await box.fill(query);
   // `.last()`: the admin form also offers venues already saved in the
