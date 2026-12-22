@@ -7,7 +7,7 @@ import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-
 import { FormEvent, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { X } from "lucide-react"
+import { Check, X } from "lucide-react"
 import { API_URL } from "@/lib/api"
 import { orgFetch, type Category } from "@/lib/organizer/api"
 import { Button } from "@/components/ui/button"
@@ -246,7 +246,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   }
 
   return (
-    <form id="event-form" noValidate onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} onSubmit={submit} className="flex flex-col gap-6">
+    <form id="event-form" noValidate onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} onSubmit={submit} className="group/organizer-form flex flex-col gap-6 [&_:is(input,textarea,select,[contenteditable=true])]:scroll-mb-24">
       <FormErrorSummary errors={errors} />
       {duplicates.warning}
       <p className="-mb-2 text-xs text-muted-foreground"><span aria-hidden className="text-destructive">*</span> označava obavezno polje.</p>
@@ -255,6 +255,24 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
           on. display:contents keeps the layout; the duplicate warning stays
           outside so its Continue/Cancel buttons remain usable. */}
       <fieldset disabled={loading} aria-busy={loading} className="contents">
+      {/* D-4: the poster first. Organizers usually have one, and it tells the
+          reviewer most of what the fields below repeat. */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Plakat ili slika</CardTitle>
+          <CardDescription>Neobavezno, ali preporučeno: dodajte plakat ili fotografiju događaja.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <EventImagePicker
+            value={image}
+            onChange={setImage}
+            hideUrlField
+            uploadPath="/api/organizer/uploads/event-image"
+            uploadFetch={orgFetch}
+          />
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>Osnovni podaci</CardTitle>
@@ -299,38 +317,34 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
       </Card>
 
       <Card>
-        <CardHeader><CardTitle id="organizer-categories-label">Kategorije{categoryRequired && <RequiredMark />}</CardTitle></CardHeader>
+        <CardHeader>
+          <CardTitle id="organizer-categories-label">Kategorije{categoryRequired && <RequiredMark />}</CardTitle>
+          <CardDescription>Odaberite jednu ili više.</CardDescription>
+        </CardHeader>
         <CardContent>
-          <div role="group" aria-labelledby="organizer-categories-label" className="grid gap-2 sm:grid-cols-2">
-            {categories.map((cat, index) => (
-              <label key={cat.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                <input
-                  id={index === 0 ? ID.categories : undefined}
-                  type="checkbox"
-                  checked={categoryIds.includes(cat.id)}
-                  onChange={() => toggleCategory(cat.id)}
-                  className="size-4 rounded border-input accent-primary"
-                  {...(index === 0 ? A(ID.categories) : {})}
-                />
-                <span>{cat.name}</span>
-                {categoryIds[0] === cat.id && <span className="text-xs text-muted-foreground">(primarna)</span>}
-              </label>
-            ))}
+          {/* Chips are native checkboxes in their labels: one tab stop each,
+              Space toggles, and the checked state is announced as before. */}
+          <div role="group" aria-labelledby="organizer-categories-label" className="flex flex-wrap gap-2">
+            {categories.map((cat, index) => {
+              const checked = categoryIds.includes(cat.id)
+              return (
+                <label key={cat.id} className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${checked ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background hover:bg-muted"}`}>
+                  <input
+                    id={index === 0 ? ID.categories : undefined}
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleCategory(cat.id)}
+                    className="sr-only"
+                    {...(index === 0 ? A(ID.categories) : {})}
+                  />
+                  {checked && <Check className="size-3.5" aria-hidden />}
+                  <span>{cat.name}</span>
+                  {categoryIds[0] === cat.id && <span className="text-xs opacity-80">(primarna)</span>}
+                </label>
+              )
+            })}
           </div>
           {errors[ID.categories] && <FieldError id={errorIdFor(ID.categories)} className="mt-2">{errors[ID.categories]}</FieldError>}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader><CardTitle>Slika</CardTitle></CardHeader>
-        <CardContent>
-          <EventImagePicker
-            value={image}
-            onChange={setImage}
-            hideUrlField
-            uploadPath="/api/organizer/uploads/event-image"
-            uploadFetch={orgFetch}
-          />
         </CardContent>
       </Card>
 
@@ -356,7 +370,11 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
         </CardContent>
       </Card>
 
-      <div className="flex gap-3">
+      {/* D-4: the primary action stays in reach while scrolling a long form.
+          Sticky (not fixed) so it never leaves the form, and static on a
+          touch screen while a field has focus, so it cannot sit on top of the
+          field or above the on-screen keyboard. */}
+      <div role="group" aria-label="Radnje obrasca" className="sticky bottom-0 z-10 -mx-1 flex gap-3 border-t border-border bg-background/95 px-1 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 pointer-coarse:group-has-[:is(input:not([type=checkbox]),textarea,[contenteditable=true]):focus]/organizer-form:static">
         <Button type="submit" disabled={loading}>
           {loading ? "Slanje…" : eventId ? "Spremi promjene" : "Pošalji na pregled"}
         </Button>
