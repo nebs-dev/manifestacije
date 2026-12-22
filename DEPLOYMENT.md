@@ -371,7 +371,8 @@ Even with the flag on, a model call carries text only when all of these hold:
   organizer submission with a URL), `stored_source` (a re-parse, a
   supplement to an existing event, which reads the event's stored details)
   and `automated` (monitored sources, including an admin's "Run now", and
-  scripts) are never captured, whoever triggers them. TypeScript requires `contentOrigin` whenever a call
+  scripts) are never captured, whoever triggers them. TypeScript requires
+  `contentOrigin` whenever a call
   passes telemetry; a call without telemetry, or without `contentOrigin`, is
   never captured.
 

@@ -444,6 +444,39 @@ describe("AI extraction traces sent to Langfuse", () => {
       }
     });
 
+    it("does not capture an organizer who is listed in configuration but is not an approved operator", async () => {
+      const langfuse = await fakeLangfuse();
+      try {
+        configure(langfuse.baseUrl, true, { ...ALL_OPERATORS, LANGFUSE_CAPTURE_CONTENT_USER_IDS: "12,30,32,33" });
+        expect((await purgeExpiredContent()).ok).toBe(true);
+        const result = await extractAs({ userId: 12, role: "ORGANIZER" }, { operation: "organizer.submission", ids: { event_source_id: 92 }, contentOrigin: "request_input" });
+        await flushLangfuse();
+
+        expect(exported()).not.toContain("Queen & ABBA");
+        expect(exported()).not.toContain(CONTENT_OBSERVATION_NAME);
+        expect(result.candidates[0]._ai).toMatchObject({ contentCaptured: false });
+      } finally {
+        await langfuse.close();
+      }
+    });
+
+    it("fails closed for Andrijana's manual source when no deletion run has succeeded", async () => {
+      const langfuse = await fakeLangfuse();
+      try {
+        configure(langfuse.baseUrl, true, ALL_OPERATORS);
+        // No purgeExpiredContent(): deletion is not known to work.
+        const parsed = await manualSourceAs({ userId: 30, role: "ADMIN" });
+        await flushLangfuse();
+
+        expect(exported()).not.toContain("Queen & ABBA");
+        expect(spans.getFinishedSpans().map((span) => span.name)).not.toContain(CONTENT_OBSERVATION_NAME);
+        expect(parsed.candidates[0]._ai).toMatchObject({ contentCaptured: false });
+        expect(recordedTraces).toEqual([]);
+      } finally {
+        await langfuse.close();
+      }
+    });
+
     it("does not capture Andrijana's manual source when configuration leaves account 30 out", async () => {
       const langfuse = await fakeLangfuse();
       try {
