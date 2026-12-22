@@ -4,7 +4,7 @@ import { useState } from "react"
 import Image from "next/image"
 import { ExternalLink, Search } from "lucide-react"
 
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { safeExternalUrl } from "@/lib/safe-url"
 import type { EventSource } from "@/lib/admin/types"
@@ -67,15 +67,11 @@ export function SourceEvidence({ source, highlight }: { source: EventSource; hig
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-heading text-sm font-semibold">Izvor</h3>
         {url && (
-          <Button
-            variant="outline"
-            size="sm"
-            nativeButton={false}
-            render={<a href={url} target="_blank" rel="noreferrer" />}
-          >
+          <ButtonLink variant="outline"
+            size="sm" href={url} target="_blank" rel="noreferrer">
             <ExternalLink data-icon="inline-start" />
             Otvori
-          </Button>
+          </ButtonLink>
         )}
       </div>
 

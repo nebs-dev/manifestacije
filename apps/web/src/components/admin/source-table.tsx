@@ -5,7 +5,7 @@ import Link from "next/link"
 import { Eye, RefreshCw, Globe, Mail, FileText, Trash2, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import {
   Select,
   SelectContent,
@@ -275,10 +275,10 @@ export function SourceTable({
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/admin/sources/${s.id}`} />}>
+                      <ButtonLink variant="outline" size="sm" href={`/admin/sources/${s.id}`}>
                         <Eye data-icon="inline-start" />
                         Pregled
-                      </Button>
+                      </ButtonLink>
                       <Button
                         variant="ghost"
                         size="icon-sm"

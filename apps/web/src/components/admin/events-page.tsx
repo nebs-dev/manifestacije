@@ -10,7 +10,7 @@ import { EventsTable } from "@/components/admin/events-table"
 import { EventCreatorReport } from "@/components/admin/event-creator-report"
 import { eventFilterParams, parseEventFilters, type EventFilters } from "@/lib/admin/event-filters"
 import { TableLoadingState, ErrorState } from "@/components/admin/states"
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import { authedFetch } from "@/lib/admin/api"
 import { adaptEvent } from "@/lib/admin/adapters"
 import type { AdminEvent } from "@/lib/admin/types"
@@ -117,7 +117,7 @@ export default function AdminEventsPage({
         title="Događaji"
         description="Svi događaji u sustavu, neovisno o statusu."
         breadcrumbs={[{ label: "Administracija", href: "/admin" }, { label: "Događaji" }]}
-        actions={<Button nativeButton={false} render={<Link href="/admin/events/new" />}><Plus data-icon="inline-start" />Novi događaj</Button>}
+        actions={<ButtonLink href="/admin/events/new"><Plus data-icon="inline-start" />Novi događaj</ButtonLink>}
       />
       <EventCreatorReport filters={filters} onChange={setFiltersAndResetPage} />
       {loading && !hasLoaded ? (

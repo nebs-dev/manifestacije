@@ -145,7 +145,7 @@ test("clearing six discovered candidates", async ({ adminPage: page, adminApi, a
       await journey.click(category, "category has to be ticked by hand");
     }
 
-    await journey.click(page.getByRole("button", { name: "Kreiraj događaj", exact: true }).first());
+    await journey.click(page.getByRole("button", { name: "Kreiraj i sljedeći", exact: true }).first());
     await expect(page.getByText("Događaj kreiran").first()).toBeVisible();
     created += 1;
     journey.end();
