@@ -42,6 +42,18 @@ describe("date plausibility warning reaches the parsed candidate", () => {
     expect(warning).toContain("2026");
   });
 
+  it("also reads the text typed next to an attached poster: its full date is evidence for the year", async () => {
+    // A poster plus a pasted announcement is a common manual source. The
+    // pixels cannot be checked, but the typed text can.
+    create.mockResolvedValue({ content: [{ type: "text", text: JSON.stringify({ candidates: [event()] }) }], stop_reason: "end_turn" });
+    const { candidates } = await new AiEventParserService().parseBatchWithLlm({
+      rawText: "Proljetni sajam, nedjelja 28.03.2026. u 10:00, Bijelo Brdo.",
+      screenshots: [{ base64: Buffer.from("poster").toString("base64"), mediaType: "image/png" }],
+    });
+    expect(candidates[0].startsAt.slice(0, 10)).toBe("2027-03-28");
+    expect(candidates[0].warnings.join(" ")).toMatch(/parser je odabrao 2027\., a izvor navodi 2026/);
+  });
+
   it("is quiet when the quote states the year", async () => {
     const { candidates } = await parse("Proljetni sajam 28.03.2027. u 10:00.", event({ dateText: "28.03.2027." }));
     expect(candidates[0].warnings.join(" ")).not.toMatch(/nije potvrđena izvorom|6 mjeseci/);

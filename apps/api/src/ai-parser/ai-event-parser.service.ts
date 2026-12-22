@@ -944,7 +944,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         if (!/20\d{2}/.test(evidence.dateText || "")) warnings.push(`Godina nije navedena; provjerite pretpostavljenu godinu ${date.slice(0, 4)}.`);
         // Advisory, per occurrence: the year the parser settled on against the
         // years the source itself writes next to this day. Never changes the date.
-        warnings.push(...datePlausibilityWarnings({ date, dateText: evidence.dateText || "", sourceText: isScreenshot ? "" : text, now: new Date() }));
+        // Text typed or pasted next to a poster is evidence too; the pixels are not.
+        warnings.push(...datePlausibilityWarnings({ date, dateText: evidence.dateText || "", sourceText: text, now: new Date() }));
         return normalized;
       };
       const normalizeEnd = (raw: string | null | undefined, evidence: Evidence, start: string): string => {
