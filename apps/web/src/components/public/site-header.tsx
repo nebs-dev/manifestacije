@@ -51,24 +51,30 @@ export function SiteHeader({
           </span>
         </Link>
 
-        {/* Search */}
-        <form
-          id="site-header-search-form-desktop"
-          onSubmit={onSearch}
-          className={cn(
-            "hidden flex-1 items-center gap-2 rounded-full border px-4 py-2 lg:flex",
-            isInk ? "border-white/15 bg-white/5" : "border-border bg-muted/60",
-          )}
-        >
-          <Search className="size-4 opacity-60" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Pretraži događaje, gradove, izvođače…"
-            className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-            aria-label="Pretraži događaje"
-          />
-        </form>
+        {/* Search. Left out on /eventi (D-10): there the filter sidebar's
+            search is the page's search, and two boxes competed. The spacer
+            keeps the nav where it was. The mobile menu keeps its search. */}
+        {pathname === "/eventi" ? (
+          <div className="hidden flex-1 lg:block" aria-hidden />
+        ) : (
+          <form
+            id="site-header-search-form-desktop"
+            onSubmit={onSearch}
+            className={cn(
+              "hidden flex-1 items-center gap-2 rounded-full border px-4 py-2 lg:flex",
+              isInk ? "border-white/15 bg-white/5" : "border-border bg-muted/60",
+            )}
+          >
+            <Search className="size-4 opacity-60" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Pretraži događaje, gradove, izvođače…"
+              className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              aria-label="Pretraži događaje"
+            />
+          </form>
+        )}
 
         {/* Nav links */}
         <nav className="hidden items-center gap-1 xl:flex">
