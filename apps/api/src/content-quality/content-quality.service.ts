@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { EventStatus } from "@prisma/client";
+import { DuplicateStatus, EventStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { assessEvent, findDuplicatePairs, pairKey, type IssueCode, type QualityEvent } from "./content-quality";
 
@@ -43,7 +43,7 @@ export class ContentQualityService {
    */
   async report(now = new Date()) {
     const since = new Date(now.getTime() - 86_400_000);
-    const [rows, dismissed] = await Promise.all([
+    const [rows, decided] = await Promise.all([
       this.prisma.event.findMany({
         where: {
           status: { in: [EventStatus.PUBLISHED, EventStatus.PENDING_REVIEW] },
@@ -57,11 +57,11 @@ export class ContentQualityService {
         orderBy: [{ startsAt: "asc" }, { id: "asc" }],
         take: MAX_EVENTS,
       }),
-      this.prisma.eventDuplicateCandidate.findMany({ where: { status: "DISMISSED" }, select: { eventAId: true, eventBId: true } }),
+      this.prisma.eventDuplicateCandidate.findMany({ where: { status: { in: [DuplicateStatus.DISMISSED, DuplicateStatus.MERGED] } }, select: { eventAId: true, eventBId: true } }),
     ]);
-    const events = rows as unknown as QualityEvent[];
-    const dismissedKeys = new Set(dismissed.map((row) => pairKey(row.eventAId, row.eventBId)));
-    const duplicates = findDuplicatePairs(events, dismissedKeys);
+    const events: QualityEvent[] = rows;
+    const decidedKeys = new Set(decided.map((row) => pairKey(row.eventAId, row.eventBId)));
+    const duplicates = findDuplicatePairs(events, decidedKeys);
     const counts: Partial<Record<IssueCode | "duplicate", number>> = { duplicate: duplicates.length };
     const assessed = events.map((event) => {
       const issues = assessEvent(event);
@@ -89,11 +89,15 @@ export class ContentQualityService {
     const [low, high] = eventAId < eventBId ? [eventAId, eventBId] : [eventBId, eventAId];
     const found = await this.prisma.event.count({ where: { id: { in: [low, high] } } });
     if (found !== 2) throw new NotFoundException("Događaj nije pronađen.");
+    const key = { eventAId_eventBId: { eventAId: low, eventBId: high } };
+    // A decision already taken in the duplicate queue (/admin/duplicates) stands.
+    const existing = await this.prisma.eventDuplicateCandidate.findUnique({ where: key, select: { status: true } });
+    if (existing && existing.status !== DuplicateStatus.OPEN) return { eventAId: low, eventBId: high, status: existing.status };
     await this.prisma.eventDuplicateCandidate.upsert({
-      where: { eventAId_eventBId: { eventAId: low, eventBId: high } },
-      update: { status: "DISMISSED" },
-      create: { eventAId: low, eventBId: high, score: 0, reason: "Nije duplikat (Kvaliteta sadržaja)", status: "DISMISSED" },
+      where: key,
+      update: { status: DuplicateStatus.DISMISSED },
+      create: { eventAId: low, eventBId: high, score: 0, reason: "Nije duplikat (Kvaliteta sadržaja)", status: DuplicateStatus.DISMISSED },
     });
-    return { eventAId: low, eventBId: high, status: "DISMISSED" };
+    return { eventAId: low, eventBId: high, status: DuplicateStatus.DISMISSED };
   }
 }

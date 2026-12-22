@@ -159,6 +159,11 @@ describe("content quality: probable duplicates", () => {
     expect(findDuplicatePairs([at(5, "Kune", "Korzo"), { ...at(6, "Kune", "Trg"), startsAt: new Date(Date.parse("2026-12-30T18:30:00Z") + 3 * 3600000) }])).toEqual([]);
   });
 
+  it("compares an event linked to the town with one that only names it", () => {
+    const named = { ...dakovo(1338, "Kune"), cityId: null, city: null, cityName: "Đakovo" };
+    expect(findDuplicatePairs([dakovo(1791, "Koncert – Kune"), named]).map((pair) => pairKey(pair.a.id, pair.b.id))).toEqual(["1338:1791"]);
+  });
+
   it("never pairs events in different towns, and leaves out a pair marked as not a duplicate", () => {
     const osijek = { ...dakovo(2, "Kune"), cityId: 9, city: { name: "Osijek", slug: "osijek" }, cityName: "Osijek" };
     expect(findDuplicatePairs([dakovo(1, "Koncert – Kune"), osijek])).toEqual([]);
@@ -181,7 +186,7 @@ describe("content quality: the admin endpoint", () => {
   function prismaWith(rows: QualityEvent[], dismissed: { eventAId: number; eventBId: number }[] = []) {
     return {
       event: { findMany: jest.fn().mockResolvedValue(rows), count: jest.fn().mockResolvedValue(2), update: jest.fn(), delete: jest.fn() },
-      eventDuplicateCandidate: { findMany: jest.fn().mockResolvedValue(dismissed), upsert: jest.fn().mockResolvedValue({}) },
+      eventDuplicateCandidate: { findMany: jest.fn().mockResolvedValue(dismissed), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}) },
     };
   }
 
@@ -197,6 +202,12 @@ describe("content quality: the admin endpoint", () => {
     expect(report.counts).toEqual({ duplicate: 0, mixed_script: 1 });
   });
 
+  it("leaves out pairs already decided in the duplicate queue, merged or dismissed", async () => {
+    const prisma = prismaWith([]);
+    await new ContentQualityService(prisma as never).report();
+    expect(prisma.eventDuplicateCandidate.findMany.mock.calls[0][0].where).toEqual({ status: { in: ["DISMISSED", "MERGED"] } });
+  });
+
   it("leaves out a pair already dismissed in the duplicate queue", async () => {
     const rows = [event({ id: 1791, title: "Koncert – Kune", slug: "koncert-kune" }), event({ id: 1338, title: "Kune", slug: "kune" })];
     expect((await new ContentQualityService(prismaWith(rows) as never).report()).duplicates.map((pair) => [pair.a.id, pair.b.id])).toEqual([[1791, 1338]]);
@@ -209,6 +220,15 @@ describe("content quality: the admin endpoint", () => {
     expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { eventAId_eventBId: { eventAId: 1338, eventBId: 1791 } }, update: { status: "DISMISSED" } }));
     expect(prisma.event.update).not.toHaveBeenCalled();
     expect(prisma.event.delete).not.toHaveBeenCalled();
+  });
+
+  it("leaves an earlier decision in the duplicate queue as it was", async () => {
+    const prisma = prismaWith([]);
+    prisma.eventDuplicateCandidate.findUnique.mockResolvedValue({ status: "MERGED" });
+    (prisma.eventDuplicateCandidate as Record<string, jest.Mock>).update = jest.fn();
+    await expect(new ContentQualityService(prisma as never).dismissPair(1791, 1338)).resolves.toEqual({ eventAId: 1338, eventBId: 1791, status: "MERGED" });
+    expect(prisma.eventDuplicateCandidate.upsert).not.toHaveBeenCalled();
+    expect((prisma.eventDuplicateCandidate as Record<string, jest.Mock>).update).not.toHaveBeenCalled();
   });
 
   it("refuses a pair of one event, or of an event that does not exist", async () => {

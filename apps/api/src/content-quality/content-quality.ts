@@ -1,5 +1,5 @@
 import { explicitlyDatedDays, sourceDates } from "../ai-parser/date-evidence";
-import { coreTitleSimilarity, matchDuplicate, normalizeDuplicateText, titleSimilarity, type DuplicateRecord } from "../duplicates/duplicate-matching";
+import { matchDuplicate, normalizeDuplicateText, titleMatch, type DuplicateRecord } from "../duplicates/duplicate-matching";
 import { zagrebDateKey } from "../common/zagreb-time";
 
 /**
@@ -262,16 +262,13 @@ const PLACE_CONFLICT_SIMILARITY = 0.85;
  */
 function placeConflictMatch(a: QualityEvent, b: QualityEvent): { score: number; reasons: string[] } | null {
   if (Math.abs(a.startsAt.getTime() - b.startsAt.getTime()) > SAME_START_MS) return null;
-  const city = a.city?.name || a.cityName || "";
-  const whole = titleSimilarity(a.title, b.title);
-  const core = coreTitleSimilarity(a.title, b.title, city);
-  const similarity = Math.max(whole, core);
-  if (similarity < PLACE_CONFLICT_SIMILARITY) return null;
+  const title = titleMatch(a.title, b.title, a.city?.name || a.cityName || "");
+  if (title.similarity < PLACE_CONFLICT_SIMILARITY) return null;
   const venues = Boolean(a.venue?.name && b.venue?.name);
   return {
-    score: Math.round(similarity * 80) / 100,
+    score: Math.round(title.similarity * 80) / 100,
     reasons: [
-      whole === 1 ? "Podudaranje naslova" : core > whole ? "Naslov se podudara bez općenitih riječi (npr. „koncert”)" : "Sličan naslov",
+      title.reason,
       "Isti grad i početak",
       venues ? "Mjesto održavanja se razlikuje: provjerite je li isto mjesto" : "Adresa se razlikuje: provjerite je li isto mjesto",
     ],
@@ -283,21 +280,25 @@ function placeConflictMatch(a: QualityEvent, b: QualityEvent): { score: number; 
  * duplicate warning shown while an event is entered (duplicate-matching.ts),
  * plus same-start pairs whose place disagrees (placeConflictMatch).
  * Events are compared only within their own town, so the work stays small.
- * Pairs an operator marked "not a duplicate" are left out.
+ * Pairs already decided in the duplicate queue (merged or dismissed) are left out.
  */
-export function findDuplicatePairs(events: QualityEvent[], dismissed: Set<string> = new Set()): DuplicatePair[] {
+export function findDuplicatePairs(events: QualityEvent[], decided: Set<string> = new Set()): DuplicatePair[] {
   const byTown = new Map<string, QualityEvent[]>();
   for (const event of events) {
-    const town = event.cityId ? `id:${event.cityId}` : `name:${normalizeDuplicateText(event.city?.name || event.cityName || "")}`;
-    if (town === "name:") continue;
-    byTown.set(town, [...(byTown.get(town) ?? []), event]);
+    // By the town's name, so an event linked to the town and one that only
+    // names it are compared; an event with no town cannot be placed.
+    const town = normalizeDuplicateText(event.city?.name || event.cityName || "");
+    if (!town) continue;
+    const group = byTown.get(town);
+    if (group) group.push(event);
+    else byTown.set(town, [event]);
   }
   const pairs: DuplicatePair[] = [];
   for (const group of byTown.values()) {
     for (let i = 0; i < group.length; i++) {
       for (let j = i + 1; j < group.length; j++) {
         const [a, b] = [group[i], group[j]];
-        if (dismissed.has(pairKey(a.id, b.id))) continue;
+        if (decided.has(pairKey(a.id, b.id))) continue;
         const match = matchDuplicate(asRecord(a), asRecord(b)) ?? placeConflictMatch(a, b);
         if (match) pairs.push({ a, b, score: match.score, reasons: match.reasons });
       }

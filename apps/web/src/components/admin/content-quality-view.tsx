@@ -97,7 +97,7 @@ function DuplicatePairCard({ pair, onDismissed }: { pair: DuplicatePairRow; onDi
     }
   }
   return (
-    <article className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4" data-testid="duplicate-pair">
+    <article aria-label={`Mogući duplikat: #${pair.a.id} i #${pair.b.id}`} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="secondary">Sličnost {Math.round(pair.score * 100)} %</Badge>
         {pair.reasons.map((reason) => (
@@ -122,10 +122,10 @@ function DuplicatePairCard({ pair, onDismissed }: { pair: DuplicatePairRow; onDi
 
 function EventIssuesRow({ event }: { event: QualityEventRow }) {
   return (
-    <li className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-start sm:justify-between" data-testid="quality-event">
+    <li aria-labelledby={`cq-event-${event.id}`} className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-medium text-pretty">{event.title}</span>
+          <span id={`cq-event-${event.id}`} className="font-medium text-pretty">{event.title}</span>
           <span className="font-mono text-xs text-muted-foreground">#{event.id}</span>
         </div>
         <div className="text-sm text-muted-foreground">

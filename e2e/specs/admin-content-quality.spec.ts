@@ -33,21 +33,24 @@ test("an admin compares a probable duplicate, opens the editor, and marks the pa
   const second = page.getByRole("region", { name: `Prvi: ${generic.title}` }).or(page.getByRole("region", { name: `Drugi: ${generic.title}` }));
   await expect(first).toBeVisible();
   await expect(second).toBeVisible();
-  const pair = page.getByTestId("duplicate-pair").filter({ has: first });
+  // Either entry may be listed first.
+  const pairName = new RegExp(`^Mogući duplikat: #(${named.id} i #${generic.id}|${generic.id} i #${named.id})$`);
+  const pair = page.getByRole("article", { name: pairName });
+  await expect(pair.filter({ has: first })).toBeVisible();
   await expect(pair).toContainText("Naslov se podudara bez općenitih riječi");
   await expect(pair).toContainText("Podudaranje mjesta");
 
   // The price is in the description but not in the field: offered as information that exists.
   await page.getByRole("button", { name: "Podatak postoji, nije upisan" }).click();
   // Matched on the exact title: the generic entry's title contains the act's name.
-  const namedRow = page.getByTestId("quality-event").filter({ has: page.getByText(named.title, { exact: true }) });
+  const namedRow = page.getByRole("listitem", { name: named.title, exact: true });
   await expect(namedRow).toContainText("u opisu");
   await page.getByRole("button", { name: "Podatak postoji, nije upisan" }).click();
 
   await expect(second.getByRole("link", { name: `Uredi #${generic.id}` })).toHaveAttribute("href", `/admin/events/${generic.id}`);
 
   await pair.getByRole("button", { name: "Nisu duplikati" }).click();
-  await expect(page.getByTestId("duplicate-pair").filter({ hasText: act })).toHaveCount(0);
+  await expect(page.getByRole("article", { name: pairName })).toHaveCount(0);
 
   // Both events are exactly as they were, and the pair stays dismissed after a reload.
   for (const event of [named, generic]) {
@@ -56,8 +59,8 @@ test("an admin compares a probable duplicate, opens the editor, and marks the pa
   }
   await page.reload();
   await page.getByRole("searchbox", { name: "Traži po naslovu, gradu ili broju" }).fill(act);
-  await expect(page.getByTestId("quality-event").filter({ has: page.getByText(named.title, { exact: true }) })).toBeVisible();
-  await expect(page.getByTestId("duplicate-pair").filter({ hasText: act })).toHaveCount(0);
+  await expect(page.getByRole("listitem", { name: named.title, exact: true })).toBeVisible();
+  await expect(page.getByRole("article", { name: pairName })).toHaveCount(0);
 });
 
 test("the content quality report and its decision are closed to organizers and to anonymous callers", async ({ organizerApi, playwright }) => {

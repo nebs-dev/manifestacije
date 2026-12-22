@@ -26,6 +26,8 @@ describe("shared deterministic duplicate matching", () => {
     ["two different performers on one programme", "Koncert – Kune", "Koncert – Psihomodo pop"],
     ["a generic title against a named one", "Koncert", "Koncert – Kune"],
     ["two different holidays in one town", "Advent u Belišću", "Badnjak u Belišću"],
+    ["two different kinds of event about one subject", "Festival vina", "Sajam vina"],
+    ["a cinema and a workshop for the same audience", "Kino za djecu", "Radionica za djecu"],
   ])("does not flag %s", (_name, a, b) => {
     expect(matchDuplicate(input({ title: a, startsAt: "2026-12-30T18:30:00Z", cityName: "Belišće" }), event({ title: b, cityName: "Belišće", startsAt: "2026-12-30T19:30:00+01:00", endsAt: null }))).toBeNull();
   });

@@ -63,10 +63,10 @@ const button = (name: RegExp) => [...container.querySelectorAll("button")].find(
 describe("content quality view", () => {
   it("compares a probable duplicate side by side, links both to the editor, and says why it was flagged", async () => {
     await act(async () => root.render(<ContentQualityView report={report} />))
-    const pair = container.querySelector('[data-testid="duplicate-pair"]')!
+    const pair = container.querySelector('article[aria-label^="Mogući duplikat"]')!
     expect(pair.textContent).toContain("Naslov se podudara bez općenitih riječi")
     expect([...pair.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["/admin/events/1791", "/admin/events/1338"])
-    expect([...container.querySelectorAll('[data-testid="quality-event"] a')].map((a) => a.getAttribute("href"))).toEqual(["/admin/events/1743", "/admin/events/1500", "/admin/events/1501"])
+    expect([...container.querySelectorAll('li[aria-labelledby] a')].map((a) => a.getAttribute("href"))).toEqual(["/admin/events/1743", "/admin/events/1500", "/admin/events/1501"])
   })
 
   it("records 'not duplicates' for exactly that pair and hides it, without touching either event", async () => {
@@ -76,13 +76,13 @@ describe("content quality view", () => {
     expect(api).toHaveBeenCalledTimes(1)
     expect(api.mock.calls[0][0]).toBe("/api/admin/content-quality/duplicates/dismiss")
     expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ eventAId: 1791, eventBId: 1338 })
-    expect(container.querySelector('[data-testid="duplicate-pair"]')).toBeNull()
+    expect(container.querySelector('article[aria-label^="Mogući duplikat"]')).toBeNull()
   })
 
   it("filters to findings whose information is already in the description", async () => {
     await act(async () => root.render(<ContentQualityView report={report} />))
     await act(async () => button(/Podatak postoji, nije upisan/).click())
-    expect([...container.querySelectorAll('[data-testid="quality-event"]')].map((row) => row.textContent)).toEqual([expect.stringContaining("Koncert u parku")])
-    expect(container.querySelector('[data-testid="duplicate-pair"]')).toBeNull()
+    expect([...container.querySelectorAll('li[aria-labelledby]')].map((row) => row.textContent)).toEqual([expect.stringContaining("Koncert u parku")])
+    expect(container.querySelector('article[aria-label^="Mogući duplikat"]')).toBeNull()
   })
 })

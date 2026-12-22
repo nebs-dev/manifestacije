@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 
 import { ContentQualityView } from "@/components/admin/content-quality-view"
 import { PageHeader } from "@/components/admin/page-header"
+import { ButtonLink } from "@/components/ui/button"
 import { ErrorState, TableLoadingState } from "@/components/admin/states"
 import { authedFetch } from "@/lib/admin/api"
 import type { ContentQualityReport } from "@/lib/admin/content-quality"
@@ -36,6 +37,7 @@ export default function ContentQualityPage() {
         title="Kvaliteta sadržaja"
         description="Mogući duplikati, sumnjivi datumi i podaci koji nedostaju u nadolazećim događajima."
         breadcrumbs={[{ label: "Administracija", href: "/admin" }, { label: "Kvaliteta sadržaja" }]}
+        actions={<ButtonLink href="/admin/duplicates" variant="outline" size="sm">Prijedlozi duplikata iz unosa</ButtonLink>}
       />
       {error ? (
         <ErrorState description={error} onRetry={load} />
