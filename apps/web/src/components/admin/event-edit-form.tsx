@@ -588,7 +588,7 @@ export function EventEditForm({
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="isFree">Način naplate</FieldLabel>
-                  <PricingSelect id="isFree" value={form.isFree} onChange={(v) => update("isFree", v)} />
+                  <PricingSelect id="isFree" value={form.isFree} onChange={(v) => update("isFree", v)} priceInputId="priceText" />
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="priceText">Cijena (tekst)</FieldLabel>

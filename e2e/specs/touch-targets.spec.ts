@@ -152,6 +152,8 @@ test("@mobile organizer screens have touch-sized controls on a touch screen, com
   await expectTouchSized(page, "/organizer/events");
 
   await page.goto("/organizer/events/new");
-  await expect(page.locator("main input").first()).toBeVisible();
+  // The poster card comes first (D-4), and its file input is hidden behind
+  // a button; the title field shows the form has rendered.
+  await expect(page.getByLabel("Naziv događaja")).toBeVisible();
   await expectTouchSized(page, "/organizer/events/new");
 });

@@ -12,6 +12,8 @@ export type DuplicateCheckInput = {
 type Match = { id: number; title: string; startsAt: string; endsAt: string; isAllDay: boolean; cityName: string | null; venueName: string | null; address: string | null; reasons: string[]; href: string }
 type Result = { matches: Match[]; hiddenMatch: boolean; unavailable?: boolean }
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>
+/** What the check currently says, for a compact status next to a save button. */
+export type DuplicateVerdict = "idle" | "checking" | "possible" | "unavailable" | "none"
 const empty = (): Result => ({ matches: [], hiddenMatch: false })
 const hasWarnings = (result: Result) => result.unavailable || result.hiddenMatch || result.matches.length > 0
 
@@ -25,6 +27,8 @@ export function useEventDuplicateCheck(input: DuplicateCheckInput | null, fetche
   const key = JSON.stringify(input ? duplicateCheckInput(input) : null)
   const [result, setResult] = useState<Result>(empty)
   const [checking, setChecking] = useState(false)
+  // True once a check has actually answered for the current input.
+  const [checked, setChecked] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const pending = useRef<((approved: boolean) => void) | null>(null)
   const sequence = useRef(0)
@@ -48,13 +52,13 @@ export function useEventDuplicateCheck(input: DuplicateCheckInput | null, fetche
   useEffect(() => {
     const ticket = ++sequence.current, controller = new AbortController()
     const cleanup = () => { invalidate(); clearTimeout(timerRef.current); controller.abort(); pending.current?.(false); pending.current = null }
-    finish(false); setResult(empty()); setChecking(false)
+    finish(false); setResult(empty()); setChecking(false); setChecked(false)
     const payload = JSON.parse(key) as DuplicateCheckInput | null
     if (!payload?.title?.trim() || !(payload.startsAt || payload.occurrences?.length)) return cleanup
     timerRef.current = setTimeout(async () => {
       setChecking(true)
       const found = await request(payload, controller.signal)
-      if (ticket === sequence.current) { setResult(found); setChecking(false) }
+      if (ticket === sequence.current) { setResult(found); setChecking(false); setChecked(true) }
     }, 600)
     return cleanup
   }, [key, request, finish, invalidate])
@@ -67,14 +71,18 @@ export function useEventDuplicateCheck(input: DuplicateCheckInput | null, fetche
       setChecking(true)
       const found = await request(payload)
       if (ticket !== sequence.current) return false // form changed while checking
-      setChecking(false); setResult(found)
+      setChecking(false); setResult(found); setChecked(true)
       if (!hasWarnings(found)) return true
       setConfirming(true)
       return await new Promise<boolean>(resolve => { pending.current = resolve })
     } finally { saving.current = false }
   }
   const warning = <EventDuplicateWarning result={result} checking={checking} confirming={confirming} onContinue={() => finish(true)} onCancel={() => finish(false)} />
-  return { warning, beforeSave, cancelPending }
+  const verdict: DuplicateVerdict = checking ? "checking"
+    : result.unavailable ? "unavailable"
+    : result.hiddenMatch || result.matches.length > 0 ? "possible"
+    : checked ? "none" : "idle"
+  return { warning, beforeSave, cancelPending, verdict }
 }
 
 export function EventDuplicateWarning({ result, checking, confirming, onContinue, onCancel }: { result: Result; checking: boolean; confirming: boolean; onContinue: () => void; onCancel: () => void }) {

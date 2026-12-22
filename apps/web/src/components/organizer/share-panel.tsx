@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { Check, Copy, ExternalLink } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, ButtonLink } from "@/components/ui/button"
 import { eventShareLinks, publicEventUrl } from "@/lib/share-links"
 
 /** Shown to organizers on their published event: public link plus one-click sharing. */
@@ -32,8 +32,8 @@ export function OrganizerSharePanel({ title, slug }: { title: string; slug: stri
           {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
           {copied ? "Kopirano" : "Kopiraj poveznicu"}
         </Button>
-        <Button variant="outline" size="sm" nativeButton={false} render={<a href={share.facebook} target="_blank" rel="noreferrer" />}>Podijeli na Facebooku</Button>
-        <Button variant="outline" size="sm" nativeButton={false} render={<a href={share.whatsapp} target="_blank" rel="noreferrer" />}>Pošalji na WhatsApp</Button>
+        <ButtonLink variant="outline" size="sm" href={share.facebook} target="_blank" rel="noreferrer">Podijeli na Facebooku</ButtonLink>
+        <ButtonLink variant="outline" size="sm" href={share.whatsapp} target="_blank" rel="noreferrer">Pošalji na WhatsApp</ButtonLink>
       </div>
     </section>
   )
