@@ -227,8 +227,8 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
         return
       }
       markClean()
-      await release()
       toast.success(eventId && published ? "Izmjene su poslane na pregled. Trenutačno objavljena verzija ostaje vidljiva." : eventId ? "Događaj ažuriran" : "Događaj poslan na pregled")
+      await release()
       router.push("/organizer/events")
     } catch {
       toast.error("Greška pri spajanju na server")

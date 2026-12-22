@@ -227,8 +227,8 @@ export function EventEditForm({
       })
       if (res.ok) {
         markClean()
-        await release()
         if (!options?.silent) toast.success("Promjene spremljene", { description: form.title })
+        await release()
         onUpdate?.()
         return true
       } else {

@@ -173,11 +173,11 @@ export function EventCreateForm() {
       }
       const event = await res.json() as { id: number; _seriesCount?: number }
       markClean()
-      await release()
       const message = event._seriesCount && event._seriesCount > 1
         ? `Kreirano ${event._seriesCount} termina`
         : "Događaj kreiran"
       toast.success(message, { action: { label: "Otvori", onClick: () => router.push(`/admin/events/${event.id}`) } })
+      await release()
     } catch (err) {
       toast.error("Greška pri kreiranju", { description: err instanceof Error ? err.message : String(err) })
     } finally {
