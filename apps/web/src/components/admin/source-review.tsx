@@ -90,6 +90,9 @@ export function SourceReview({
     if (active && active.id !== activeId) setActiveId(active.id)
   }, [active, activeId])
 
+  const activeIndex = active ? listed.findIndex((c) => c.id === active.id) : -1
+  const nextCandidate = activeIndex >= 0 ? listed[activeIndex + 1] ?? null : null
+
   /** Refuses to drop edits silently; the editor decides. */
   const leaveActive = useCallback(() => {
     if (!dirty) return true
@@ -141,6 +144,8 @@ export function SourceReview({
               onUpdate={onReparse}
               onProcessed={() => { setDirty(false); setActiveId(null) }}
               onDirtyChange={setDirty}
+              hasNext={nextCandidate !== null}
+              onSkip={() => { if (nextCandidate && leaveActive()) setActiveId(nextCandidate.id) }}
             />
           ) : (
             <EmptyState

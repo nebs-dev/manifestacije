@@ -41,7 +41,7 @@ test("@critical a title cut at an unescaped quote is flagged on the candidate be
 
   await expect(page.getByLabel("Naslov")).toHaveValue(`${prefix} „Tamburaši`);
   await expect(page.getByText("Navodnik u polju naslov nije zatvoren", { exact: false })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Kreiraj događaj", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Kreiraj i sljedeći", exact: true })).toBeEnabled();
 });
 
 test("@critical a reply cut off at the output limit is flagged on every candidate before it is confirmed", async ({ adminPage: page, ai }) => {
@@ -55,7 +55,7 @@ test("@critical a reply cut off at the output limit is flagged on every candidat
 
   await expect(page.getByLabel("Naslov")).toHaveValue(`${label} 1`);
   await expect(page.getByText("AI odgovor je prekinut prije kraja", { exact: false })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Kreiraj događaj", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Kreiraj i sljedeći", exact: true })).toBeEnabled();
 });
 
 test("@critical a year the source contradicts is flagged on the candidate, and the event can still be created", async ({ adminPage: page, adminApi, ai }) => {

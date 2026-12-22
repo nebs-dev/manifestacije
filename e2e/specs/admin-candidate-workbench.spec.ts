@@ -67,7 +67,7 @@ test("@smoke @critical the review screen opens on a candidate that is ready to w
   await expect(page.getByLabel("Naslov")).toHaveValue(`${label} 1`);
   await expect(page.getByTestId("candidate-rail")).toBeVisible();
   await expect(page.getByTestId("source-evidence")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Kreiraj događaj", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Kreiraj i sljedeći", exact: true })).toBeVisible();
 
   // The work is at the top of the page, not below the source tooling.
   const offset = await page.evaluate(() => {
