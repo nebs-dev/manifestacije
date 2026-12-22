@@ -1,0 +1,240 @@
+"use client"
+
+import { useMemo, useState } from "react"
+import { toast } from "sonner"
+
+import { Badge } from "@/components/ui/badge"
+import { Button, ButtonLink } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { EmptyState } from "@/components/admin/states"
+import { authedFetch } from "@/lib/admin/api"
+import { apiErrorText } from "@/lib/api-error"
+import {
+  DEFAULT_FILTER,
+  GROUP_LABELS,
+  ISSUE_LABELS,
+  filterDuplicates,
+  filterEvents,
+  zagrebWhen,
+  type ContentQualityReport,
+  type DuplicatePairRow,
+  type IssueGroup,
+  type QualityEventRow,
+  type QualityEventSummary,
+  type QualityFilter,
+} from "@/lib/admin/content-quality"
+
+const STATUS_LABELS: Record<string, string> = { PUBLISHED: "Objavljen", PENDING_REVIEW: "Na čekanju" }
+
+function FilterChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <Button type="button" size="sm" variant={active ? "default" : "outline"} aria-pressed={active} onClick={onClick}>
+      {children}
+    </Button>
+  )
+}
+
+function price(event: QualityEventSummary): string {
+  if (event.isFree) return "Besplatno"
+  if (event.priceText) return event.priceText
+  if (event.ticketUrl) return "Ulaznice (poveznica)"
+  return "—"
+}
+
+function ComparisonColumn({ event, label }: { event: QualityEventSummary; label: string }) {
+  const rows: [string, string][] = [
+    ["Početak", zagrebWhen(event.startsAt, event.isAllDay)],
+    ["Završetak", zagrebWhen(event.endsAt, event.isAllDay)],
+    ["Grad", event.city ?? "—"],
+    ["Mjesto", event.venue ?? "—"],
+    ["Adresa", event.address ?? "—"],
+    ["Organizator", event.organizer ?? "—"],
+    ["Cijena", price(event)],
+    ["Izvor", event.sourceUrl ? "Poveznica" : event.sourceType],
+    ["Slika", event.hasImage ? "Da" : "Ne"],
+    ["Uneseno", zagrebWhen(event.createdAt)],
+  ]
+  return (
+    <section aria-label={`${label}: ${event.title}`} className="flex min-w-0 flex-1 flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span className="font-medium uppercase tracking-wide">{label}</span>
+        <span className="font-mono">#{event.id} · {STATUS_LABELS[event.status] ?? event.status}</span>
+      </div>
+      <div className="font-medium text-pretty">{event.title}</div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        {rows.map(([term, value]) => (
+          <div key={term} className="contents">
+            <dt className="text-muted-foreground">{term}</dt>
+            <dd className="min-w-0 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <ButtonLink href={event.href} size="sm" variant="outline" className="self-start">
+        Uredi #{event.id}
+      </ButtonLink>
+    </section>
+  )
+}
+
+function DuplicatePairCard({ pair, onDismissed }: { pair: DuplicatePairRow; onDismissed: () => void }) {
+  const [busy, setBusy] = useState(false)
+  async function dismiss() {
+    setBusy(true)
+    try {
+      const res = await authedFetch("/api/admin/content-quality/duplicates/dismiss", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventAId: pair.a.id, eventBId: pair.b.id }),
+      })
+      if (!res.ok) {
+        toast.error("Odluka nije spremljena.", { description: await apiErrorText(res) })
+        return
+      }
+      toast.success("Označeno: nisu duplikati", { description: `#${pair.a.id} i #${pair.b.id}` })
+      onDismissed()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <article className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4" data-testid="duplicate-pair">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="secondary">Sličnost {Math.round(pair.score * 100)} %</Badge>
+        {pair.reasons.map((reason) => (
+          <Badge key={reason} variant="outline">{reason}</Badge>
+        ))}
+      </div>
+      <div className="flex flex-col gap-3 md:flex-row">
+        <ComparisonColumn event={pair.a} label="Prvi" />
+        <ComparisonColumn event={pair.b} label="Drugi" />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={dismiss}>
+          Nisu duplikati
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          Ništa se ne spaja ni ne briše automatski: ako je riječ o istom događaju, uredite ili arhivirajte višak u uređivaču.
+        </p>
+      </div>
+    </article>
+  )
+}
+
+function EventIssuesRow({ event }: { event: QualityEventRow }) {
+  return (
+    <li className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-start sm:justify-between" data-testid="quality-event">
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-medium text-pretty">{event.title}</span>
+          <span className="font-mono text-xs text-muted-foreground">#{event.id}</span>
+        </div>
+        <div className="text-sm text-muted-foreground">
+          {zagrebWhen(event.startsAt, event.isAllDay)} · {event.city ?? "bez grada"}
+          {event.status !== "PUBLISHED" ? ` · ${STATUS_LABELS[event.status] ?? event.status}` : ""}
+        </div>
+        <ul className="mt-1 flex flex-col gap-1">
+          {event.issues.map((issue) => (
+            <li key={issue.code} className="text-sm">
+              <span className={issue.severity === "important" ? "font-medium text-destructive" : "font-medium"}>
+                {ISSUE_LABELS[issue.code] ?? issue.code}
+              </span>
+              {issue.evidence === "in_text" ? <Badge variant="outline" className="ml-2">u opisu</Badge> : null}
+              {issue.evidence === "address_known" ? <Badge variant="outline" className="ml-2">adresa upisana</Badge> : null}
+              <span className="text-muted-foreground"> — {issue.message}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <ButtonLink href={event.href} size="sm" variant="outline" className="shrink-0 self-start">
+        Uredi
+      </ButtonLink>
+    </li>
+  )
+}
+
+export function ContentQualityView({ report }: { report: ContentQualityReport }) {
+  const [filter, setFilter] = useState<QualityFilter>(DEFAULT_FILTER)
+  const [hiddenPairs, setHiddenPairs] = useState<Set<string>>(new Set())
+  const set = (patch: Partial<QualityFilter>) => setFilter((current) => ({ ...current, ...patch }))
+
+  const duplicates = useMemo(
+    () => filterDuplicates(report.duplicates, filter).filter((pair) => !hiddenPairs.has(`${pair.a.id}:${pair.b.id}`)),
+    [report.duplicates, filter, hiddenPairs],
+  )
+  const events = useMemo(() => filterEvents(report.events, filter), [report.events, filter])
+
+  const groupCount = (group: IssueGroup) => report.events.filter((event) => event.issues.some((issue) => issue.group === group)).length
+  const codes = Object.keys(ISSUE_LABELS).filter((code) => (report.counts[code] ?? 0) > 0)
+  const openDuplicates = report.duplicates.length - hiddenPairs.size
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
+        {report.total} nadolazećih objavljenih ili poslanih događaja, {report.events.length} s nekom napomenom. Samo za pregled:
+        ništa se ne mijenja automatski, a nedostatak neobaveznog podatka ne sprječava objavu.
+        {report.truncated ? " Prikazano je prvih 1000 događaja." : ""}
+      </p>
+
+      <div className="flex flex-col gap-2" role="group" aria-label="Što prikazati">
+        <div className="flex flex-wrap gap-2">
+          <FilterChip active={filter.view === "all"} onClick={() => set({ view: "all" })}>Sve</FilterChip>
+          <FilterChip active={filter.view === "duplicates"} onClick={() => set({ view: "duplicates" })}>
+            Mogući duplikati ({openDuplicates})
+          </FilterChip>
+          {(Object.keys(GROUP_LABELS) as IssueGroup[]).map((group) => (
+            <FilterChip key={group} active={filter.view === group} onClick={() => set({ view: group })}>
+              {GROUP_LABELS[group]} ({groupCount(group)})
+            </FilterChip>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {codes.map((code) => (
+            <FilterChip key={code} active={filter.view === `code:${code}`} onClick={() => set({ view: `code:${code}` })}>
+              {ISSUE_LABELS[code]} ({report.counts[code]})
+            </FilterChip>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <FilterChip active={filter.importantOnly} onClick={() => set({ importantOnly: !filter.importantOnly })}>Samo važno</FilterChip>
+          <FilterChip active={filter.enteredElsewhere} onClick={() => set({ enteredElsewhere: !filter.enteredElsewhere })}>
+            Podatak postoji, nije upisan
+          </FilterChip>
+          <Input
+            type="search"
+            aria-label="Traži po naslovu, gradu ili broju"
+            placeholder="Naslov, grad ili #broj"
+            className="w-full sm:w-64"
+            value={filter.query}
+            onChange={(event) => set({ query: event.target.value })}
+          />
+        </div>
+      </div>
+
+      {duplicates.length > 0 ? (
+        <section aria-labelledby="cq-duplicates" className="flex flex-col gap-3">
+          <h2 id="cq-duplicates" className="text-base font-semibold">Mogući duplikati</h2>
+          {duplicates.map((pair) => (
+            <DuplicatePairCard
+              key={`${pair.a.id}:${pair.b.id}`}
+              pair={pair}
+              onDismissed={() => setHiddenPairs((current) => new Set(current).add(`${pair.a.id}:${pair.b.id}`))}
+            />
+          ))}
+        </section>
+      ) : null}
+
+      {events.length > 0 ? (
+        <section aria-labelledby="cq-events" className="flex flex-col gap-3">
+          <h2 id="cq-events" className="text-base font-semibold">Događaji s napomenama ({events.length})</h2>
+          <ul className="flex flex-col gap-2">
+            {events.map((event) => <EventIssuesRow key={event.id} event={event} />)}
+          </ul>
+        </section>
+      ) : null}
+
+      {duplicates.length === 0 && events.length === 0 ? (
+        <EmptyState title="Ništa za ovaj odabir" description="Nijedan nadolazeći događaj nema napomenu ove vrste." />
+      ) : null}
+    </div>
+  )
+}

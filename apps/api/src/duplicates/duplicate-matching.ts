@@ -20,6 +20,20 @@ export function titleSimilarity(a: string, b: string) {
   return [...left].filter(token => right.has(token)).length / Math.max(left.size, right.size, 1);
 }
 const generic = new Set("koncert koncerti vecer festival predstava radionica radionice kviz party live dj jazz rock glazba glazbeni glazbena nastup program sajam izlozba kino film ulaz besplatno u i na za od do the a an presents powered by".split(" "));
+/**
+ * Similarity of the distinctive part of two titles: without generic words
+ * ("Koncert", "u", "i") and the town's name. "Koncert – Kune" and "Kune"
+ * are the same act; on the whole title, the one word "Koncert" halves the
+ * score of a two-word title. Zero when either title has nothing distinctive
+ * left ("Koncert" alone): a generic label says nothing about identity.
+ */
+export function coreTitleSimilarity(a: string, b: string, cityName = "") {
+  const city = tokens(cityName);
+  const core = (value: string) => new Set([...tokens(value)].filter(token => !generic.has(token) && !city.has(token)));
+  const left = core(a), right = core(b);
+  if (!left.size || !right.size) return 0;
+  return [...left].filter(token => right.has(token)).length / Math.max(left.size, right.size);
+}
 const instant = (value?: string | Date | null) => {
   if (!value || (typeof value === "string" && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value))) return null;
   const date = new Date(value); return Number.isFinite(date.getTime()) ? date : null;
@@ -51,9 +65,11 @@ export function publicDuplicate(event: Pick<DuplicateRecord, "status" | "publish
  * Occurrence envelopes are never compared: only actual performances count. */
 export function matchDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   if (event.status === "REJECTED" || (event.status === "ARCHIVED" && !event.publishedAt)) return null;
-  const similarity = titleSimilarity(input.title || "", event.title);
-  if (similarity < 0.7) return null;
   const cityA = normalizeDuplicateText(input.cityName || ""), cityB = normalizeDuplicateText(event.city?.name || event.cityName || "");
+  const whole = titleSimilarity(input.title || "", event.title);
+  const core = coreTitleSimilarity(input.title || "", event.title, cityA || cityB);
+  const similarity = Math.max(whole, core);
+  if (similarity < 0.7) return null;
   if (input.cityId && event.cityId && input.cityId !== event.cityId) return null;
   if (cityA && cityB && cityA !== cityB) return null;
   const sameCity = !!((input.cityId && input.cityId === event.cityId) || (cityA && cityA === cityB));
@@ -85,5 +101,5 @@ export function matchDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   if (!sameCity && !sameVenue && !sameSource && (similarity < 0.9 || shared.length < 2)) return null;
   const score = Math.min(1, similarity * 0.6 + (temporal.exact ? 0.2 : 0.15) + (sameVenue ? 0.15 : sameCity ? 0.05 : 0) + (sameSource ? 0.05 : 0));
   return { score, startsAt: temporal.start, endsAt: temporal.end, isAllDay: temporal.allDay,
-    reasons: [similarity === 1 ? "Podudaranje naslova" : "Sličan naslov", temporal.reason, ...(sameVenue ? ["Podudaranje mjesta"] : sameCity ? ["Isti grad"] : []), ...(sameSource ? ["Ista poveznica izvora"] : [])] };
+    reasons: [whole === 1 ? "Podudaranje naslova" : core > whole ? "Naslov se podudara bez općenitih riječi (npr. „koncert”)" : "Sličan naslov", temporal.reason, ...(sameVenue ? ["Podudaranje mjesta"] : sameCity ? ["Isti grad"] : []), ...(sameSource ? ["Ista poveznica izvora"] : [])] };
 }
