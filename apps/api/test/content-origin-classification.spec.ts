@@ -41,30 +41,42 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-/** Every `telemetry: { ... }` object literal in the API source, brace-matched. */
-function telemetryLiterals(): { file: string; text: string }[] {
-  const found: { file: string; text: string }[] = [];
-  for (const file of sourceFiles(SRC)) {
-    const code = readFileSync(file, "utf8");
-    let from = 0;
-    for (;;) {
-      const start = code.indexOf("telemetry: {", from);
-      if (start < 0) break;
-      let depth = 0;
-      let end = start + "telemetry: ".length;
-      for (; end < code.length; end++) {
-        if (code[end] === "{") depth++;
-        else if (code[end] === "}" && --depth === 0) break;
-      }
-      found.push({ file: relative(SRC, file), text: code.slice(start, end + 1) });
-      from = end;
+/**
+ * Every `telemetry: { ... }` object literal in a piece of source, brace-matched.
+ * Whitespace between the key and the brace does not matter, so a literal a
+ * formatter wrapped onto the next line is still found.
+ */
+function telemetryLiteralsIn(code: string): string[] {
+  const found: string[] = [];
+  const key = /telemetry\s*:\s*\{/g;
+  for (let match = key.exec(code); match; match = key.exec(code)) {
+    let depth = 0;
+    let end = match.index + match[0].length - 1;
+    for (; end < code.length; end++) {
+      if (code[end] === "{") depth++;
+      else if (code[end] === "}" && --depth === 0) break;
     }
+    found.push(code.slice(match.index, end + 1));
+    key.lastIndex = end;
   }
   return found;
 }
 
+/** Every telemetry literal in the API source. */
+function telemetryLiterals(): { file: string; text: string }[] {
+  return sourceFiles(SRC).flatMap((file) =>
+    telemetryLiteralsIn(readFileSync(file, "utf8")).map((text) => ({ file: relative(SRC, file), text })),
+  );
+}
+
 describe("content origin of every model call", () => {
   const literals = telemetryLiterals();
+
+  it("finds a telemetry literal however it is wrapped", () => {
+    const code = 'parse({ telemetry: { operation: "a", contentOrigin: "automated" } });\n'
+      + 'parse({\n  telemetry:\n    {\n      operation: "b",\n      contentOrigin: "third_party",\n    },\n});';
+    expect(telemetryLiteralsIn(code).map((text) => /operation: "(\w)"/.exec(text)?.[1])).toEqual(["a", "b"]);
+  });
 
   it("finds the model calls it pins", () => {
     expect(literals.length).toBeGreaterThanOrEqual(Object.keys(EXPECTED).length);
