@@ -1,7 +1,7 @@
 import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
-import { isTimeRange, sourceDates, sourceTimes } from "./date-evidence";
+import { isTimeRange, quoteStatedBySource, sourceDates, sourceTimes } from "./date-evidence";
 import { datePlausibilityWarnings } from "./date-plausibility";
 import { isOver } from "./candidate-filters";
 import { safeFetch } from "../common/ssrf";
@@ -906,7 +906,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       const normalizeStart = (raw: string, evidence: Evidence, allDay: boolean): string => {
         const dates = sourceDates(evidence.dateText || "");
         const times = sourceTimes(evidence.timeText || "");
-        const literal = (value: string | undefined) => isScreenshot || !value || text.includes(value);
+        const literal = (value: string | undefined, kind: "date" | "time") => isScreenshot || !value || text.includes(value) || quoteStatedBySource(value, text, kind);
         // The wall-clock portion is authoritative for Croatian sources. Do not
         // trust model-generated offsets; validate source evidence independently.
         const wall = raw.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
@@ -922,7 +922,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         const date = wall && dates.includes(wall[1]) ? wall[1] : quotedDate;
         const time = allDay ? allDayTime : wall && times.includes(wall[2]) ? wall[2] : quotedTime;
         const overruled = date && time && (!wall || wall[1] !== date || wall[2] !== time);
-        if (!date || !time || !literal(evidence.dateText) || !literal(evidence.timeText)) {
+        if (!date || !time || !literal(evidence.dateText, "date") || !literal(evidence.timeText, "time")) {
           // Name the rejected value too: without it neither an editor nor a
           // later investigation can tell a misread date from a missing one.
           const proposed = raw ? ` Parser je predložio ${raw}, što izvor ne potvrđuje.` : "";
@@ -975,10 +975,10 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
             date = next.toISOString().slice(0, 10);
           }
         }
-        const literal = (value: string | undefined) => isScreenshot || !value || text.includes(value);
+        const literal = (value: string | undefined, kind: "date" | "time") => isScreenshot || !value || text.includes(value) || quoteStatedBySource(value, text, kind);
         const normalized = date && time ? parseZagrebWallTime(date, time) : "";
         if (!start || !normalized || Date.parse(normalized) <= Date.parse(start)
-            || !literal(evidence.endDateText) || !literal(evidence.endTimeText)) {
+            || !literal(evidence.endDateText, "date") || !literal(evidence.endTimeText, "time")) {
           const span2 = fromSpan();
           if (span2) return span2;
           warnings.push("Završno vrijeme nije potvrđeno ili je dvosmisleno; provjerite izvor.");

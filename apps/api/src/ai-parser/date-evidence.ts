@@ -45,8 +45,12 @@ const iso = /\b(20\d{2})-(\d{2})-(\d{2})\b/g;
 // from being read as the start of a range.
 const writtenRange = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s*${RANGE}\\s*(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
 const numericRange = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s*${RANGE}\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.(?:\\s*(20\\d{2})\\.?)?`, "g");
-/** "12.10.-13.10.2027." — the year at the end also dates the opening day. */
-const numericSpan = new RegExp(`(?<![\\d.])(\\d{1,2})\\.\\s*(\\d{1,2})\\.\\s*${DASH}\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.\\s*(20\\d{2})\\.?`, "g");
+/** "12.10.-13.10.2027.", "30.12.-2.1." — a year at the end also dates the
+ *  opening day (the year before, when the span crosses the new year). */
+const numericSpan = new RegExp(`(?<![\\d.])(\\d{1,2})\\.\\s*(\\d{1,2})\\.\\s*${RANGE}\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.(?:\\s*(20\\d{2})\\.?)?`, "g");
+/** "od 28. studenoga do 3. prosinca", "30. prosinca 2026. – 2. siječnja 2027.":
+ *  each end has its own month, and either may carry the year. */
+const writtenSpan = new RegExp(`(?<![\\d.])(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?\\s*${RANGE}\\s*(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
 
 /** Longest first, so "sept" is not consumed as "sep" and "march" as "mar". */
 const englishNames = Object.keys(englishMonths).sort((a, b) => b.length - a.length).join("|");
@@ -60,7 +64,7 @@ const englishMonthFirst = new RegExp(`\\b(${englishNames})\\s*[/\\s-]\\s*(\\d{1,
  *  reads none of these, and would misread "11.30pm" as 11:30. */
 const meridiem = /\b(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*([ap])\.?\s?m\.?(?![a-z])/gi;
 
-const datePatterns = [iso, numericSpan, numericRange, numeric, slashed, dashed, writtenRange, written, writtenShort, englishDayFirst, englishMonthFirst];
+const datePatterns = [iso, numericSpan, numericRange, numeric, slashed, dashed, writtenSpan, writtenRange, written, writtenShort, englishDayFirst, englishMonthFirst];
 
 /** How far back a yearless date may fall before it is read as next year's.
  *  A poster printed in December announcing "5. siječnja" means the January
@@ -120,8 +124,26 @@ function collectDates(text: string, now: Date): { dated: Set<string>; assumed: S
     if ((end - Date.parse(`${first}T12:00:00Z`)) / DAY_MS > MAX_RANGE_DAYS) return;
     for (let t = Date.parse(`${first}T12:00:00Z`) + DAY_MS; t < end; t += DAY_MS) (y ? dated : assumed).add(new Date(t).toISOString().slice(0, 10));
   };
+  /** A span whose ends name their own months. Without a year on either end
+   *  the opening day's year is assumed, and a closing month earlier than the
+   *  opening one is the next year: "30. prosinca do 2. siječnja". */
+  const addSpan = (fromYear: string | undefined, from: [number, number], toYear: string | undefined, to: [number, number]) => {
+    if (!from[0] || !to[0]) return;
+    const crosses = to[0] < from[0] ? 1 : 0;
+    const first = fromYear || (toYear ? String(+toYear - crosses) : assumedYear(year, from[0], from[1], now));
+    const last = toYear || String(+first + crosses);
+    const target = fromYear || toYear ? dated : assumed;
+    const key = (y: string, [m, d]: [number, number]) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const [a, b] = [key(first, from), key(last, to)];
+    const [start, end] = [Date.parse(`${a}T12:00:00Z`), Date.parse(`${b}T12:00:00Z`)];
+    // Impossible days ("31.11.") and reversed or overlong spans state nothing beyond their ends.
+    if (!Number.isFinite(start) || !Number.isFinite(end) || new Date(start).toISOString().slice(0, 10) !== a || new Date(end).toISOString().slice(0, 10) !== b) return;
+    if (start > end || (end - start) / DAY_MS > MAX_RANGE_DAYS) return;
+    for (let t = start; t <= end; t += DAY_MS) target.add(new Date(t).toISOString().slice(0, 10));
+  };
   for (const match of normalized.matchAll(iso)) add(match[1], +match[2], +match[3]);
-  for (const match of normalized.matchAll(numericSpan)) addRange(match[5], [+match[2], +match[1]], [+match[4], +match[3]]);
+  for (const match of normalized.matchAll(numericSpan)) addSpan(undefined, [+match[2], +match[1]], match[5], [+match[4], +match[3]]);
+  for (const match of normalized.matchAll(writtenSpan)) addSpan(match[3], [months[match[2]], +match[1]], match[6], [months[match[5]], +match[4]]);
   for (const match of normalized.matchAll(numericRange)) addRange(match[4], [+match[3], +match[1]], [+match[3], +match[2]]);
   for (const match of normalized.matchAll(numeric)) add(match[3], +match[2], +match[1]);
   for (const match of normalized.matchAll(slashed)) add(match[3], +match[2], +match[1]);
@@ -184,4 +206,19 @@ export function isTimeRange(text: string): boolean {
  * fields are structurally present in the legacy candidate contract. */
 export function candidateNeedsReview(candidate: { missingFields: string[]; warnings: string[] }): boolean {
   return candidate.missingFields.length > 0 || candidate.warnings.some((warning) => /vrijeme|datum|godin|raspored|termin|promjen.*sata/i.test(warning));
+}
+
+/**
+ * A quote the model wrote in its own words, not copied from the source: each
+ * night of "od 27. do 30. prosinca" comes back as "27. prosinca", "28.
+ * prosinca"… It is evidence only when it names at least one date (or time),
+ * and every one it names is a date (or time) the source itself states. A day
+ * outside the range, a year the source does not give, or an hour it never
+ * mentions is still not.
+ */
+export function quoteStatedBySource(quote: string, source: string, kind: "date" | "time", now = new Date()): boolean {
+  const quoted = kind === "date" ? sourceDates(quote, now) : sourceTimes(quote);
+  if (!quoted.length) return false;
+  const stated = new Set(kind === "date" ? sourceDates(source, now) : sourceTimes(source));
+  return quoted.every((value) => stated.has(value));
 }
