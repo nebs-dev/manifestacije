@@ -145,7 +145,7 @@ describe("live eval guard", () => {
 
   it("reports whether the reply was constrained by the schema, and why it stopped", async () => {
     const seen: unknown[] = [];
-    const telemetry = { onUsage: (info: { structuredOutput?: boolean; stopReason?: string | null }) => seen.push({ structuredOutput: info.structuredOutput, stopReason: info.stopReason }) };
+    const telemetry = { contentOrigin: "automated" as const, onUsage: (info: { structuredOutput?: boolean; stopReason?: string | null }) => seen.push({ structuredOutput: info.structuredOutput, stopReason: info.stopReason }) };
     const { APIError } = jest.requireActual("@anthropic-ai/sdk");
     await new AiEventParserService().parseBatchWithLlm({ rawText: "Koncert", telemetry });
     create.mockRejectedValueOnce(APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "Schema is too complex for compilation" } }, undefined, new Headers()));

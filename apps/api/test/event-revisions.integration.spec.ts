@@ -377,14 +377,14 @@ integration("EventRevision PostgreSQL workflow", () => {
     expect(cache.revalidate).not.toHaveBeenCalled(); expect(duplicates.detectForEvent).not.toHaveBeenCalled();
   });
 
-  it("tells AI tracing when a re-parse reads an organizer's submission, so its text is never captured", async () => {
+  it("tells AI tracing that a re-parse reads stored text, so it is never captured, whoever submitted it", async () => {
     const fromOrganizer = await sourceFixture();
     const fromEditor = await prisma.eventSource.update({ where: { id: (await sourceFixture()).id }, data: { organizerId: null } });
     parser.parseBatchWithLlm.mockResolvedValue(fromOrganizer.parsedJson);
     await admin.reparseSource(fromOrganizer.id);
-    expect(parser.parseBatchWithLlm.mock.calls.at(-1)?.[0].telemetry).toMatchObject({ operation: "admin.source_reparse", organizerContent: true });
+    expect(parser.parseBatchWithLlm.mock.calls.at(-1)?.[0].telemetry).toMatchObject({ operation: "admin.source_reparse", contentOrigin: "stored_source" });
     await admin.reparseSource(fromEditor.id);
-    expect(parser.parseBatchWithLlm.mock.calls.at(-1)?.[0].telemetry).toMatchObject({ operation: "admin.source_reparse", organizerContent: false });
+    expect(parser.parseBatchWithLlm.mock.calls.at(-1)?.[0].telemetry).toMatchObject({ operation: "admin.source_reparse", contentOrigin: "stored_source" });
   });
 
   it("reparse retains processed candidate status/index and legacy organizer responses hide stored private hints", async () => {
@@ -957,6 +957,9 @@ integration("EventRevision PostgreSQL workflow", () => {
       const out = await first.json();
       expect(out.proposal).toEqual({ startsAt: "2099-09-05T21:00:00+02:00", priceText: "15 EUR", venueName: "Nova dvorana" });
       expect(parser.parseBatchWithLlm).toHaveBeenLastCalledWith(expect.objectContaining({ supplementText: body.text, rawText: expect.stringContaining("Naziv: Objavljeni koncert") }));
+      // The model reads the event's stored details too, which may be an
+      // organizer's text: AI tracing must never capture it.
+      expect(parser.parseBatchWithLlm.mock.calls.at(-1)?.[0].telemetry).toMatchObject({ operation: "admin.event_supplement", contentOrigin: "stored_source" });
       expect(await snapshot()).toEqual(before);
       expect(await prisma.eventRevision.findUniqueOrThrow({ where: { id: revision.id } })).toMatchObject({ status: "PENDING", version: revision.version });
       const trace = await prisma.eventSource.findUniqueOrThrow({ where: { id: out.sourceId } });
