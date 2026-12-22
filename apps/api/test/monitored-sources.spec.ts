@@ -518,6 +518,26 @@ describe("listing re-check deduplication", () => {
     return { service, state: fake.state };
   }
 
+  it("marks the listing read and the sub-page read as automated ingestion, so a listed operator pressing Run now captures no page text", async () => {
+    // The listing finds nothing, so the sub-pages are read too: both model
+    // calls must say their text came from automated ingestion.
+    const telemetry: { operation?: string }[] = [];
+    const parser = fakeParser(() => []);
+    const recording = {
+      ...parser,
+      extractEventSubLinks: () => ["/a", "/b", "/c"].map((path) => new URL(path, LISTING).href),
+      crawlListingSubPages: async () => ({ subTexts: ["Koncert 20.12. u 19h"], totalFound: 3, fetched: 3 }),
+      parseBatchWithLlm: async (input: { telemetry: { operation?: string } }) => { telemetry.push(input.telemetry); return parser.parseBatchWithLlm(); },
+      parseListingWithLlm: async (input: { telemetry: { operation?: string } }) => { telemetry.push(input.telemetry); return parser.parseListingWithLlm(); },
+    };
+    const service = new MonitoredSourcesService(fakePrisma().prisma as never, recording as never, new DuplicatesService(null as never));
+
+    await check(service, "<html>program</html>");
+
+    expect(telemetry.map((call) => call.operation)).toEqual(["monitored_source.listing", "monitored_source.subpages"]);
+    for (const call of telemetry) expect(call).toMatchObject({ contentOrigin: "automated" });
+  });
+
   it("queues every event the first time the page is read", async () => {
     const six = Array.from({ length: 6 }, (_, i) => candidateFor(i + 1));
     const { service, state } = build(() => six.map((c) => ({ ...c })));

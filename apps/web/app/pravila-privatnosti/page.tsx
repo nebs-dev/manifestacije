@@ -16,7 +16,7 @@ export default function PravilaPrivatnostiPage() {
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
         <h1 className="font-heading text-3xl font-bold text-foreground">Politika privatnosti</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 21. prosinca 2026.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 22. prosinca 2026.</p>
 
         <div className="prose prose-neutral mt-10 max-w-none dark:prose-invert">
 
@@ -82,18 +82,42 @@ export default function PravilaPrivatnostiPage() {
             izdvaja podatke o događaju (naziv, datum, mjesto). Anthropic te podatke obrađuje kao naš
             izvršitelj obrade, prema našim uputama i ugovoru o obradi podataka, i ne koristi ih za
             treniranje svojih modela. Anthropic ih briše u roku od 30 dana; dulje ih smije čuvati
-            samo ako to traži zakon ili ako ih njegovi automatski sustavi označe kao kršenje pravila
-            korištenja (tada do 2 godine). Obrada se odvija izvan Europske unije (u SAD-u), uz
-            standardne ugovorne klauzule Europske komisije.
+            samo ako to traži zakon, ako je to potrebno radi provedbe njegovih pravila korištenja ili
+            ako ih njegovi automatski sustavi označe kao kršenje tih pravila (tada do 2 godine).
+            Anthropicova ugovorna strana za korisnike njegovih usluga iz Europskog gospodarskog
+            prostora je Anthropic Ireland, Limited. Anthropic podatke pohranjuje u SAD-u, a samu
+            obradu modelom može izvršiti i u drugim zemljama. Prijenos izvan Europske unije odvija se uz standardne ugovorne klauzule
+            Europske komisije.
           </p>
           <p>
-            Za praćenje kvalitete te obrade Langfuse (EU) prima tehničke podatke o svakom pozivu:
-            trajanje, broj znakova, ishod i strukturu rezultata, bez poslanog teksta i bez slika.
-            Samo kad obradu pokrene jedna od dvije imenovane članice našeg uredničkog tima, Langfuse
-            prima i poslani tekst i rezultat obrade, nakon što iz njih uklonimo e-mail adrese, brojeve
-            telefona, kontaktne retke i pristupne ključeve. Taj sadržaj automatski brišemo nakon
-            7 dana, a ako brisanje ne radi, prestajemo ga slati. Sadržaj koji pošalju drugi
-            organizatori nikad se ne šalje Langfuseu.
+            Za praćenje kvalitete te obrade Langfuse (podaci se pohranjuju u EU) prima tehničke
+            podatke o svakom pozivu: trajanje, broj znakova i tokena, procijenjeni trošak, ishod,
+            strukturu rezultata (npr. datum, vrijeme, grad, kategoriju), vrstu i veličinu priložene
+            slike, web stranicu izvora (samo domenu), oznaku zahtjeva i interne brojčane oznake (npr.
+            izvora i događaja) te, ako ste pristali na analitiku, oznaku vaše PostHog sesije. Pritom
+            ne prima poslani tekst ni slike. Kad urednik odobri ili odbije rezultat, Langfuse prima i
+            iz te odluke izvedenu ocjenu točnosti pojedinih podataka te, ako je model pogriješio,
+            prepoznate i ispravljene vrijednosti bez slobodnog teksta (npr. datum, vrijeme, grad,
+            kategoriju).
+          </p>
+          <p>
+            Bilježenje sadržaja u Langfuseu trenutačno je isključeno. Ako ga uključimo, bilježit ćemo
+            samo sadržaj koji jedna od dvije određene članice našeg uredničkog tima sama pošalje na
+            automatsku obradu sa svog administratorskog ili organizatorskog korisničkog računa (popis
+            tih računa utvrđen je u kodu aplikacije, a postavke ga mogu samo suziti), a da se pritom
+            ništa ne preuzima s poveznice:
+            tekst koji napiše ili zalijepi, što može biti i poruka koju je primila od organizatora
+            (npr. proslijeđeni e-mail), te slike i plakate koje priloži. Ne bilježimo sadržaj preuzet
+            s poveznice ili web-stranice, ponovnu obradu već spremljenih izvora, dopune postojećih
+            događaja ni automatsko preuzimanje događaja s praćenih stranica, bez obzira na to tko ih
+            pokrene. Tada Langfuse prima i poslani tekst i rezultat obrade,
+            uključujući tekst koji je model pročitao sa slike, nakon što iz njih uklonimo e-mail
+            adrese, brojeve telefona, kontaktne retke i pristupne ključeve. Imena osoba spomenuta
+            u tekstu izvan kontaktnih redaka ne uklanjamo. Same slike ne šaljemo. Taj sadržaj naša
+            aplikacija automatski briše nakon 7 dana (rok je određen u kodu i ne može se produljiti
+            postavkom), a u sigurnosnim kopijama pružatelja može ostati još do 30 dana. Ako brisanje
+            ne radi, prestajemo ga slati. Sadržaj koji na obradu pošalju drugi korisnici (organizatori
+            i ostali administratori) nikad se ne šalje Langfuseu.
           </p>
 
           <h3>f) Analitika i snimanje sesija (samo uz privolu)</h3>
@@ -169,12 +193,15 @@ export default function PravilaPrivatnostiPage() {
               vezani su ugovorom o obradi podataka.
             </li>
             <li>
-              <strong>Automatska obrada izvora događaja</strong> — Anthropic (SAD), kao izvršitelj
-              obrade, za sadržaj poslan na automatsku obradu (vidi 2.e).
+              <strong>Automatska obrada izvora događaja</strong> — Anthropic (Anthropic Ireland,
+              Limited; podaci se obrađuju izvan EU-a), kao izvršitelj obrade, za sadržaj poslan na
+              automatsku obradu (vidi 2.e).
             </li>
             <li>
               <strong>Dijagnostika i praćenje grešaka</strong> — PostHog (podaci se pohranjuju u EU),
-              Sentry te Langfuse (EU) za praćenje automatske obrade izvora događaja (vidi 2.e).
+              Sentry te Langfuse (usluga tvrtke ClickHouse; podaci se pohranjuju u EU, a podršku i
+              održavanje mogu pružati i povezana društva i podizvršitelji izvan EU-a) za praćenje
+              automatske obrade izvora događaja (vidi 2.e).
             </li>
             <li>
               <strong>Analitika uz privolu</strong> — Google Analytics, samo ako ste na to pristali.
@@ -197,7 +224,9 @@ export default function PravilaPrivatnostiPage() {
           <ul>
             <li>Tehnički zapisi poslužitelja: 30 dana.</li>
             <li>Snimke sesija (uz privolu): do 30 dana.</li>
-            <li>Zapisi radnji i grešaka u alatima za dijagnostiku: do 12 mjeseci.</li>
+            <li>Tekst i rezultati automatske obrade u Langfuseu (samo ako je bilježenje sadržaja uključeno, vidi 2.e): naša ih aplikacija briše nakon 7 dana; u sigurnosnim kopijama pružatelja mogu ostati još do 30 dana.</li>
+            <li>Tehnički zapisi automatske obrade u Langfuseu (bez poslanog teksta i slika): za njih zasad nije određen rok čuvanja i ne brišu se automatski.</li>
+            <li>Ostali zapisi radnji i grešaka u alatima za dijagnostiku: do 12 mjeseci.</li>
             <li>Podaci računa organizatora: čuvaju se dok je račun aktivan. Na zahtjev brišemo račun i sve vezane osobne podatke u roku od 30 dana.</li>
             <li>Objavljeni događaji mogu ostati vidljivi kao arhiva kulturnih zbivanja i nakon brisanja računa, ali bez osobnih podataka autora.</li>
           </ul>

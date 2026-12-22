@@ -1,7 +1,7 @@
 import { ROOT_CONTEXT, context } from "@opentelemetry/api";
 import { propagateAttributes, startObservation } from "@langfuse/tracing";
 import type { LangfuseGeneration, LangfuseSpan } from "@langfuse/tracing";
-import { capturesContentFor, langfuseEnabled, recordContentTrace, trackLangfuseRequest } from "./langfuse";
+import { capturesContentFor, type ContentOrigin, langfuseEnabled, recordContentTrace, trackLangfuseRequest } from "./langfuse";
 import { CONTENT_OBSERVATION_NAME } from "./langfuse-content-retention";
 import { redactDeep, redactString } from "./redact";
 import { currentRequestContext, currentRequestId, setLangfuseTraceId } from "./request-context";
@@ -24,8 +24,8 @@ export type AiTelemetry = {
   ids?: Record<string, string | number | undefined | null>;
   /** Called once per model call with its token usage, traced or not (the live eval's cost guard). */
   onUsage?: (info: UsageInfo) => void;
-  /** The text came from an organizer (e.g. an admin re-parsing their submission): never captured. */
-  organizerContent?: boolean;
+  /** Where the text came from; only "request_input" can be captured (see `capturesContentFor`). */
+  contentOrigin: ContentOrigin;
 };
 
 /**
@@ -129,7 +129,7 @@ export function startExtractionTrace(start: ExtractionTraceStart): ExtractionTra
     // from the trace an engineer can open the editor's session replay.
     const posthogSessionId = currentRequestContext()?.posthogSessionId;
     const ids = { ...cleanIds(start.telemetry?.ids), ...(posthogSessionId ? { posthogSessionId } : {}) };
-    const capture = capturesContentFor(currentRequestContext()?.actor, start.telemetry?.organizerContent === true);
+    const capture = capturesContentFor(currentRequestContext()?.actor, start.telemetry?.contentOrigin);
     // Captured text goes into a trace of its own, started from the root
     // context so it is not part of this request's trace. The API deletes it
     // after the retention period; the model call's trace below stays
