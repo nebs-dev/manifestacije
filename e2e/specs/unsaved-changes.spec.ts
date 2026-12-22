@@ -89,3 +89,47 @@ test("@critical after an admin saves an edit, Back leaves the page at once and w
   await expect(page).toHaveURL(/\/admin\/events$/);
   expect(prompts).toBe(0);
 });
+
+test("@critical Odustani asks while dirty; declining keeps the text, confirming returns to the list with one Back step left to the form", async ({ organizerPage: page }) => {
+  await page.goto("/organizer/events");
+  await page.getByRole("link", { name: "Dodaj događaj" }).first().click();
+  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  const form = page.locator("#event-form");
+  const title = form.getByLabel("Naziv događaja");
+  await title.fill("Koncert za odustati");
+
+  let asked = answerNext(page, false);
+  await form.getByRole("button", { name: "Odustani" }).click();
+  expect((await asked).message()).toContain("nespremljene izmjene");
+  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await expect(title).toHaveValue("Koncert za odustati");
+
+  asked = answerNext(page, true);
+  await form.getByRole("button", { name: "Odustani" }).click();
+  await asked;
+  await expect(page).toHaveURL(/\/organizer\/events$/);
+
+  // The guard's entry is gone: one Back press is the (fresh) form, no prompt.
+  let prompts = 0;
+  page.on("dialog", (dialog) => { prompts++; void dialog.dismiss(); });
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await expect(page.locator("#event-form").getByLabel("Naziv događaja")).toHaveValue("");
+  expect(prompts).toBe(0);
+});
+
+test("@critical closing the tab with unsaved text asks the browser to confirm", async ({ organizerPage: page }) => {
+  await page.goto("/organizer/events/new");
+  const title = page.locator("#event-form").getByLabel("Naziv događaja");
+  // A real click and keystrokes: browsers only ask on unload after the
+  // person has interacted with the page.
+  await title.click();
+  await title.pressSequentially("Koncert");
+
+  const asked = answerNext(page, false);
+  await page.close({ runBeforeUnload: true });
+  expect((await asked).type()).toBe("beforeunload");
+  // Declined: the page stays open with what was typed.
+  expect(page.isClosed()).toBe(false);
+  await expect(title).toHaveValue("Koncert");
+});

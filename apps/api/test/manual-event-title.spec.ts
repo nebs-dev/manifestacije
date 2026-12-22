@@ -22,7 +22,7 @@ function organizer(prisma: object, events: Record<string, jest.Mock>, revisions?
 
 describe("manual event title", () => {
   describe("admin create", () => {
-    it.each(["", "   ", undefined])("refuses a missing title (%p) and creates nothing", async (title) => {
+    it.each(["", "   ", undefined, null, 42])("refuses a missing title (%p) and creates nothing", async (title) => {
       const createFromDto = jest.fn().mockResolvedValue(created);
       await expect(admin({ createFromDto }).createEvent({ title, startsAt: "2027-01-08T19:00:00+01:00" } as never))
         .rejects.toThrow(new BadRequestException("Unesite naziv događaja."));

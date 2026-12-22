@@ -27,7 +27,7 @@ type NormalizedOccurrence = {
  */
 export function assertManualTitle(title: string | null | undefined, mode: "create" | "edit") {
   if (mode === "edit" && title === undefined) return;
-  if (!title?.trim()) throw new BadRequestException("Unesite naziv događaja.");
+  if (typeof title !== "string" || !title.trim()) throw new BadRequestException("Unesite naziv događaja.");
 }
 
 @Injectable()

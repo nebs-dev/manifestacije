@@ -120,6 +120,19 @@ describe("useUnsavedChangesGuard and browser Back/Forward", () => {
     expect(confirm).not.toHaveBeenCalled()
   })
 
+  it("stays armed after a jump between anchors of the same page", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false)
+    await act(async () => root.render(<Guarded dirty />))
+    const toAnchor = nextPop()
+    window.location.hash = "#section"
+    await act(async () => { await toAnchor })
+    expect(confirm).not.toHaveBeenCalled()
+    // Still guarded: reload and close still ask.
+    const unload = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(unload)
+    expect(unload.defaultPrevented).toBe(true)
+  })
+
   it.each([false, true])("removes the entry by itself when the form turns clean (release() also called: %s), stepping back once", async (alsoRelease) => {
     await act(async () => root.render(<Guarded dirty />))
     const length = window.history.length

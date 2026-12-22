@@ -44,6 +44,7 @@ export function useUnsavedChangesGuard(dirty: boolean, message = UNSAVED_CHANGES
   const leaving = useRef(false)
   /** Our own history.back(), in flight: settles on its popstate. */
   const popping = useRef<{ promise: Promise<void>; resolve: () => void } | null>(null)
+  /** The URL of the form's own entry and of the guard's. */
   const guardedUrl = useRef("")
   /** The form turned dirty again while release() was still in flight. */
   const rearm = useRef(false)
@@ -70,7 +71,12 @@ export function useUnsavedChangesGuard(dirty: boolean, message = UNSAVED_CHANGES
         return
       }
       if (!dirtyRef.current || leaving.current || isGuardEntry(window.history.state)) return
-      if (window.location.href !== guardedUrl.current) { leaving.current = true; return }
+      // Only a pop onto the form's own entry, right below the guard's, is
+      // the Back button. A pop to another page (a jump of several entries
+      // from the Back button's menu) has already happened and cannot be
+      // stopped; a pop between anchors of this page is not leaving it.
+      // Neither is asked, and the guard stays armed for both.
+      if (window.location.href !== guardedUrl.current) return
       if (window.confirm(messageRef.current)) {
         leaving.current = true
         window.history.back()
