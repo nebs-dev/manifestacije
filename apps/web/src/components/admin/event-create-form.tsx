@@ -24,7 +24,7 @@ import type { AdminOrganizer, EventStatus } from "@/lib/admin/types"
 import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-duplicate-warning"
 import { EventScheduleEditor, emptyScheduleRow, scheduleRowsToApi, validateScheduleRows, resolveFirstScheduleError, type ScheduleRow } from "@/components/event-schedule-editor"
 import { errorIdFor, fieldA11y, saveFailure, useFieldErrors } from "@/lib/form-validation"
-import { useDirtyTracker, useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard"
+import { UNSAVED_CHANGES_MESSAGE, useDirtyTracker, useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard"
 
 /** DOM ids: error keys are the ids of the controls they belong to. */
 const ID = {
@@ -76,6 +76,9 @@ export function EventCreateForm() {
   const submitting = useRef(false)
   const { dirty, markClean } = useDirtyTracker({ form, categoryIds, scheduleRows, image })
   const { release } = useUnsavedChangesGuard(dirty)
+  // Read when the success toast's action is clicked, not when it was made.
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
   const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
   const E = (id: string) => errors[id] ? <FieldError id={errorIdFor(id)}>{errors[id]}</FieldError> : null
 
@@ -176,7 +179,11 @@ export function EventCreateForm() {
       const message = event._seriesCount && event._seriesCount > 1
         ? `Kreirano ${event._seriesCount} termina`
         : "Događaj kreiran"
-      toast.success(message, { action: { label: "Otvori", onClick: () => { void release().then(() => router.push(`/admin/events/${event.id}`)) } } })
+      toast.success(message, { action: { label: "Otvori", onClick: () => {
+        // The form may have been edited again since this event was created.
+        if (dirtyRef.current && !window.confirm(UNSAVED_CHANGES_MESSAGE)) return
+        void release().then(() => router.push(`/admin/events/${event.id}`))
+      } } })
     } catch (err) {
       toast.error("Greška pri kreiranju", { description: err instanceof Error ? err.message : String(err) })
     } finally {

@@ -13,9 +13,10 @@ import { serverFieldError } from "@/lib/form-validation"
 
 const api = vi.hoisted(() => vi.fn())
 const toastError = vi.hoisted(() => vi.fn())
+const toastSuccess = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/admin/api", () => ({ authedFetch: api }))
 vi.mock("@/lib/organizer/api", () => ({ orgFetch: api }))
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError, warning: vi.fn() } }))
+vi.mock("sonner", () => ({ toast: { success: toastSuccess, error: toastError, warning: vi.fn() } }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 vi.mock("@/components/ui/location-autocomplete", () => ({ LocationAutocomplete: () => null }))
 vi.mock("@/components/admin/event-image-picker", () => ({ EventImagePicker: () => null }))
@@ -30,6 +31,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => ok([{ id: 1, name: "Glazba", slug: "glazba" }])))
   api.mockReset().mockImplementation(async (path: string) => ok(path.endsWith("/check") ? { hiddenMatch: false, matches: [] } : lists(path)))
   toastError.mockReset()
+  toastSuccess.mockReset()
   container = document.createElement("div"); document.body.append(container); root = createRoot(container)
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() })
@@ -128,6 +130,23 @@ describe("admin create form validation (UX-001)", () => {
     expect(saves()).toHaveLength(1)
   })
 
+  it("asks before the success toast's Otvori drops edits typed after the create", async () => {
+    api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "POST" && !path.endsWith("/check") ? ok({ id: 9 }) : ok(path.endsWith("/check") ? { hiddenMatch: false, matches: [] } : lists(path)))
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false)
+    await render(<EventCreateForm />)
+    await type(byId("event-title"), "Koncert u parku")
+    await type(container.querySelector<HTMLInputElement>('input[type="date"]')!, "2099-07-09")
+    await submit()
+    const open = (toastSuccess.mock.calls.at(-1)?.[1] as { action: { onClick: () => void } }).action
+    await act(async () => open.onClick())
+    expect(confirm).not.toHaveBeenCalled()
+    await type(byId("event-title"), "Drugi koncert")
+    await act(async () => open.onClick())
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(byId("event-title").value).toBe("Drugi koncert")
+    confirm.mockRestore()
+  })
+
   it("requires an end date for a weekly repeat", async () => {
     await render(<EventCreateForm />)
     await type(byId("event-title"), "Koncert")
@@ -163,6 +182,15 @@ describe("admin edit form validation", () => {
     expect(document.activeElement).toBe(byId("title"))
     expect(byId("priceText").value).toBe("10 EUR")
     expect(api.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false)
+  })
+  it.each(["Odobri", "Objavi", "Arhiviraj", "Odbij"])("leaves the form clean after %s is saved, so leaving asks nothing", async (label) => {
+    await render(<EventEditForm event={event()} />)
+    const button = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!
+    await act(async () => button.click())
+    expect(api.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true)
+    const unload = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(unload)
+    expect(unload.defaultPrevented).toBe(false)
   })
   it("maps a slug conflict from the API to the slug field", async () => {
     api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "PUT" ? failed(400, "Taj slug je već zauzet.") : ok(lists(path)))
@@ -207,6 +235,13 @@ describe("organizer form validation (UX-001)", () => {
     expect(byId("organizer-category-first").getAttribute("aria-invalid")).toBe("true")
     expect(document.querySelector("#organizer-category-first-error")?.textContent).toBe("Odaberite barem jednu kategoriju.")
     expect(toastError).not.toHaveBeenCalled()
+  })
+  it("marks Kategorije as required only where a category is required (published edits)", async () => {
+    await render(<OrganizerEventForm />)
+    expect(document.getElementById("organizer-categories-label")!.textContent).toBe("Kategorije")
+    await act(async () => root.unmount()); root = createRoot(container)
+    await render(<OrganizerEventForm eventId={5} published initial={{ title: "Jazz", description: "Opis", startsAt: "2099-07-09T20:00:00Z", categoryId: 1 }} />)
+    expect(document.getElementById("organizer-categories-label")!.textContent).toContain("*")
   })
   it("cancel asks before dropping edits and not when pristine", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false)
