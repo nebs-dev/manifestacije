@@ -169,14 +169,18 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   }
 
   /** The rules the API applies on this path today, reported per field. */
+  // The API demands a description and a category only for edits to a
+  // published event (a revision); a new submission without a category gets
+  // "Ostalo" on the server, so the form does not demand one there either.
   const descriptionRequired = Boolean(eventId && published)
+  const categoryRequired = descriptionRequired
   function validate() {
     const found: Record<string, string> = {}
     if (!title.trim()) found[ID.title] = "Unesite naziv događaja."
     // The API demands a description only for edits to a published event.
     if (descriptionRequired && !description.trim()) found[ID.description] = "Unesite opis događaja."
     Object.assign(found, validateScheduleRows(scheduleRows, ID.schedule))
-    if (categoryIds.length === 0) found[ID.categories] = "Odaberite barem jednu kategoriju."
+    if (categoryRequired && categoryIds.length === 0) found[ID.categories] = "Odaberite barem jednu kategoriju."
     const urls = organizerUrlErrors({ ticketUrl, sourceUrl }, initial)
     if (urls.ticketUrl) found[ID.ticketUrl] = urls.ticketUrl
     if (urls.sourceUrl) found[ID.sourceUrl] = urls.sourceUrl

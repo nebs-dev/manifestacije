@@ -152,12 +152,13 @@ describe("admin edit form validation", () => {
 })
 
 describe("organizer form validation (UX-001)", () => {
-  it("marks title, schedule and category inline and focuses the title; description only for published edits", async () => {
+  it("marks title and schedule inline and focuses the title; description and category only for published edits", async () => {
     await render(<OrganizerEventForm />)
     await submit()
     expect(errorOf("organizer-title")).toBe("Unesite naziv događaja.")
     expect(byId("organizer-description").getAttribute("aria-invalid")).toBeNull()
-    expect(document.querySelector("#organizer-category-first-error")?.textContent).toBe("Odaberite barem jednu kategoriju.")
+    // A new submission without a category is accepted by the API ("Ostalo").
+    expect(document.querySelector("#organizer-category-first-error")).toBeNull()
     expect(container.querySelector('input[type="date"]')!.getAttribute("aria-invalid")).toBe("true")
     expect(document.activeElement).toBe(byId("organizer-title"))
     expect(toastError).not.toHaveBeenCalled()
@@ -168,6 +169,12 @@ describe("organizer form validation (UX-001)", () => {
     await submit()
     expect(errorOf("organizer-description")).toBe("Unesite opis događaja.")
     expect(document.activeElement).toBe(byId("organizer-description"))
+  })
+  it("requires a category when editing a published event (the API's revision rule)", async () => {
+    await render(<OrganizerEventForm eventId={5} published initial={{ title: "Jazz", description: "Opis", startsAt: "2099-07-09T20:00:00Z" }} />)
+    await submit()
+    expect(document.querySelector("#organizer-category-first-error")?.textContent).toBe("Odaberite barem jednu kategoriju.")
+    expect(saves()).toHaveLength(0)
   })
   it("keeps the entered data when the server rejects the save", async () => {
     api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "POST" && !path.endsWith("/check") ? failed(400, "Odaberite barem jednu kategoriju.") : ok({ hiddenMatch: false, matches: [] }))
