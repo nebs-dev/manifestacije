@@ -26,7 +26,7 @@ export function FiltersPanel({
       {/* Mobile trigger */}
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium shadow-poster md:hidden"
+        className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium shadow-poster md:hidden"
       >
         <SlidersHorizontal className="size-4" aria-hidden />
         Filtri
@@ -43,7 +43,7 @@ export function FiltersPanel({
           <div className="absolute inset-y-0 left-0 flex w-[88%] max-w-sm flex-col bg-background shadow-poster-lg">
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
               <span className="font-heading text-lg font-semibold">Filtri</span>
-              <button onClick={() => setOpen(false)} aria-label="Zatvori" className="rounded-full p-1 hover:bg-muted">
+              <button onClick={() => setOpen(false)} aria-label="Zatvori" className="inline-flex size-11 items-center justify-center rounded-full hover:bg-muted">
                 <X className="size-5" aria-hidden />
               </button>
             </div>
@@ -53,7 +53,7 @@ export function FiltersPanel({
             <div className="border-t border-border p-4">
               <button
                 onClick={() => setOpen(false)}
-                className="w-full rounded-full bg-primary py-3 text-sm font-semibold text-primary-foreground"
+                className="min-h-11 w-full rounded-full bg-primary py-3 text-sm font-semibold text-primary-foreground"
               >
                 Prikaži rezultate
               </button>

@@ -80,6 +80,13 @@ const nextConfig = {
       { source: "/index.html", destination: "/", permanent: true },
       { source: "/kamo-za-vikend", destination: "/ovaj-vikend", permanent: true },
       { source: "/:path((?!ingest/).+)/", destination: "/:path", permanent: true },
+      // There are no index pages for categories or organizers, only
+      // /kategorije/[slug] and /organizatori/[slug]. A page-level redirect()
+      // would be prerendered without a Location header (see above), so these
+      // are config redirects. 307 (temporary) on purpose: an index page may
+      // be added later and clients must not cache this as permanent.
+      { source: "/kategorije", destination: "/eventi", statusCode: 307 },
+      { source: "/organizatori", destination: "/eventi", statusCode: 307 },
       ...regionAliasRedirects,
     ];
   },
