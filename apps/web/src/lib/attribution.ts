@@ -94,7 +94,9 @@ export function queueGoogleCampaign(host: { dataLayer?: unknown[] }, currentHref
 
 /** A PostHog event with the landing campaign added when it carries none of its own. */
 export function withLandingAttribution(event: CaptureResult | null): CaptureResult | null {
-  if (!event || !landing) return event
+  // Replay snapshots skip the string redaction (posthog/privacy.ts), so a
+  // campaign value holding an e-mail address would reach PostHog unredacted.
+  if (!event || !landing || event.event === "$snapshot") return event
   const properties = event.properties ?? {}
   if (UTM_KEYS.some((key) => properties[key])) return event
   return { ...event, properties: { ...properties, ...landing } }

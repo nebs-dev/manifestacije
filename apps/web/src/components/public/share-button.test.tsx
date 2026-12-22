@@ -31,13 +31,15 @@ describe("share button", () => {
     writeText.mockReset()
     Reflect.deleteProperty(navigator, "share")
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   })
 
-  it("shares the event's own address, without the visitor's campaign or return path", async () => {
+  it("shares the event's canonical address, not the page's host, campaign or return path", async () => {
+    vi.stubEnv("NEXT_PUBLIC_WEB_URL", "https://manifestacije.hr")
     const share = vi.fn(async (_data: ShareData) => undefined)
     Object.defineProperty(navigator, "share", { value: share, configurable: true })
     await clickShare()
-    expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: `${window.location.origin}/eventi/advent-osijek` }))
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: `https://manifestacije.hr/eventi/advent-osijek` }))
     expect(JSON.stringify(share.mock.calls)).not.toMatch(/utm_|returnTo/)
     expect(trackEvent).toHaveBeenCalledWith(expect.objectContaining({ name: "share_event", params: expect.objectContaining({ method: "native_share" }) }))
   })
@@ -52,8 +54,9 @@ describe("share button", () => {
   })
 
   it("copies the clean address where the browser cannot share", async () => {
+    vi.stubEnv("NEXT_PUBLIC_WEB_URL", "https://manifestacije.hr")
     await clickShare()
-    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/eventi/advent-osijek`)
+    expect(writeText).toHaveBeenCalledWith(`https://manifestacije.hr/eventi/advent-osijek`)
     expect(trackEvent).toHaveBeenCalledWith(expect.objectContaining({ name: "share_event", params: expect.objectContaining({ method: "copy_link" }) }))
   })
 })

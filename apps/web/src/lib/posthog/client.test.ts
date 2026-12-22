@@ -108,6 +108,20 @@ describe("PostHog in the browser: consent changes while the SDK downloads", () =
       expect(sdk.fake.capture).toHaveBeenCalledWith("view_event_detail", { event_slug: "advent" })
     })
 
+    it("drops an event held on a page the visitor has since left, so it never carries the next page's address", async () => {
+      storeConsent(granted)
+      const client = await freshClient()
+      window.history.pushState({}, "", "/eventi/advent")
+      const grant = client.applyConsent(granted)
+      client.captureAnalytics("view_event_detail", { event_slug: "advent" })
+      window.history.pushState({}, "", "/eventi/badnjak")
+      client.captureAnalytics("view_event_detail", { event_slug: "badnjak" })
+      sdk.release()
+      await grant
+      expect(sdk.fake.capture.mock.calls).toEqual([["view_event_detail", { event_slug: "badnjak" }]])
+      window.history.pushState({}, "", "/")
+    })
+
     it("keeps what it holds through the undecided reading a page makes while it hydrates", async () => {
       storeConsent(granted)
       const client = await freshClient()
@@ -137,7 +151,7 @@ describe("PostHog in the browser: consent changes while the SDK downloads", () =
       const withdraw = client.applyConsent(withdrawn)
       sdk.release()
       await Promise.all([grant, withdraw])
-      client.applyConsent(granted)
+      await client.applyConsent(granted)
       expect(sdk.fake.capture).not.toHaveBeenCalled()
     })
   })

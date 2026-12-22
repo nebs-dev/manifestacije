@@ -9,10 +9,11 @@ export function ShareButton({ title, slug }: { title: string; slug: string }) {
   const [copied, setCopied] = useState(false)
 
   const onShare = async () => {
-    // The event's own address: the page's URL can carry the visitor's ad
+    // The event's canonical address: the page's URL can carry the visitor's ad
     // campaign (utm_*), which would credit everyone the link reaches to that
-    // ad, and a returnTo for the visitor's own listing.
-    const url = publicEventUrl(slug, window.location.origin)
+    // ad, and a returnTo for the visitor's own listing; a preview host is not
+    // where a shared link should lead.
+    const url = publicEventUrl(slug)
     const text = [title, url].filter(Boolean).join("\n")
     if (navigator.share) {
       try {

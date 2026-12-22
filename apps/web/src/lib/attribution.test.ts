@@ -66,6 +66,11 @@ describe("campaign attribution held in memory until consent", () => {
     const own = withLandingAttribution({ event: "$pageview", properties: { utm_source: "newsletter" } } as never)
     expect(own?.properties).toEqual({ utm_source: "newsletter" })
 
+    // Replay snapshots skip the string redaction (posthog/privacy.ts); a campaign
+    // value that holds an e-mail address must not ride along on one.
+    const snapshot = { event: "$snapshot", properties: { $snapshot_data: [] } } as never
+    expect(withLandingAttribution(snapshot)).toBe(snapshot)
+
     resetLandingAttributionForTests()
     const none = { event: "$pageview", properties: { a: 1 } } as never
     expect(withLandingAttribution(none)).toBe(none)

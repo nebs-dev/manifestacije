@@ -9,20 +9,24 @@ import { searchResultsParams, trackEvent } from "@/lib/analytics"
  */
 const reported = new Set<string>()
 
+export function resetSearchTrackingForTests(): void {
+  reported.clear()
+}
+
 /**
  * Reports a search or filtered view of /eventi as search_results: whether it
- * had text and how long, how many filters, how many results. The text itself
- * only forms the in-memory key above; it is never sent (searchResultsParams).
- * Renders nothing.
+ * had text and how long, how many filters, how many results. The text and
+ * which filters were chosen (filterKey) only form the in-memory key above;
+ * neither is sent (searchResultsParams). Renders nothing.
  */
-export function SearchResultsTracking({ query, resultCount, filterCount }: { query: string; resultCount: number; filterCount: number }) {
+export function SearchResultsTracking({ query, filterKey, resultCount, filterCount }: { query: string; filterKey: string; resultCount: number; filterCount: number }) {
   useEffect(() => {
     const text = query.trim()
     if (!text && filterCount === 0) return
-    const key = JSON.stringify([text.toLocaleLowerCase("hr-HR"), filterCount, resultCount])
+    const key = JSON.stringify([text.toLocaleLowerCase("hr-HR"), filterKey, resultCount])
     if (reported.has(key)) return
     reported.add(key)
     trackEvent({ name: "search_results", params: searchResultsParams({ query: text, resultCount, filterCount, sourcePage: "/eventi" }) })
-  }, [query, resultCount, filterCount])
+  }, [query, filterKey, resultCount, filterCount])
   return null
 }

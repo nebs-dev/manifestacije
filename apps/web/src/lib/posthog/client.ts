@@ -31,8 +31,11 @@ type Properties = Record<string, string | number | boolean | undefined>
  * moment before PostHog has downloaded and started: a page's own tracking
  * runs as it mounts, before the SDK is ready. Held in memory, only while the
  * stored decision is yes, sent once PostHog starts and dropped on a refusal.
+ * Each keeps the path it was tracked on: PostHog reads the address when it
+ * sends, so an event from a page the visitor has left is dropped rather than
+ * sent with the next page's address.
  */
-const held: [string, Properties][] = []
+const held: [string, Properties, string][] = []
 const MAX_HELD = 20
 
 /** Downloads posthog-js once; starting it is applyConsent's job. */
@@ -115,7 +118,9 @@ export async function applyConsent(consent: ConsentRecord | null): Promise<void>
     replayAllowed = consent.replay
     applyRoute(window.location.pathname)
     applyIdentity(posthog)
-    for (const [event, properties] of held.splice(0)) posthog.capture(event, properties)
+    for (const [event, properties, path] of held.splice(0)) {
+      if (path === window.location.pathname) posthog.capture(event, properties)
+    }
   } catch { /* analytics never breaks the page */ }
 }
 
@@ -140,7 +145,7 @@ export function setAnalyticsUser(next: AnalyticsUser | null): void {
 
 export function captureAnalytics(event: string, properties: Properties): void {
   if (!instance || !active) {
-    if (posthogConfigured && held.length < MAX_HELD && getConsent()?.analytics === true) held.push([event, properties])
+    if (posthogConfigured && held.length < MAX_HELD && getConsent()?.analytics === true) held.push([event, properties, window.location.pathname])
     return
   }
   try {

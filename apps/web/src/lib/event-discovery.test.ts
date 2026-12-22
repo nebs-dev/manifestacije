@@ -71,6 +71,15 @@ describe("event page discovery", () => {
     expect(new Set(all).size).toBe(all.length)
   })
 
+  it("does not take an exhibition running for weeks for a one-day event because its display date moved to today", () => {
+    const current = make("current", "Osijek", "2026-12-23")
+    const sections = buildEventDiscovery(current, [
+      make("valpovo-exhibition", "Valpovo", "2026-12-23", { endDate: "2026-12-23", startsAtISO: "2026-12-01T10:00:00+01:00", endsAtISO: "2026-12-23T18:00:00+01:00", time: "10:00" }),
+      make("valpovo-concert", "Valpovo", "2026-12-23"),
+    ], NOW)
+    expect(slugs(sections.find((section) => section.id === "same_day"))).toEqual(["valpovo-concert"])
+  })
+
   it("treats a weekend as one outing: a Saturday event finds Friday and Sunday ones, and links to this weekend", () => {
     const current = make("current", "Osijek", "2026-12-26")
     const sections = buildEventDiscovery(current, [

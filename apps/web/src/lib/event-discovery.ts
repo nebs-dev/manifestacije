@@ -77,8 +77,14 @@ function weekendOf(isoDate: string): { from: string; to: string } | null {
   return null
 }
 
+/**
+ * Measured from the event's real first day: `date` moves to today while a
+ * range is running (public-api toCroEvent), which would make a month-long
+ * exhibition look like a one-day event on its last day.
+ */
 function isShort(event: CroEvent): boolean {
-  return !event.endDate || dayNumber(event.endDate) - dayNumber(event.date) <= SHORT_EVENT_DAYS
+  const firstDay = event.startsAtISO?.slice(0, 10) ?? event.startDate ?? event.date
+  return !event.endDate || dayNumber(event.endDate) - dayNumber(firstDay) <= SHORT_EVENT_DAYS
 }
 
 function byStart(a: CroEvent, b: CroEvent): number {
