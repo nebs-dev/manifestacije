@@ -14,8 +14,14 @@ import { confirmDuplicateIfOffered } from "../support/flows";
 async function pasteAndOpenSource(page: Page, text: string) {
   await page.goto("/admin/sources");
   const form = page.locator("#admin-source-screenshot-form");
-  await form.getByLabel(/^Tekst/).fill(text);
+  const textField = form.getByLabel(/^Tekst/);
+  await textField.fill(text);
   await form.getByLabel("AI parser (Claude)").check();
+  // What the form holds when it is sent. A WebKit run once timed out waiting
+  // for this request with no request in the API log; checking both here
+  // makes a repeat name the step that lost the input.
+  await expect(textField).toHaveValue(text);
+  await expect(form.getByLabel("AI parser (Claude)")).toBeChecked();
   const response = page.waitForResponse((res) => res.url().endsWith("/api/admin/event-sources/manual-email"));
   await form.getByRole("button", { name: "Kreiraj izvor" }).click();
   const created = await response;
