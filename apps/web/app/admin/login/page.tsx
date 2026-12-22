@@ -10,11 +10,12 @@ import { loginErrorMessage } from "@/lib/session-check"
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001"
 const TOKEN_KEY = "adminToken"
 
-function PasswordInput({ value, onChange, disabled, autoComplete }: { value: string; onChange: (value: string) => void; disabled?: boolean; autoComplete?: string }) {
+function PasswordInput({ id, value, onChange, disabled, autoComplete }: { id: string; value: string; onChange: (value: string) => void; disabled?: boolean; autoComplete?: string }) {
   const [show, setShow] = useState(false)
   return (
     <div className="relative">
       <input
+        id={id}
         type={show ? "text" : "password"}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -27,9 +28,10 @@ function PasswordInput({ value, onChange, disabled, autoComplete }: { value: str
         type="button"
         onClick={() => setShow(!show)}
         className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-        tabIndex={-1}
+        aria-label={show ? "Sakrij lozinku" : "Prikaži lozinku"}
+        aria-pressed={show}
       >
-        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        {show ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
       </button>
     </div>
   )
@@ -71,7 +73,7 @@ export default function AdminLoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+    <main className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
           <div className="mb-3 flex justify-center">
@@ -111,6 +113,7 @@ export default function AdminLoginPage() {
               Lozinka
             </label>
             <PasswordInput
+              id="password"
               value={form.password}
               onChange={(value) => setForm((p) => ({ ...p, password: value }))}
               disabled={loading}
@@ -132,6 +135,6 @@ export default function AdminLoginPage() {
         </form>
         <AuthHelp />
       </div>
-    </div>
+    </main>
   )
 }

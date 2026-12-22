@@ -1,4 +1,4 @@
-import { dateParts } from "@/lib/data"
+import { dateBadgeLabels } from "./event-card-display"
 import { cn } from "@/lib/utils"
 
 interface DateBadgeProps {
@@ -8,7 +8,7 @@ interface DateBadgeProps {
 }
 
 export function DateBadge({ date, size = "md", className }: DateBadgeProps) {
-  const { day, month } = dateParts(date)
+  const { day, month, full } = dateBadgeLabels(date)
 
   const sizes = {
     sm: "h-11 w-11 rounded-xl",
@@ -22,19 +22,21 @@ export function DateBadge({ date, size = "md", className }: DateBadgeProps) {
   }
 
   return (
-    <div
+    <time
+      dateTime={date}
       className={cn(
         "flex flex-col items-center justify-center bg-card text-card-foreground shadow-poster",
         sizes[size],
         className,
       )}
     >
-      <span className={cn("font-heading font-bold leading-none", dayText[size])}>
+      <span className="sr-only">{full}</span>
+      <span aria-hidden className={cn("font-heading font-bold leading-none", dayText[size])}>
         {day}
       </span>
-      <span className="mt-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-accent-foreground/80">
+      <span aria-hidden className="mt-0.5 text-[0.7rem] font-semibold tracking-wide text-accent-foreground/80">
         {month}
       </span>
-    </div>
+    </time>
   )
 }

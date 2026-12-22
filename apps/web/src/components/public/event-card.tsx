@@ -1,5 +1,5 @@
 import { eventTimeLabel } from "@/lib/event-end"
-import { richTextSummary } from "@/lib/rich-text"
+import { plainExcerpt } from "@/lib/excerpt"
 import { MapPin } from "lucide-react"
 import type { CroEvent } from "@/lib/data"
 import { EventPoster } from "@/components/public/event-poster"
@@ -8,6 +8,7 @@ import { CategoryBadge, PriceBadge } from "@/components/public/badges"
 import { publicAddressLine } from "@/lib/location-display"
 import { cn } from "@/lib/utils"
 import { eventCardDateDisplay } from "./event-card-display"
+import { visibleCardCategories } from "./card-chips"
 import { PrefetchEventLink } from "./prefetch-event-link"
 
 interface EventCardProps {
@@ -26,6 +27,9 @@ export function EventCard({ event, className, displayDate, priorityImage, imageS
   const dateForCard = eventCardDateDisplay(event.date, displayDate)
   const locationLabel = publicAddressLine(event.address, event.city, event.venue) ?? event.city
   const href = returnTo ? `/eventi/${event.slug}?returnTo=${encodeURIComponent(returnTo)}` : `/eventi/${event.slug}`
+  const { shown, hidden, hiddenLabel } = visibleCardCategories(
+    event.categories.length > 0 ? event.categories : [{ slug: event.category, name: event.category }],
+  )
   return (
     <PrefetchEventLink
       href={href}
@@ -53,27 +57,27 @@ export function EventCard({ event, className, displayDate, priorityImage, imageS
         <div className="absolute left-4 top-4">
           <DateBadge date={dateForCard.date} size="md" />
         </div>
-        <div className="absolute right-4 top-4">
+        <div className="absolute right-4 top-4 max-w-[60%]">
           {ended
             ? <span className="rounded-full bg-ink/80 px-3 py-1 text-xs font-semibold text-ink-foreground backdrop-blur">Završeno</span>
-            : <PriceBadge free={event.free} price={event.price} />}
+            : <PriceBadge free={event.free} price={event.price} clamp />}
         </div>
       </div>
 
       <div className="flex flex-1 flex-col gap-3 p-5">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="font-medium text-accent-foreground/90">
+          <span className="shrink-0 font-medium text-accent-foreground/90">
             {dateForCard.weekday}
           </span>
           {!event.allDay && (
             <>
               <span aria-hidden>·</span>
-              <span>{eventTimeLabel(event)}</span>
+              <span className="shrink-0">{eventTimeLabel(event)}</span>
             </>
           )}
         </div>
 
-        <h3 className="font-heading text-xl font-semibold leading-snug text-pretty transition-colors group-hover:text-primary">
+        <h3 className="line-clamp-2 break-words font-heading text-xl font-semibold leading-snug text-pretty transition-colors group-hover:text-primary">
           {event.title}
         </h3>
 
@@ -85,14 +89,19 @@ export function EventCard({ event, className, displayDate, priorityImage, imageS
         </div>
 
         <p className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-          {richTextSummary(event.description, 220)}
+          {plainExcerpt(event.description, 220)}
         </p>
 
-        <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
-          {(event.categories.length > 0 ? event.categories : [{ slug: event.category, name: event.category }])
-            .map((c) => (
-              <CategoryBadge key={c.slug} category={c.slug} label={c.name} />
-            ))}
+        <div className="mt-auto flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden pt-2">
+          {shown.map((c) => (
+            <CategoryBadge key={c.slug} category={c.slug} label={c.name} className="min-w-0 shrink" />
+          ))}
+          {hidden > 0 && (
+            <span className="inline-flex shrink-0 items-center rounded-full border border-border bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground">
+              <span aria-hidden>+{hidden}</span>
+              <span className="sr-only">{hiddenLabel}</span>
+            </span>
+          )}
         </div>
       </div>
     </PrefetchEventLink>

@@ -86,7 +86,8 @@ test("@critical after an admin saves an edit, Back leaves the page at once and w
   let prompts = 0;
   page.on("dialog", (dialog) => { prompts++; void dialog.dismiss(); });
   await page.goBack({ waitUntil: "commit" });
-  await expect(page).toHaveURL(/\/admin\/events$/);
+  // The list keeps its sorting and paging in the query.
+  await expect(page).toHaveURL(/\/admin\/events(\?|$)/);
   expect(prompts).toBe(0);
 });
 

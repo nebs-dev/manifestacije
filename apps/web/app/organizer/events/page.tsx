@@ -8,7 +8,7 @@ import { useOrganizerAuth } from "@/hooks/use-organizer-auth"
 import { orgFetch, type OrgEvent, type OrgSource } from "@/lib/organizer/api"
 import { Button } from "@/components/ui/button"
 import { DeleteButton } from "@/components/admin/states"
-import { CalendarPlus, Link2, Clock, CheckCircle2, AlertCircle } from "lucide-react"
+import { CalendarPlus, Link2, Clock, CheckCircle2, AlertCircle, ChevronRight } from "lucide-react"
 
 const STATUS_LABEL: Record<string, string> = {
   PENDING_REVIEW: "Na pregledu",
@@ -20,7 +20,7 @@ const STATUS_LABEL: Record<string, string> = {
 const STATUS_CLASS: Record<string, string> = {
   PENDING_REVIEW: "bg-warning/15 text-warning",
   PUBLISHED: "bg-success/15 text-success",
-  REJECTED: "bg-destructive/15 text-destructive",
+  REJECTED: "bg-destructive/15 text-destructive-text",
   ARCHIVED: "bg-muted text-muted-foreground",
 }
 
@@ -84,10 +84,10 @@ export default function OrganizerEventsPage() {
         <h1 className="font-heading text-2xl font-semibold">Događaji</h1>
         <div className="flex flex-wrap items-center gap-2">
           <Link href="/organizer/submit-link">
-            <Button variant="outline" className="gap-2"><Link2 className="size-4" />Pošalji link</Button>
+            <Button variant="outline" className="gap-2"><Link2 className="size-4" aria-hidden />Pošalji link</Button>
           </Link>
           <Link href="/organizer/events/new">
-            <Button className="gap-2"><CalendarPlus className="size-4" />Dodaj događaj</Button>
+            <Button className="gap-2"><CalendarPlus className="size-4" aria-hidden />Dodaj događaj</Button>
           </Link>
         </div>
       </div>
@@ -117,9 +117,13 @@ export default function OrganizerEventsPage() {
                 </span>
                 {DELETABLE.has(ev.status) && (
                   <span onClick={(e) => { e.preventDefault(); e.stopPropagation() }}>
-                    <DeleteButton onDelete={() => deleteEvent(ev.id)} />
+                    <DeleteButton label={`Obriši događaj ${ev.title}`} onDelete={() => deleteEvent(ev.id)} />
                   </span>
                 )}
+                {/* The whole card is the link; this is the visible hint that it opens the editor (UX-011). */}
+                <span className="inline-flex items-center gap-0.5 text-sm font-medium text-primary">
+                  Uredi<ChevronRight className="size-4" aria-hidden />
+                </span>
               </div>
             </Link>
           ))}
@@ -138,10 +142,10 @@ export default function OrganizerEventsPage() {
                 <div key={s.id} className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3">
                   <div className="flex min-w-0 items-center gap-3">
                     {isProcessed
-                      ? <CheckCircle2 className="size-4 shrink-0 text-success" />
+                      ? <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden />
                       : isParsed
-                      ? <AlertCircle className="size-4 shrink-0 text-warning" />
-                      : <Clock className="size-4 shrink-0 text-muted-foreground" />}
+                      ? <AlertCircle className="size-4 shrink-0 text-warning" aria-hidden />
+                      : <Clock className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium">{sourceLabel(s)}</p>
                       <p className="text-xs text-muted-foreground">

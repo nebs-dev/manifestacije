@@ -14,7 +14,7 @@ export function ConfidenceBadge({
       ? "bg-success/10 text-success"
       : value >= 0.55
         ? "bg-warning/10 text-warning"
-        : "bg-destructive/10 text-destructive"
+        : "bg-destructive/10 text-destructive-text"
 
   return (
     <Badge

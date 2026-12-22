@@ -30,7 +30,7 @@ export function EventRail({
           <button
             type="button"
             aria-label="Prikaži prethodna izdvojena događanja"
-            className={buttonVariants({ variant: "outline", size: "icon" })}
+            className={cn(buttonVariants({ variant: "outline", size: "icon" }), "pointer-coarse:size-11")}
             onClick={() => scroll(-1)}
           >
             <ChevronLeft className="size-4" aria-hidden />
@@ -38,7 +38,7 @@ export function EventRail({
           <button
             type="button"
             aria-label="Prikaži sljedeća izdvojena događanja"
-            className={buttonVariants({ variant: "outline", size: "icon" })}
+            className={cn(buttonVariants({ variant: "outline", size: "icon" }), "pointer-coarse:size-11")}
             onClick={() => scroll(1)}
           >
             <ChevronRight className="size-4" aria-hidden />

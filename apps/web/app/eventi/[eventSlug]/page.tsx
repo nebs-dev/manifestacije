@@ -261,8 +261,8 @@ export default async function EventDetailPage({
               )}
 
               {event.source && event.source !== "Manifestacije.hr" && (
-                <p className="mt-12 text-xs text-muted-foreground/60">
-                  Izvor: <a href={event.source} target="_blank" rel="noopener noreferrer" className="hover:underline">{event.source}</a>
+                <p className="mt-12 text-xs text-muted-foreground">
+                  Izvor: <a href={event.source} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{event.source}</a>
                 </p>
               )}
             </article>
@@ -335,12 +335,14 @@ export default async function EventDetailPage({
 
 function InfoRow({ icon, label, children }: { icon: React.ReactNode; label: string; children: React.ReactNode }) {
   return (
-    <div className="flex gap-3">
-      <span className="mt-0.5 shrink-0 text-primary">{icon}</span>
-      <div className="text-sm">
-        <dt className="font-semibold uppercase tracking-wide text-muted-foreground text-[0.7rem]">{label}</dt>
-        <dd className="mt-0.5 font-medium text-foreground">{children}</dd>
-      </div>
+    // A <dl> may only contain <dt>/<dd> groups (optionally wrapped in a <div>),
+    // so the icon lives inside the <dt> and is positioned into the left gutter.
+    <div className="relative pl-8 text-sm">
+      <dt className="text-[0.7rem] font-semibold uppercase tracking-wide text-muted-foreground">
+        <span className="absolute left-0 top-0.5 text-primary" aria-hidden>{icon}</span>
+        {label}
+      </dt>
+      <dd className="mt-0.5 font-medium text-foreground">{children}</dd>
     </div>
   );
 }

@@ -18,19 +18,26 @@ export function CategoryBadge({
         className,
       )}
     >
-      {label || categoryName(category)}
+      <span className="min-w-0 truncate">{label || categoryName(category)}</span>
     </span>
   )
 }
 
+/**
+ * `clamp` keeps long price text ("40 eura po osobi za ciklus od četiri
+ * radionice") on one line with an ellipsis, for cards; the full text stays in
+ * the title attribute and on the detail page, which does not clamp.
+ */
 export function PriceBadge({
   free,
   price,
   className,
+  clamp = false,
 }: {
   free: boolean | null
   price?: string
   className?: string
+  clamp?: boolean
 }) {
   if (free) {
     return (
@@ -44,14 +51,19 @@ export function PriceBadge({
       </span>
     )
   }
+  const label = pricingLabel(free, price)
   return (
     <span
+      title={clamp ? label : undefined}
       className={cn(
         free === false ? "inline-flex items-center rounded-full bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground" : "inline-flex items-center rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground",
+        // After the base classes, so `block` replaces `inline-flex`: an
+        // ellipsis needs a block box, a flex container never shows one.
+        clamp && "block max-w-full truncate",
         className,
       )}
     >
-      {pricingLabel(free, price)}
+      {label}
     </span>
   )
 }

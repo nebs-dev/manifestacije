@@ -8,7 +8,7 @@ const toneClasses: Record<Tone, string> = {
   info: "bg-info/10 text-info",
   success: "bg-success/10 text-success",
   warning: "bg-warning/10 text-warning",
-  danger: "bg-destructive/10 text-destructive",
+  danger: "bg-destructive/10 text-destructive-text",
 }
 
 const statusMap: Record<string, { tone: Tone; label: string }> = {
