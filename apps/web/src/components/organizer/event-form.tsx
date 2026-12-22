@@ -299,7 +299,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
       </Card>
 
       <Card>
-        <CardHeader><CardTitle id="organizer-categories-label">Kategorije<RequiredMark /></CardTitle></CardHeader>
+        <CardHeader><CardTitle id="organizer-categories-label">Kategorije{categoryRequired && <RequiredMark />}</CardTitle></CardHeader>
         <CardContent>
           <div role="group" aria-labelledby="organizer-categories-label" className="grid gap-2 sm:grid-cols-2">
             {categories.map((cat, index) => (

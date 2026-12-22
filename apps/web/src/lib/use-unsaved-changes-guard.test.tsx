@@ -111,6 +111,25 @@ describe("useUnsavedChangesGuard and browser Back/Forward", () => {
     expect(unload.defaultPrevented).toBe(false)
   })
 
+  it("stays armed when Back is confirmed on a tab's first page, where there is nothing to go back to", async () => {
+    // A form opened in a new tab (Ctrl-click, pasted URL) is the tab's first
+    // entry: with the guard's entry above it, history.length is 2.
+    Object.defineProperty(window.history, "length", { configurable: true, get: () => 2 })
+    try {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true)
+      await act(async () => root.render(<Guarded dirty />))
+      await act(async () => { window.history.back(); await nextPop() })
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(window.location.pathname).toBe("/form")
+      expect(isGuardEntry(window.history.state)).toBe(true)
+      const unload = new Event("beforeunload", { cancelable: true })
+      window.dispatchEvent(unload)
+      expect(unload.defaultPrevented).toBe(true)
+    } finally {
+      delete (window.history as unknown as { length?: number }).length
+    }
+  })
+
   it("release() removes the entry, so a save that navigates leaves no dead Back step", async () => {
     const confirm = vi.spyOn(window, "confirm")
     await act(async () => root.render(<Guarded dirty />))

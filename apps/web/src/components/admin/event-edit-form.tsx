@@ -133,7 +133,8 @@ export function EventEditForm({
   const [saving, setSaving] = useState(false)
   const { errors, show, clear } = useFieldErrors()
   const submitting = useRef(false)
-  const { dirty, markClean } = useDirtyTracker({ form, scheduleRows, image, selectedCategoryIds, location })
+  const tracked = { form, scheduleRows, image, selectedCategoryIds, location }
+  const { dirty, markClean } = useDirtyTracker(tracked)
   const { release } = useUnsavedChangesGuard(dirty)
   const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
   const E = (id: string) => errors[id] ? <FieldError id={errorIdFor(id)}>{errors[id]}</FieldError> : null
@@ -226,7 +227,11 @@ export function EventEditForm({
         }),
       })
       if (res.ok) {
-        markClean()
+        // A status action saves a new status: the form takes it, and the
+        // clean state is the saved one, so nothing is left to warn about.
+        const savedStatus = options?.status ?? form.status
+        if (savedStatus !== form.status) setForm((prev) => ({ ...prev, status: savedStatus }))
+        markClean({ ...tracked, form: { ...form, status: savedStatus } })
         // The guard's extra history entry goes first, so once the editor
         // sees the confirmation, Back leaves the page in one press.
         await release()
@@ -260,7 +265,6 @@ export function EventEditForm({
     } satisfies Record<typeof action, typeof form.status>
     const ok = await save({ silent: true, status: targetStatus[action] })
     if (ok) {
-      update("status", targetStatus[action])
       const labels: Record<string, string> = {
         approve: "Odobreno",
         reject: "Odbijeno",

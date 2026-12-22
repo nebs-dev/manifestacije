@@ -78,6 +78,14 @@ export function useUnsavedChangesGuard(dirty: boolean, message = UNSAVED_CHANGES
       // Neither is asked, and the guard stays armed for both.
       if (window.location.href !== guardedUrl.current) return
       if (window.confirm(messageRef.current)) {
+        // The form is the tab's first page (opened in a new tab or from a
+        // pasted link): the guard's entry is the only one above it, so there
+        // is no earlier page to go to. Stay armed rather than disarm a page
+        // that is still open with its edits.
+        if (window.history.length <= 2) {
+          window.history.pushState(guardState(), "", window.location.href)
+          return
+        }
         leaving.current = true
         window.history.back()
       } else {
@@ -144,6 +152,8 @@ export function useDirtyTracker(state: unknown) {
   const [baseline, setBaseline] = useState(serialized)
   const latest = useRef(serialized)
   latest.current = serialized
-  const markClean = useCallback(() => setBaseline(latest.current), [])
+  // `next` is the state the form is about to have, for a save that also
+  // changes it (a status action): the baseline must match what was saved.
+  const markClean = useCallback((next?: unknown) => setBaseline(next === undefined ? latest.current : JSON.stringify(next, withoutKeys)), [])
   return { dirty: serialized !== baseline, markClean }
 }
