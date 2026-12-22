@@ -19,10 +19,25 @@ export function TicketLink({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      onClick={() => trackEvent({ name: "click_ticket_or_source", params: { event_slug: slug, event_title: title, url: href } })}
+      onClick={() => trackEvent({ name: "click_ticket_or_source", params: { event_slug: slug, event_title: title, link_type: "ticket", url: href } })}
       className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
     >
       <Ticket className="size-4" aria-hidden /> {free === true ? "Rezerviraj mjesto" : free === false ? "Kupi ulaznicu" : "Informacije o ulaznicama"} <ExternalLink className="size-3.5" aria-hidden />
+    </a>
+  )
+}
+
+/** The "Izvor" line: the official source of an event, counted like a ticket link. */
+export function SourceLink({ href, slug, title }: { href: string; slug: string; title: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={() => trackEvent({ name: "click_ticket_or_source", params: { event_slug: slug, event_title: title, link_type: "source", url: href } })}
+      className="underline underline-offset-2"
+    >
+      {href}
     </a>
   )
 }

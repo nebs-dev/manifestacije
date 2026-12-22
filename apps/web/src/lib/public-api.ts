@@ -1,6 +1,6 @@
 import { orderRecommendations } from "./event-order"
 import { eventHasEnded } from "./event-schedule"
-import { rankRelatedEvents } from "./related-events"
+import { buildEventDiscovery } from "./event-discovery"
 import { normalizeCity } from "./discovery-filters"
 import { eventDisplayEnd, isOvernightEvent } from "./event-end"
 import { CITY_COORDS, eventHasCategory, events as fallbackEvents, toZagrebISOString, type CategorySlug, type CroEvent, type RegionSlug } from "./data"
@@ -291,9 +291,10 @@ export async function fetchEvent(slug: string, previewToken?: string, options: {
   return fallbackEvents.find((item) => item.slug === slug) || null
 }
 
-export async function fetchRelatedEvents(event: CroEvent, options: { revalidate?: number } = {}) {
+/** The event page's discovery block, from the same cached public feed every event page shares. */
+export async function fetchEventDiscovery(event: CroEvent, options: { revalidate?: number } = {}) {
   const all = await fetchEvents({}, options)
-  return rankRelatedEvents(event, all)
+  return buildEventDiscovery(event, all)
 }
 
 export type ApiOrganizer = { id: number; name: string; slug: string; status: string }

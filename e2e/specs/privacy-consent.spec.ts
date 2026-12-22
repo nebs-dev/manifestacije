@@ -117,6 +117,34 @@ test.describe("privacy consent", () => {
     expect(stored).toEqual([]);
   });
 
+  test("an ad's campaign survives until the visitor consents on a later page, and a search is counted without its text", async ({ page, adminApi }) => {
+    const event = await createPublishedEvent(adminApi, { title: unique("E2E oglas") });
+    const posthog = await watchPosthog(page);
+
+    await page.goto(`/eventi/${event.slug}?utm_source=facebook&utm_medium=paid_social&utm_campaign=e2e-bozic&fbclid=e2e-click-id`);
+    // In the app, before deciding: the next page's URL has lost the campaign.
+    // The back link sits at the top, clear of the banner on a phone.
+    await page.getByRole("link", { name: "Natrag", exact: true }).click();
+    await expect(page).toHaveURL(/\/eventi$/);
+    expect(posthog.calls).toEqual([]);
+
+    await page.getByRole("dialog", { name: "Kolačići i privatnost" }).getByRole("button", { name: "Prihvati sve" }).click();
+    await expect.poll(() => posthog.named("$pageview").length).toBeGreaterThan(0);
+    const landing = posthog.named("$pageview")[0]?.properties ?? {};
+    expect(landing).toMatchObject({ utm_source: "facebook", utm_medium: "paid_social", utm_campaign: "e2e-bozic" });
+    expect(String(landing.$current_url)).toMatch(/\/eventi$/);
+    expect(JSON.stringify(posthog.events())).not.toContain("e2e-click-id");
+
+    const secret = "ana horvat 0912345678";
+    await page.goto(`/eventi?q=${encodeURIComponent(secret)}`);
+
+    await expect.poll(() => posthog.named("search_results").length).toBe(1);
+    expect(posthog.named("search_results")[0]?.properties).toMatchObject({ has_text: true, query_length: "11+", result_count: 0, zero_results: true });
+    const sent = JSON.stringify(posthog.events()).toLowerCase();
+    expect(sent).not.toContain("horvat");
+    expect(sent).not.toContain("0912345678");
+  });
+
   test("after consent, pages are recorded without query strings and password pages send nothing", async ({ page }) => {
     const posthog = await watchPosthog(page);
     await page.goto("/");

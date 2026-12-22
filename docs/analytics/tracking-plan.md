@@ -1,0 +1,133 @@
+# Product analytics: tracking plan
+
+What the public site and the organizer tools report to Google Analytics 4 and
+PostHog, why, and how to read it. Code: `apps/web/src/lib/analytics.ts`
+(`trackEvent`, the only way a component reports an event), `lib/attribution.ts`
+(campaigns), `lib/posthog/` (PostHog policy). Server-side editor events
+(`@TrackWorkflow`, `event_submitted`, `source_parsed` …) are described in
+`docs/agents/observability.md`.
+
+## Rules
+
+1. **Consent first.** Neither tool loads until the visitor accepts analytics
+   (`lib/consent.ts`). `trackEvent` is a no-op before that. An event tracked on
+   a page that loaded with consent already stored is held in memory for the
+   moment it takes the tools to start, then sent; a refusal drops it.
+2. **No typed text, no personal data.** Search text is reduced to a length
+   bucket and a result count. Outbound links lose their query and fragment.
+   Event titles and slugs are public data and may be sent. PostHog strips
+   query strings from every URL it stores (`lib/posthog/privacy.ts`).
+3. **One event, one place.** Components never call `sendGAEvent` or
+   `posthog.capture` directly; `trackEvent` sends the same name and
+   parameters to both tools. The one exception is `submit_event_completed`,
+   sent to GA4 only, because PostHog already counts every submission on the
+   server as `event_submitted` (all organizers, whatever their consent).
+4. **No double counting.** Searches are reported once per distinct search per
+   visit; `view_event_detail` once per event page; share only when the share
+   sheet completes (closing it reports nothing).
+
+## Event catalogue
+
+| Event | When | Parameters | Where it fires |
+| --- | --- | --- | --- |
+| `view_event_detail` | An event page is shown | `event_slug`, `event_title` | `event-detail-tracking.tsx` |
+| `search_results` | `/eventi` shows a search or a filtered list (once per distinct search per visit) | `source_page`, `has_text`, `query_length` (`0`, `1-2`, `3-5`, `6-10`, `11+`), `result_count`, `zero_results`, `filter_count` | `search-results-tracking.tsx` |
+| `home_search` | The home search form is submitted | `has_text`, `has_city` | `home-hero.tsx` |
+| `map_city_search` | The map's place search settles | `result_count` | `discovery-explorer.tsx` |
+| `filter_change`, `filter_reset` | A filter is applied, removed or cleared | `source_page`, `filter`, `action` | `event-filters.tsx`, `active-filters.tsx`, `calendar-explorer.tsx` |
+| `calendar_date_select` | The calendar view changes | `view` | `calendar-explorer.tsx` |
+| `related_event_click` | An event in an event page's discovery block is opened | `event_slug` (the one opened), `section` (`same_town`, `same_day`, `nearby`, `fallback`), `position` (1-based) | `prefetch-event-link.tsx` |
+| `related_listing_click` | A "see all" link of that block is opened | `event_slug` (the page's), `section`, `destination` (path only) | `related-listing-link.tsx` |
+| `click_ticket_or_source` | The ticket button or the "Izvor" link is opened | `event_slug`, `event_title`, `link_type` (`ticket`, `source`), `url` (no query) | `tracked-links.tsx` |
+| `click_map_or_directions` | "Otvori kartu" on an event page | `event_slug`, `event_title` | `tracked-links.tsx` |
+| `share_event` | The share sheet completes, or the link is copied | `event_slug`, `event_title`, `method` | `share-button.tsx` |
+| `calendar_clicked`, `calendar_provider_selected` | "Dodaj u kalendar" opened; Google or .ics chosen | `event_slug`, `event_title`, `provider` | `add-to-calendar-button.tsx` |
+| `calendar_click`, `map_click`, `weekend_click` | Home and navigation links to the calendar, map and weekend page | `source_page`, `source_component`, `destination` | `tracked-discovery-link.tsx` |
+| `organizer_registered` | An organizer account is created | — | `organizer/register-form.tsx` |
+| `submit_event_completed` (GA4 only) | An organizer submits a new event, or a link/poster for review | `method` (`manual`, `url`) | `organizer/event-form.tsx`, `organizer/submit-link/page.tsx` |
+
+Declared but not sent today: `submit_event_started`, `newsletter_signup`.
+
+The Google tag is not mounted on `/organizer*` and `/admin*`. It stays loaded
+after a visitor moves there from a public page in the same visit, so the two
+organizer events reach GA4 when the visit began on a public page (typically
+`/dodaj-event`); they always reach PostHog when the organizer has consented.
+
+## Campaigns (UTM) and the consent banner
+
+GA4 and PostHog read `utm_*` from the page's URL when they start. A visitor
+from an ad who opens another page before answering the banner consents on a
+URL without them, and the visit would count as direct. `lib/attribution.ts`
+keeps the landing page's five `utm_*` values in memory (never in storage, and
+never `fbclid`/`gclid` or anything else from the URL) and, once consent is
+given:
+
+- GA4: `gtag('set', {campaign_source, campaign_medium, campaign_name,
+  campaign_content, campaign_term})` is queued before the tag's own `config`,
+  only when the current URL has lost the campaign.
+- PostHog: events without `utm_*` get the landing values, so the session's
+  entry campaign is right.
+
+Internal links never carry `utm_*`; shared links are the event's own address
+(`share-button.tsx`), so a shared ad link does not credit friends to the ad.
+A full page reload before consent loses the campaign (memory only, by design).
+
+**Tag every ad URL**: `utm_source=facebook` (or `instagram`),
+`utm_medium=paid_social`, `utm_campaign=<campaign>`, `utm_content=<ad>`.
+
+## Engagement: what counts as a good visit
+
+About half of all visits start on an event page from Google. A visitor who
+reads the date and place and leaves has been served; a single page is not a
+failure. Measure these instead of bounce rate:
+
+| Metric | Definition | Why |
+| --- | --- | --- |
+| **Engaged visit** | A session with ≥ 2 pageviews, **or** any intent event (`click_ticket_or_source`, `click_map_or_directions`, `calendar_provider_selected`, `share_event`), **or** a GA4 engaged session (≥ 10 s) | Counts the visitor who found the answer on one page |
+| **Intent rate** | Sessions with an intent event ÷ sessions with `view_event_detail` | The closest thing to "will attend" the site can see |
+| **Discovery continuation** | Sessions that entered on an event page and then fired `related_event_click` or `related_listing_click` ÷ sessions that entered on an event page | Whether the discovery block works; split by `section` |
+| **Search success** | `search_results` with `zero_results = false` followed by `view_event_detail` in the session ÷ all `search_results` | Whether search finds things |
+| **Zero-result rate** | `search_results` with `zero_results = true` ÷ all `search_results`, by `query_length` and `filter_count` | Content gaps and search defects |
+| **Organizer funnel** | `/dodaj-event` view → `organizer_registered` → first `event_submitted` (server) | Supply side |
+
+## Recommended GA4 configuration (owner, GA4 Admin; not changed from code)
+
+1. **Key events**: `click_ticket_or_source`, `click_map_or_directions`,
+   `calendar_provider_selected`, `share_event`, `organizer_registered`,
+   `submit_event_completed`. All are already sent; GA4 only needs them marked.
+2. **Custom dimensions (event scope)**: `link_type`, `section`, `method`,
+   `query_length`, `zero_results`, `event_slug`. Metric: `result_count`.
+3. **Search text — action needed.** GA4 receives the page URL, and on
+   `/eventi?q=…` that URL carries the typed search. Enhanced measurement's
+   site search also reads `q` by default. To honour "no raw search text", in
+   Admin → Data streams → web stream → **Redact data**, enable query
+   parameter redaction for `q` (and turn off enhanced-measurement site search,
+   which `search_results` replaces). This is a production analytics setting,
+   so it is the owner's decision.
+4. Link GA4 to Search Console (backlog SEO-2).
+
+## Recommended PostHog insights
+
+All on consenting visitors only; filter out `distinct_id` starting with
+`user:` for public behaviour.
+
+1. **Trend** `search_results` count, broken down by `zero_results`; second
+   series broken down by `query_length`.
+2. **Funnel** `search_results` (`zero_results = false`) → `view_event_detail`
+   within the session.
+3. **Trend** `related_event_click` by `section`, and `related_listing_click`
+   by `destination`.
+4. **Funnel** `$pageview` (path `/eventi/*`, first in session) →
+   `related_event_click` or `related_listing_click`.
+5. **Trend** intent events by `utm_source` / `utm_campaign` (campaign
+   quality), and engaged-visit share by `utm_source`.
+6. **Funnel** `$pageview /dodaj-event` → `organizer_registered` →
+   `event_submitted` (server event, same `distinct_id = user:<id>` after
+   sign-in).
+
+## Limits
+
+- Consenting visitors only; the consent rate is unknown.
+- Meta's in-app browser often drops the referrer, so untagged ad clicks look
+  direct.
+- GA4 receives full page URLs, including `/eventi?q=` (see 3 above).

@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from "react"
 import { PublicAnalytics } from "@/components/auth/public-analytics"
 import { ConsentBanner } from "@/components/privacy/consent-banner"
 import { getConsent, subscribeConsent } from "@/lib/consent"
+import { rememberLandingAttribution } from "@/lib/attribution"
 import { applyConsent, applyRoute, posthogConfigured } from "@/lib/posthog/client"
 
 /** Stops a Google Analytics tag that already loaded, and removes its cookies. */
@@ -30,6 +31,9 @@ export function PrivacyTools({ gaId }: { gaId?: string }) {
   const pathname = usePathname() || ""
   const analytics = consent?.analytics === true
 
+  // First, before either tool can start: the campaign of the page the visit
+  // began on, kept in memory only (lib/attribution.ts).
+  useEffect(() => { rememberLandingAttribution() }, [])
   useEffect(() => { void applyConsent(consent) }, [consent])
   useEffect(() => { applyRoute(pathname) }, [pathname])
   useEffect(() => { if (gaId) disableGoogleAnalytics(gaId, !analytics) }, [gaId, analytics])

@@ -1,5 +1,5 @@
 import type { PostHog } from "posthog-js"
-import type { ConsentRecord } from "@/lib/consent"
+import { getConsent, type ConsentRecord } from "@/lib/consent"
 import { isSensitivePath, posthogConfig } from "./privacy"
 
 /**
@@ -24,6 +24,16 @@ let user: AnalyticsUser | null = null
 let identifiedAs: string | null = null
 /** Counts decisions; one that is no longer the latest must not act once its download finishes. */
 let decision = 0
+
+type Properties = Record<string, string | number | boolean | undefined>
+/**
+ * Events tracked on a page that loaded with consent already given, in the
+ * moment before PostHog has downloaded and started: a page's own tracking
+ * runs as it mounts, before the SDK is ready. Held in memory, only while the
+ * stored decision is yes, sent once PostHog starts and dropped on a refusal.
+ */
+const held: [string, Properties][] = []
+const MAX_HELD = 20
 
 /** Downloads posthog-js once; starting it is applyConsent's job. */
 function downloadSdk(): Promise<PostHog | undefined> {
@@ -76,6 +86,9 @@ export async function applyConsent(consent: ConsentRecord | null): Promise<void>
   const current = ++decision
   try {
     if (!consent?.analytics) {
+      // Only a stored refusal drops what was held: null is also how the page
+      // reads the decision while it hydrates, before it reads the real one.
+      if (consent) held.length = 0
       if (instance && active) {
         instance.stopSessionRecording()
         recording = false
@@ -102,6 +115,7 @@ export async function applyConsent(consent: ConsentRecord | null): Promise<void>
     replayAllowed = consent.replay
     applyRoute(window.location.pathname)
     applyIdentity(posthog)
+    for (const [event, properties] of held.splice(0)) posthog.capture(event, properties)
   } catch { /* analytics never breaks the page */ }
 }
 
@@ -124,8 +138,11 @@ export function setAnalyticsUser(next: AnalyticsUser | null): void {
   }
 }
 
-export function captureAnalytics(event: string, properties: Record<string, string | number | boolean | undefined>): void {
-  if (!instance || !active) return
+export function captureAnalytics(event: string, properties: Properties): void {
+  if (!instance || !active) {
+    if (posthogConfigured && held.length < MAX_HELD && getConsent()?.analytics === true) held.push([event, properties])
+    return
+  }
   try {
     instance.capture(event, properties)
   } catch { /* never blocks the action being tracked */ }

@@ -106,7 +106,9 @@ export function eventToJsonLd(event: CroEvent, webUrl: string): EventJsonLd {
   const allOccurrencesAllDay = occurrences.length > 0 && occurrences.every((occurrence) => occurrence.allDay)
   const startDate = occurrences.length
     ? allOccurrencesAllDay ? occurrences[0].date : occurrences[0].startsAtISO
-    : event.allDay ? event.date : event.startsAtISO ?? `${event.date}T${event.time}`
+    // `date` is advanced to today for a run in progress (toCroEvent); the
+    // stored start, in Zagreb time, is the real first day.
+    : event.allDay ? event.startsAtISO?.slice(0, 10) ?? event.startDate ?? event.date : event.startsAtISO ?? `${event.date}T${event.time}`
   const endDate = occurrences.length
     ? allOccurrencesAllDay
       ? occurrences.reduce((latest, occurrence) => (occurrence.endDate || occurrence.date) > latest ? occurrence.endDate || occurrence.date : latest, occurrences[0].endDate || occurrences[0].date)

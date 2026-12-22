@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { storeOrganizerSession } from "@/lib/organizer/auth"
+import { trackEvent } from "@/lib/analytics"
 
 function PasswordInput({ name, placeholder, required, autoComplete }: { name: string; placeholder?: string; required?: boolean; autoComplete?: string }) {
   const [show, setShow] = useState(false)
@@ -68,6 +69,7 @@ export function RegisterForm({ initialEmail = "" }: { initialEmail?: string }) {
         return
       }
       storeOrganizerSession(data.token, data.user)
+      trackEvent({ name: "organizer_registered", params: {} })
       router.push("/organizer/events")
     } catch {
       setError("Greška pri spajanju na server")

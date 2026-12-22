@@ -7,6 +7,7 @@ import { AlertTriangle } from "lucide-react"
 import { ScreenshotsPicker, screenshotsPayload, type ScreenshotInput } from "@/components/screenshots-picker"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
+import { trackEvent } from "@/lib/analytics"
 import { orgFetch } from "@/lib/organizer/api"
 import { submissionMessage } from "@/lib/organizer/submission"
 import { useOrganizerAuth } from "@/hooks/use-organizer-auth"
@@ -76,6 +77,7 @@ export default function SubmitLinkPage() {
         body: JSON.stringify(body),
       })
       if (!res.ok) { toast.error("Greška", { description: await apiErrorText(res) }); return }
+      trackEvent({ name: "submit_event_completed", params: { method: "url" } })
       const message = submissionMessage(await res.json().catch(() => ({})))
       toast.success(message.title, message.description ? { description: message.description } : undefined)
       router.refresh()

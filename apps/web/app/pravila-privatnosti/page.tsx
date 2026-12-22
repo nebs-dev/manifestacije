@@ -129,7 +129,10 @@ export default function PravilaPrivatnostiPage() {
             izostavljena, a adrese e-pošte i brojevi telefona uklonjeni; stranice za
             promjenu lozinke i preuzimanje profila ne snimaju se niti se s njih išta šalje. Iz adresa
             stranica koje šalje PostHog, i iz poveznica i slika u snimkama, uklanjamo parametre upita u kojima
-            mogu biti tokeni. Slike koje prikazuje naš optimizator slika snimka bilježi s adresom izvorne slike
+            mogu biti tokeni. Oznaku kampanje s kojom ste došli na stranicu (parametri <code>utm_</code>) preglednik
+            do vaše odluke drži samo u memoriji i šalje je PostHogu i Google Analyticsu tek ako pristanete na
+            analitiku. Za pretragu PostHog prima samo je li upisan tekst, njegovu približnu duljinu i broj
+            rezultata, nikad sam tekst. Slike koje prikazuje naš optimizator slika snimka bilježi s adresom izvorne slike
             (bez parametara upita), širinom i kvalitetom, kako bi se slika mogla prikazati. Privolu
             možete povući u bilo kojem trenutku putem „Postavke kolačića”.
           </p>
