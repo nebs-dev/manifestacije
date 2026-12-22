@@ -16,7 +16,7 @@ export default function PravilaPrivatnostiPage() {
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
         <h1 className="font-heading text-3xl font-bold text-foreground">Politika privatnosti</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 21. prosinca 2026.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 22. prosinca 2026.</p>
 
         <div className="prose prose-neutral mt-10 max-w-none dark:prose-invert">
 
@@ -102,20 +102,21 @@ export default function PravilaPrivatnostiPage() {
           </p>
           <p>
             Bilježenje sadržaja u Langfuseu trenutačno je isključeno. Ako ga uključimo, bilježit ćemo
-            samo sadržaj koji jedna od dvije određene članice našeg uredničkog tima, sa svog
-            organizatorskog korisničkog računa (popis tih računa određen je u kodu aplikacije),
-            sama napiše ili priloži kao sliku pri slanju događaja, bez poveznice. Ne bilježimo
-            sadržaj preuzet s poveznice ili web-stranice, tuđe poruke koje netko zalijepi (npr.
-            proslijeđeni e-mail), ponovnu obradu već spremljenih izvora, dopune postojećih događaja
-            ni automatsko preuzimanje događaja s praćenih stranica, bez obzira na to tko ih pokrene.
-            Tada Langfuse prima i poslani tekst i rezultat obrade,
+            samo sadržaj koji jedna od dvije određene članice našeg uredničkog tima sama pošalje na
+            automatsku obradu sa svog administratorskog ili organizatorskog korisničkog računa (popis
+            tih računa određen je u kodu aplikacije), a da se pritom ništa ne preuzima s poveznice:
+            tekst koji napiše ili zalijepi, što može biti i poruka koju je primila od organizatora
+            (npr. proslijeđeni e-mail), te slike i plakate koje priloži. Ne bilježimo sadržaj preuzet
+            s poveznice ili web-stranice, ponovnu obradu već spremljenih izvora, dopune postojećih
+            događaja ni automatsko preuzimanje događaja s praćenih stranica, bez obzira na to tko ih
+            pokrene. Tada Langfuse prima i poslani tekst i rezultat obrade,
             uključujući tekst koji je model pročitao sa slike, nakon što iz njih uklonimo e-mail
             adrese, brojeve telefona, kontaktne retke i pristupne ključeve. Imena osoba spomenuta
             u tekstu izvan kontaktnih redaka ne uklanjamo. Same slike ne šaljemo. Taj sadržaj naša
             aplikacija automatski briše nakon 7 dana (rok je određen u kodu i ne može se produljiti
             postavkom), a u sigurnosnim kopijama pružatelja može ostati još do 30 dana. Ako brisanje
-            ne radi, prestajemo ga slati. Sadržaj koji pošalju drugi organizatori nikad se ne šalje
-            Langfuseu.
+            ne radi, prestajemo ga slati. Sadržaj koji na obradu pošalju drugi korisnici (organizatori
+            i ostali administratori) nikad se ne šalje Langfuseu.
           </p>
 
           <h3>f) Analitika i snimanje sesija (samo uz privolu)</h3>
