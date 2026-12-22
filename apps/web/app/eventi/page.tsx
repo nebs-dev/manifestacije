@@ -55,8 +55,10 @@ export default async function EventsPage({ searchParams }: { searchParams: Recor
           <p className="mt-2 text-muted-foreground">{results.length} događanja odgovara tvojim filtrima.</p>
         </header>
         <div className="grid grid-cols-1 gap-8 md:grid-cols-[260px_minmax(0,1fr)] md:items-start">
+          <h2 className="sr-only">Filtri</h2>
           <FiltersPanel categories={categories} categoryCounts={categories.every(c => c.upcomingCount !== undefined) ? Object.fromEntries(categories.map(c => [c.slug, c.upcomingCount!])) : undefined} />
           <div className="min-w-0">
+            <h2 className="sr-only">Popis događanja</h2>
             <ActiveFilters categories={categories} />
             <ResultsGrid events={results} returnTo={returnTo} />
           </div>

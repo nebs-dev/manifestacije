@@ -52,7 +52,17 @@ export function LocationAutocomplete({
   placeholder = "Pretraži lokaciju…",
   className,
   localSuggest,
+  id,
+  "aria-label": ariaLabel,
+  "aria-describedby": describedBy,
+  "aria-invalid": invalid,
 }: {
+  "aria-describedby"?: string
+  "aria-invalid"?: boolean
+  /** Lets a visible <label htmlFor> name the input. */
+  id?: string
+  /** Fallback name when there is no visible label; defaults to the placeholder. */
+  "aria-label"?: string
   value?: LocationValue | null
   onChange: (v: LocationValue | null) => void
   disabled?: boolean
@@ -140,9 +150,13 @@ export function LocationAutocomplete({
   return (
     <div className={cn("relative", className)}>
       <div className="relative flex items-center">
-        <MapPin className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
+        <MapPin aria-hidden className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
         <input
           ref={inputRef}
+          id={id}
+          aria-describedby={describedBy}
+          aria-invalid={invalid}
+          aria-label={id ? undefined : ariaLabel ?? placeholder}
           value={query}
           disabled={disabled}
           role="combobox"
@@ -157,12 +171,12 @@ export function LocationAutocomplete({
             if (results.length > 0 || saved.length > 0) setOpen(true)
           }}
           placeholder={placeholder}
-          className="w-full rounded-lg border border-input bg-card py-2 pl-9 pr-8 text-sm outline-none ring-ring/40 placeholder:text-muted-foreground focus:ring-2 disabled:opacity-60"
+          className="w-full rounded-lg border border-input bg-card py-2 pointer-coarse:min-h-11 pl-9 pr-8 text-sm outline-none ring-ring/40 placeholder:text-muted-foreground focus:ring-2 disabled:opacity-60"
         />
         {query && !disabled && !loading && (
-          <button type="button" onClick={clear} tabIndex={-1}
-            className="absolute right-2 cursor-pointer text-muted-foreground hover:text-foreground">
-            <X className="size-3.5" />
+          <button type="button" onClick={clear} tabIndex={-1} aria-label="Obriši lokaciju"
+            className="absolute right-2 cursor-pointer text-muted-foreground hover:text-foreground pointer-coarse:right-0 pointer-coarse:flex pointer-coarse:size-11 pointer-coarse:items-center pointer-coarse:justify-center">
+            <X aria-hidden className="size-3.5" />
           </button>
         )}
         {loading && (

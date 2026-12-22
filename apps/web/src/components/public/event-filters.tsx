@@ -80,7 +80,7 @@ export function EventFilters({
           type="search"
           placeholder="Pretraži naziv, grad ili lokaciju…"
           aria-label="Pretraži naziv, grad ili lokaciju"
-          className="w-full rounded-full border border-input bg-card py-2.5 pl-10 pr-4 text-sm outline-none ring-ring/40 transition focus:ring-2"
+          className="w-full rounded-full border border-input bg-card py-2.5 pl-10 pr-4 text-sm pointer-coarse:min-h-11 outline-none ring-ring/40 transition focus:ring-2"
         />
       </form>
 
@@ -120,12 +120,12 @@ export function EventFilters({
           {toggles.map((t) => {
             const checked = params.get(t.key) === "1"
             return (
-              <label key={t.key} className="flex cursor-pointer items-center gap-3 text-sm">
+              <label key={t.key} className="flex cursor-pointer items-center gap-3 text-sm pointer-coarse:min-h-11">
                 <input
                   type="checkbox"
                   checked={checked}
                   onChange={() => update(t.key, checked ? null : "1")}
-                  className="size-4 rounded border-input accent-primary"
+                  className="size-4 rounded border-input accent-primary pointer-coarse:size-5"
                 />
                 {t.label}
               </label>
@@ -162,7 +162,7 @@ function Chip({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
+        "rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors pointer-coarse:min-h-11 pointer-coarse:px-4",
         active
           ? "border-primary bg-primary text-primary-foreground"
           : "border-border bg-card text-foreground hover:border-foreground/30",
@@ -187,7 +187,7 @@ function RadioRow({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "rounded-lg px-3 py-2 text-left text-sm transition-colors",
+        "rounded-lg px-3 py-2 text-left text-sm transition-colors pointer-coarse:min-h-11",
         active ? "bg-secondary font-semibold text-secondary-foreground" : "text-foreground hover:bg-muted",
       )}
     >

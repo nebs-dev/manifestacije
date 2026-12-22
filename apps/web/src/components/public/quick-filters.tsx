@@ -29,7 +29,7 @@ export function QuickFilters({
             sourcePage="home"
             sourceComponent="quick_filter"
             className={cn(
-              "inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-medium transition-all hover:-translate-y-0.5",
+              "inline-flex items-center gap-2 rounded-full border min-h-11 px-4 py-2.5 text-sm font-medium transition-all hover:-translate-y-0.5",
               isInk
                 ? "border-white/15 bg-white/5 text-ink-foreground hover:bg-white/10"
                 : "border-border bg-card text-foreground hover:bg-muted shadow-poster",
@@ -43,7 +43,7 @@ export function QuickFilters({
             key={f.label}
             href={f.href}
             className={cn(
-              "inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-medium transition-all hover:-translate-y-0.5",
+              "inline-flex items-center gap-2 rounded-full border min-h-11 px-4 py-2.5 text-sm font-medium transition-all hover:-translate-y-0.5",
               isInk
                 ? "border-white/15 bg-white/5 text-ink-foreground hover:bg-white/10"
                 : "border-border bg-card text-foreground hover:bg-muted shadow-poster",

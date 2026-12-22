@@ -112,8 +112,49 @@ export function richTextToPlain(source: string | null | undefined): string {
   }).join("\n\n")
 }
 
-/** Single-line plain summary, e.g. for <meta name="description">. */
+const SUMMARY_INPUT_LIMIT = 4000
+
+/**
+ * Single-line plain-text summary for cards, rails, meta descriptions and JSON-LD.
+ *
+ * Event descriptions are plain text with a small Markdown subset, but imported
+ * or pasted text also carries markup the renderer never understood: unbalanced
+ * `**`, `#` headings, `>` quotes, backticks, `__x__`, images. richTextToPlain
+ * only resolves the balanced subset it parses, so leftovers used to reach the
+ * card as raw `** 🌟 POZIVNICA …`. This strips them too. Emojis are text and
+ * are kept; only the markup around them goes.
+ */
 export function richTextSummary(source: string | null | undefined, max = 300): string {
-  const plain = richTextToPlain(source).replace(/\s+/g, " ").trim()
-  return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain
+  if (!source) return ""
+  // A summary needs only the start of the text, and the cleanup regexes below
+  // scan per position: bounding the input keeps a pathological description
+  // (tens of thousands of stray markers) from costing real CPU on a request.
+  const head = source.length > SUMMARY_INPUT_LIMIT ? source.slice(0, SUMMARY_INPUT_LIMIT) : source
+  let text = richTextToPlain(
+    head
+      // images and links (also unsafe or oddly nested URLs) -> their text
+      .replace(/!\[([^\]\n]*)\]\((?:[^()\s]|\([^)\s]*\))*\)/g, "$1")
+      .replace(/\[([^\]\n]+)\]\((?:[^()\s]|\([^)\s]*\))*\)/g, "$1"),
+  )
+  text = text
+    // line-leading block markup
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*(?:>[ \t]?)+/gm, "")
+    // emphasis markers that are not part of a word: runs of * or ~~, __x__
+    .replace(/\*{2,}/g, "")
+    .replace(/(^|\s)\*+(?=\s|$)/g, "$1")
+    .replace(/(^|[^\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?=$|[^\w*])/g, "$1$2")
+    .replace(/~~/g, "")
+    .replace(/(^|[^\w])_{1,2}(?=\S)([^_\n]*?\S)_{1,2}(?=$|[^\w])/g, "$1$2")
+    .replace(/`+/g, "")
+    // invisible characters that survive copy-paste
+    .replace(/[\u200B\u200C\u2060\uFEFF]/g, "")
+
+  // list markers produced by richTextToPlain: keep "•" only between items
+  text = text.replace(/^[ \t]*(?:•|\d{1,3}\.)[ \t]+/gm, "• ")
+  text = text.replace(/\s+/g, " ").trim().replace(/^•\s*/, "")
+
+  const chars = Array.from(text)
+  if (chars.length <= max) return text
+  return `${chars.slice(0, max - 1).join("").trimEnd()}…`
 }

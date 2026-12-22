@@ -65,7 +65,7 @@ test("@critical an editor approves an organizer's submission from the pending qu
 
   const row = page.getByRole("row").filter({ hasText: title });
   await expect(row).toBeVisible();
-  await row.getByRole("button", { name: "Odobri" }).click();
+  await row.getByRole("button", { name: /^Odobri:/ }).click();
 
   await expect(page.getByText(`Odobreno: ${title}`)).toBeVisible();
 
@@ -83,7 +83,7 @@ test("an editor can reject a submission and it leaves the queue", async ({ admin
 
   await page.goto("/admin/events/pending");
   const row = page.getByRole("row").filter({ hasText: title });
-  await row.getByRole("button", { name: "Odbij" }).click();
+  await row.getByRole("button", { name: /^Odbij:/ }).click();
   await expect(page.getByText(`Odbijeno: ${title}`)).toBeVisible();
 
   const events = (await (await adminApi.get(`/api/admin/events?search=${encodeURIComponent(title)}`)).json()) as {

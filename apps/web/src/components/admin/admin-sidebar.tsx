@@ -34,7 +34,7 @@ export function AdminSidebar({ className, id, onNavigate, onClose }: { className
           <span className="text-xs text-muted-foreground">Administracija</span>
         </div>
         {onClose && (
-          <button type="button" onClick={onClose} aria-label="Zatvori izbornik" className="ml-auto inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
+          <button type="button" onClick={onClose} aria-label="Zatvori izbornik" className="ml-auto inline-flex size-9 pointer-coarse:size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
             <X className="size-4" aria-hidden />
           </button>
         )}
@@ -51,7 +51,7 @@ export function AdminSidebar({ className, id, onNavigate, onClose }: { className
               aria-current={active ? "page" : undefined}
               onClick={onNavigate}
               className={cn(
-                "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11",
                 active
                   ? "bg-primary/10 text-primary"
                   : "text-muted-foreground hover:bg-muted hover:text-foreground"

@@ -48,7 +48,7 @@ async function input(label: string, value: string, tag = "input") {
 describe("organizer list", () => {
   it("opens an individual editor without reloading/unmounting the list or repeating reads", async () => {
     await render(<OrganizersPage />)
-    await act(async () => (container.querySelectorAll('button[aria-label="Uredi"]')[1] as HTMLButtonElement).click())
+    await act(async () => (container.querySelectorAll('button[aria-label^="Uredi"]')[1] as HTMLButtonElement).click())
     expect(container.querySelector('input[value="Zagreb"]')).not.toBeNull()
     expect(api.mock.calls.map(([path]) => path)).toEqual(["/api/admin/organizers", "/api/admin/organizers/5"])
     await render(<OrganizersPage />)
@@ -77,7 +77,7 @@ describe("organizer list", () => {
     const link = container.querySelector('a[href="/admin/events?organizerId=4"]')!
     expect(link.textContent).toBe("Prikaži događaje")
     expect(link.parentElement?.textContent).toContain("12")
-    expect(container.querySelector('button[aria-label="Uredi"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label^="Uredi"]')).not.toBeNull()
     await act(async () => (container.querySelector('thead input[type="checkbox"]') as HTMLInputElement).click())
     expect(container.textContent).toContain("1 odabrano")
     await input("Pretraži organizatore po nazivu", "xyz")

@@ -31,6 +31,7 @@ import { EmptyState } from "@/components/admin/states"
 import { formatDateTime } from "@/lib/admin/format"
 import { authedFetch } from "@/lib/admin/api"
 import { safeExternalUrl } from "@/lib/safe-url"
+import { useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard"
 import type { EventSource, ParsedCandidate } from "@/lib/admin/types"
 
 const typeLabels: Record<string, string> = {
@@ -97,14 +98,8 @@ export function SourceReview({
     return ok
   }, [dirty])
 
-  // The same protection for closing the tab or following a link out, which no
-  // in-app handler can intercept.
-  useEffect(() => {
-    if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = "" }
-    window.addEventListener("beforeunload", warn)
-    return () => window.removeEventListener("beforeunload", warn)
-  }, [dirty])
+  // Closing the tab, reloading and following a link away all lose the edits.
+  useUnsavedChangesGuard(dirty)
 
   return (
     <div className="flex flex-col gap-4">

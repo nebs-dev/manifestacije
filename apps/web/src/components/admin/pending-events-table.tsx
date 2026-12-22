@@ -75,20 +75,20 @@ export function PendingEventsTable({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Odobri"
+            aria-label={`Odobri: ${event.title}`}
             className="text-success"
             onClick={() => approve(event.id, event.title)}
           >
-            <Check />
+            <Check aria-hidden />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Odbij"
+            aria-label={`Odbij: ${event.title}`}
             className="text-destructive"
             onClick={() => reject(event.id, event.title)}
           >
-            <X />
+            <X aria-hidden />
           </Button>
         </>
       )}

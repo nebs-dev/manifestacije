@@ -48,7 +48,7 @@ export function CategoryStrip({ events, inventory = [] }: { events?: CroEvent[];
           <button
             type="button"
             aria-label="Prikaži prethodne kategorije"
-            className={buttonVariants({ variant: "outline", size: "icon" })}
+            className={cn(buttonVariants({ variant: "outline", size: "icon" }), "pointer-coarse:size-11")}
             disabled={page === 0}
             onClick={() => scrollToPage(page - 1)}
           >
@@ -57,7 +57,7 @@ export function CategoryStrip({ events, inventory = [] }: { events?: CroEvent[];
           <button
             type="button"
             aria-label="Prikaži sljedeće kategorije"
-            className={buttonVariants({ variant: "outline", size: "icon" })}
+            className={cn(buttonVariants({ variant: "outline", size: "icon" }), "pointer-coarse:size-11")}
             disabled={page === pages.length - 1}
             onClick={() => scrollToPage(page + 1)}
           >
@@ -90,15 +90,18 @@ export function CategoryStrip({ events, inventory = [] }: { events?: CroEvent[];
         ))}
       </div>
       {pages.length > 1 && (
-        <div className="mt-4 flex justify-center gap-1.5">
+        <div className="mt-2 flex justify-center">
           {pages.map((_, index) => (
             <button
               key={index}
               type="button"
               aria-label={`Stranica ${index + 1}`}
-              className={cn("h-1.5 rounded-full transition-all", index === page ? "w-5 bg-ink" : "w-1.5 bg-ink/20")}
+              className="group inline-flex h-6 min-w-6 items-center justify-center pointer-coarse:h-11 pointer-coarse:min-w-11"
+              aria-current={index === page ? "true" : undefined}
               onClick={() => scrollToPage(index)}
-            />
+            >
+              <span aria-hidden className={cn("block h-1.5 rounded-full transition-all", index === page ? "w-5 bg-ink" : "w-1.5 bg-ink/20")} />
+            </button>
           ))}
         </div>
       )}

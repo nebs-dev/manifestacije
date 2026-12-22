@@ -18,6 +18,18 @@ type NormalizedOccurrence = {
   isAllDay: boolean;
 };
 
+/**
+ * A person creating or editing an event by hand must name it. `createFromDto`
+ * keeps its "Novi događaj" default for automated paths (AI candidates,
+ * imports, monitored sources), where an editor reviews incomplete data.
+ * On edit, an absent title leaves the stored one alone; only an explicit
+ * empty one is refused.
+ */
+export function assertManualTitle(title: string | null | undefined, mode: "create" | "edit") {
+  if (mode === "edit" && title === undefined) return;
+  if (typeof title !== "string" || !title.trim()) throw new BadRequestException("Unesite naziv događaja.");
+}
+
 @Injectable()
 export class EventsService {
   constructor(private readonly prisma: PrismaService, private readonly duplicates: DuplicatesService, private readonly revalidate: RevalidateService) {}

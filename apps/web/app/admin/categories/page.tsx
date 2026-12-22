@@ -52,16 +52,16 @@ function CatRow({ cat, onChanged, selected, onToggle }: { cat: Category; onChang
     return (
       <TableRow className="bg-muted/20">
         <TableCell>
-          <input type="checkbox" checked={selected} onChange={onToggle} className="size-4 cursor-pointer rounded border-border accent-primary" />
+          <input type="checkbox" aria-label={`Odaberi kategoriju ${cat.name}`} checked={selected} onChange={onToggle} className="size-4 cursor-pointer rounded border-border accent-primary" />
         </TableCell>
         <TableCell className="w-12 tabular-nums text-muted-foreground">{cat.id}</TableCell>
-        <TableCell><Input value={form.name} onChange={(e) => set("name", e.target.value)} className="h-8" autoFocus /></TableCell>
-        <TableCell><Input value={form.slug} onChange={(e) => set("slug", e.target.value)} className="h-8 font-mono text-sm" /></TableCell>
-        <TableCell className="text-right"><Input value={form.sortOrder} onChange={(e) => set("sortOrder", e.target.value)} className="h-8 w-16 text-right" /></TableCell>
+        <TableCell><Input aria-label="Naziv kategorije" value={form.name} onChange={(e) => set("name", e.target.value)} className="h-8" autoFocus /></TableCell>
+        <TableCell><Input aria-label="Slug kategorije" value={form.slug} onChange={(e) => set("slug", e.target.value)} className="h-8 font-mono text-sm" /></TableCell>
+        <TableCell className="text-right"><Input aria-label="Poredak kategorije" value={form.sortOrder} onChange={(e) => set("sortOrder", e.target.value)} className="h-8 w-16 text-right" /></TableCell>
         <TableCell className="text-right">
           <div className="flex items-center justify-end gap-1">
-            <Button size="icon-sm" variant="ghost" className="text-success" onClick={save} disabled={busy}><Check /></Button>
-            <Button size="icon-sm" variant="ghost" onClick={cancel}><X /></Button>
+            <Button size="icon-sm" variant="ghost" className="text-success" aria-label="Spremi" onClick={save} disabled={busy}><Check aria-hidden /></Button>
+            <Button size="icon-sm" variant="ghost" aria-label="Odustani" onClick={cancel}><X aria-hidden /></Button>
           </div>
         </TableCell>
       </TableRow>
@@ -71,7 +71,7 @@ function CatRow({ cat, onChanged, selected, onToggle }: { cat: Category; onChang
   return (
     <TableRow className={selected ? "bg-muted/30" : undefined}>
       <TableCell>
-        <input type="checkbox" checked={selected} onChange={onToggle} className="size-4 cursor-pointer rounded border-border accent-primary" />
+        <input type="checkbox" aria-label={`Odaberi kategoriju ${cat.name}`} checked={selected} onChange={onToggle} className="size-4 cursor-pointer rounded border-border accent-primary" />
       </TableCell>
       <TableCell className="w-12 tabular-nums text-muted-foreground">{cat.id}</TableCell>
       <TableCell className="font-medium">{cat.name}</TableCell>
@@ -79,8 +79,8 @@ function CatRow({ cat, onChanged, selected, onToggle }: { cat: Category; onChang
       <TableCell className="text-right tabular-nums text-muted-foreground">{cat.sortOrder}</TableCell>
       <TableCell className="text-right">
         <div className="flex items-center justify-end gap-1">
-          <Button size="icon-sm" variant="ghost" aria-label="Uredi" onClick={() => setEditing(true)}><Pencil /></Button>
-          <DeleteButton onDelete={async () => {
+          <Button size="icon-sm" variant="ghost" aria-label={`Uredi kategoriju ${cat.name}`} onClick={() => setEditing(true)}><Pencil aria-hidden /></Button>
+          <DeleteButton label={`Obriši kategoriju ${cat.name}`} onDelete={async () => {
             const r = await authedFetch(`/api/admin/categories/${cat.id}`, { method: "DELETE" })
             if (r.ok) { toast.success(`Obrisano: ${cat.name}`); onChanged() }
             else toast.error("Kategorija je u upotrebi — nije moguće obrisati")
@@ -129,13 +129,13 @@ function AddRow({ onCreated }: { onCreated: () => void }) {
     <TableRow className="bg-primary/5">
       <TableCell />
       <TableCell className="text-muted-foreground text-sm">novi</TableCell>
-      <TableCell><Input value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="Naziv *" className="h-8" autoFocus /></TableCell>
-      <TableCell><Input value={form.slug} onChange={(e) => set("slug", e.target.value)} placeholder="slug *" className="h-8 font-mono text-sm" /></TableCell>
-      <TableCell className="text-right"><Input value={form.sortOrder} onChange={(e) => set("sortOrder", e.target.value)} className="h-8 w-16 text-right" /></TableCell>
+      <TableCell><Input aria-label="Naziv kategorije" value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="Naziv *" className="h-8" autoFocus /></TableCell>
+      <TableCell><Input aria-label="Slug kategorije" value={form.slug} onChange={(e) => set("slug", e.target.value)} placeholder="slug *" className="h-8 font-mono text-sm" /></TableCell>
+      <TableCell className="text-right"><Input aria-label="Poredak kategorije" value={form.sortOrder} onChange={(e) => set("sortOrder", e.target.value)} className="h-8 w-16 text-right" /></TableCell>
       <TableCell className="text-right">
         <div className="flex items-center justify-end gap-1">
-          <Button size="icon-sm" variant="ghost" className="text-success" onClick={save} disabled={busy || !form.name.trim() || !form.slug.trim()}><Check /></Button>
-          <Button size="icon-sm" variant="ghost" onClick={() => setOpen(false)}><X /></Button>
+          <Button size="icon-sm" variant="ghost" className="text-success" aria-label="Spremi kategoriju" onClick={save} disabled={busy || !form.name.trim() || !form.slug.trim()}><Check aria-hidden /></Button>
+          <Button size="icon-sm" variant="ghost" aria-label="Odustani" onClick={() => setOpen(false)}><X aria-hidden /></Button>
         </div>
       </TableCell>
     </TableRow>
@@ -226,7 +226,7 @@ export default function CategoriesPage() {
               <TableHeader>
                 <TableRow className="bg-muted/40">
                   <TableHead className="w-10">
-                    <input type="checkbox" checked={allSelected} onChange={toggleAll} className="size-4 cursor-pointer rounded border-border accent-primary" />
+                    <input type="checkbox" aria-label="Odaberi sve kategorije" checked={allSelected} onChange={toggleAll} className="size-4 cursor-pointer rounded border-border accent-primary" />
                   </TableHead>
                   <TableHead className="w-12">ID</TableHead>
                   <TableHead>Naziv</TableHead>

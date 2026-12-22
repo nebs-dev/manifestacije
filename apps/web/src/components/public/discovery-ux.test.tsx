@@ -76,14 +76,14 @@ it("scrolls direct dates and repeated empty Saturday selections; Back restores d
   const calendar = <CalendarExplorer events={[]} initialYear={2026} initialMonth={8} initialDate="2026-09-11" />
   await render(calendar)
   expect(scroll.mock.instances.at(-1)).toBe(document.getElementById("day-2026-09-11"))
-  await click(container.querySelector('[aria-label="Odaberi 2026-09-12"]')!)
+  await click(container.querySelector('[aria-label^="Sub 12,"]')!)
   expect(nav.push).toHaveBeenLastCalledWith("/kalendar?datum=2026-09-12&pogled=tjedan&besplatno=1", { scroll: false })
   nav.query = "datum=2026-09-12&pogled=tjedan&besplatno=1"
   await render(<CalendarExplorer events={[]} initialYear={2026} initialMonth={8} initialDate="2026-09-12" />)
   expect(scroll.mock.instances.at(-1)).toBe(document.getElementById("day-2026-09-12"))
   expect(document.getElementById("day-2026-09-12")?.textContent).toContain("Nema termina za ovaj datum")
   scroll.mockClear()
-  await click(container.querySelector('[aria-label="Odaberi 2026-09-12"]')!)
+  await click(container.querySelector('[aria-label^="Sub 12,"]')!)
   frames.splice(0).forEach(callback => callback(0))
   expect(scroll).toHaveBeenCalledTimes(1)
   nav.query = "datum=2026-09-11&pogled=tjedan&besplatno=1"

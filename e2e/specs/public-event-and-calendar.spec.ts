@@ -27,7 +27,7 @@ test("@smoke the calendar opens, moves a month forward and keeps that month in t
   await expect(page.getByRole("heading", { name: "Digitalni kalendar događanja" })).toBeVisible();
 
   await page.getByRole("button", { name: "mjesec", exact: true }).click();
-  const heading = page.getByRole("heading", { level: 2 });
+  const heading = page.getByRole("main").getByRole("heading", { level: 2 }).and(page.locator(":not(.sr-only)"));
   const firstMonth = await heading.innerText();
 
   await page.getByRole("button", { name: "Sljedeći mjesec" }).first().click();

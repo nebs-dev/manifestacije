@@ -29,6 +29,8 @@ import { formatRelative } from "@/lib/admin/format"
 import { authedFetch } from "@/lib/admin/api"
 import type { EventSource } from "@/lib/admin/types"
 
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100].map((size) => ({ value: String(size), label: `${size} / str.` }))
+
 function sourceDisplayName(s: EventSource): { primary: string; secondary: string } {
   const isGeneric = /^Source #\d+$/i.test(s.subject ?? "")
 
@@ -194,12 +196,15 @@ export function SourceTable({
           <TableHeader>
             <TableRow className="bg-muted/40">
               <TableHead className="w-10">
-                <input
-                  type="checkbox"
-                  checked={allSelected}
-                  onChange={toggleAll}
-                  className="size-4 cursor-pointer rounded border-border accent-primary"
-                />
+                <label className="inline-flex items-center justify-center pointer-coarse:min-w-11">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    aria-label="Odaberi sve izvore na stranici"
+                    onChange={toggleAll}
+                    className="size-4 cursor-pointer rounded border-border accent-primary"
+                  />
+                </label>
               </TableHead>
               <TableHead>Izvor</TableHead>
               <TableHead>Organizator</TableHead>
@@ -216,18 +221,21 @@ export function SourceTable({
               return (
                 <TableRow key={s.id} className={selected.has(s.id) ? "bg-muted/30" : !s.adminViewedAt ? "bg-primary/5" : undefined}>
                   <TableCell>
-                    <input
-                      type="checkbox"
-                      checked={selected.has(s.id)}
-                      onChange={() => toggle(s.id)}
-                      className="size-4 cursor-pointer rounded border-border accent-primary"
-                    />
+                    <label className="inline-flex items-center justify-center pointer-coarse:min-w-11">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(s.id)}
+                        aria-label={`Odaberi izvor ${primary}`}
+                        onChange={() => toggle(s.id)}
+                        className="size-4 cursor-pointer rounded border-border accent-primary"
+                      />
+                    </label>
                   </TableCell>
                   <TableCell className="max-w-[320px]">
                     <div className="flex items-start gap-2">
                       <span className="mt-0.5">{typeIcon[s.type] ?? <FileText className="size-3.5 shrink-0 text-muted-foreground" />}</span>
                       <div className="min-w-0">
-                        <Link href={`/admin/sources/${s.id}`} className={`block truncate text-foreground hover:underline ${!s.adminViewedAt ? "font-bold" : "font-medium"}`}>
+                        <Link href={`/admin/sources/${s.id}`} className={`block truncate text-foreground hover:underline pointer-coarse:py-3 ${!s.adminViewedAt ? "font-bold" : "font-medium"}`}>
                           {primary}
                         </Link>
                         {secondary && secondary !== primary && (
@@ -274,13 +282,13 @@ export function SourceTable({
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={reparsingId === s.id ? "Reparsiranje u tijeku" : "Ponovno parsiraj"}
+                        aria-label={reparsingId === s.id ? `Reparsiranje u tijeku: ${primary}` : `Ponovno parsiraj: ${primary}`}
                         onClick={() => reparse(s.id, primary)}
                         disabled={reparsingId !== null}
                       >
-                        {reparsingId === s.id ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                        {reparsingId === s.id ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
                       </Button>
-                      <DeleteButton onDelete={() => deleteSource(s.id, primary)} />
+                      <DeleteButton label={`Obriši izvor ${primary}`} onDelete={() => deleteSource(s.id, primary)} />
                     </div>
                   </TableCell>
                 </TableRow>
@@ -295,8 +303,8 @@ export function SourceTable({
             {pagination.total === 0 ? "Nema rezultata" : `Prikaz ${pageStart}–${pageEnd} od ${pagination.total}`}
           </div>
           <div className="flex items-center gap-2">
-            <Select value={String(pagination.pageSize)} onValueChange={(v) => { if (v) onPageSizeChange?.(Number(v)) }}>
-              <SelectTrigger className="w-28">
+            <Select items={PAGE_SIZE_OPTIONS} value={String(pagination.pageSize)} onValueChange={(v) => { if (v) onPageSizeChange?.(Number(v)) }}>
+              <SelectTrigger className="w-28" aria-label="Broj izvora po stranici">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
