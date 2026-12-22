@@ -26,9 +26,9 @@ export function SiteFooter() {
           </div>
 
           <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-ink-muted">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-ink-muted">
               Kategorije
-            </h3>
+            </h2>
             <ul className="mt-4 space-y-2.5 text-sm pointer-coarse:space-y-0">
               {categories.slice(0, 6).map((c) => (
                 <li key={c.slug}>
@@ -44,9 +44,9 @@ export function SiteFooter() {
           </div>
 
           <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-ink-muted">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-ink-muted">
               Otkrij
-            </h3>
+            </h2>
             <ul className="mt-4 space-y-2.5 text-sm pointer-coarse:space-y-0">
               <li>
                 <Link href="/danas" className={FOOTER_LINK}>
@@ -77,9 +77,9 @@ export function SiteFooter() {
           </div>
 
           <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-ink-muted">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-ink-muted">
               Platforma
-            </h3>
+            </h2>
             <ul className="mt-4 space-y-2.5 text-sm pointer-coarse:space-y-0">
               <li>
                 <Link href="/eventi" className={FOOTER_LINK}>

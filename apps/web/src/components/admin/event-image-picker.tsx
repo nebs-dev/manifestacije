@@ -119,7 +119,9 @@ export function EventImagePicker({
         <FieldTitle id={labelId}>{label}</FieldTitle>
         <div className={cn(
           "overflow-hidden rounded-2xl border border-border bg-muted",
-          isAdaptiveEventPreview && "flex items-center justify-center bg-ink",
+          // The dark frame is for a picture; an empty picker keeps the light
+          // panel so "Nema slike" stays readable (axe color-contrast).
+          isAdaptiveEventPreview && previewUrl && "flex items-center justify-center bg-ink",
         )}>
           {previewUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
