@@ -246,7 +246,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   }
 
   return (
-    <form id="event-form" noValidate onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} onSubmit={submit} className="group/organizer-form flex flex-col gap-6 [&_:is(input,textarea,select,[contenteditable=true])]:scroll-mb-24">
+    <form id="event-form" noValidate onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} onSubmit={submit} className="group/organizer-form flex flex-col gap-6 [&_:is(input,textarea,select,button,a,[contenteditable=true])]:scroll-mb-24">
       <FormErrorSummary errors={errors} />
       {duplicates.warning}
       <p className="-mb-2 text-xs text-muted-foreground"><span aria-hidden className="text-destructive">*</span> označava obavezno polje.</p>
