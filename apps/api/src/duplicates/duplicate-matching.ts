@@ -34,9 +34,11 @@ export function duplicateSlots(input: DuplicateInput) {
   if (!input.occurrences?.length && slots.length === 1 && input.repeatWeeklyUntil) {
     // Same days as the creation: the last Zagreb day included, wall-clock time kept.
     const untilDay = /^\d{4}-\d{2}-\d{2}/.exec(input.repeatWeeklyUntil)?.[0] ?? "", first = slots[0];
-    const duration = first.end.getTime() - first.start.getTime();
-    for (let week = 1, at = shiftZagrebCalendarDays(first.start, 7); week < 52 && zagrebDateKey(at) <= untilDay; week++, at = shiftZagrebCalendarDays(at, 7)) {
-      slots.push({ ...first, start: at, end: new Date(at.getTime() + duration) });
+    // Each week from the first slot, start and end separately, so a DST change cannot carry over.
+    for (let week = 1; week < 52; week++) {
+      const start = shiftZagrebCalendarDays(first.start, 7 * week), end = shiftZagrebCalendarDays(first.end, 7 * week);
+      if (zagrebDateKey(start) > untilDay) break;
+      slots.push({ ...first, start, end });
     }
   }
   return slots;

@@ -236,18 +236,25 @@ export class AdminService {
   }
 
   /**
-   * Weekly starts from `first` to `untilDay` inclusive, each on the same
-   * Zagreb wall-clock time, so a 19:00 event stays at 19:00 after the change
-   * to or from summer time. At most 52: a year of weekly repeats is a
-   * generous ceiling against a mistyped end date.
+   * Weekly occurrences from `first` to `untilDay` inclusive. Every start and
+   * every end is the first one's Zagreb wall-clock time moved by whole
+   * calendar weeks, each computed from the first occurrence rather than the
+   * previous one: a 19:00 event stays at 19:00 after the change to or from
+   * summer time, an occurrence that falls in the spring gap does not drag the
+   * later weeks with it, and an end typed as 04:30 stays 04:30 whatever the
+   * elapsed hours were on the first night. At most 52: a year of weekly
+   * repeats is a generous ceiling against a mistyped end date.
    */
-  private weeklyStarts(first: Date, untilDay: string): Date[] {
+  private weeklyOccurrences(first: Date, firstEnd: Date | null, untilDay: string): Array<{ start: Date; end: Date | null }> {
     const MAX_OCCURRENCES = 52;
-    const starts: Date[] = [];
-    for (let at = first; zagrebDateKey(at) <= untilDay && starts.length < MAX_OCCURRENCES; at = shiftZagrebCalendarDays(at, 7)) {
-      starts.push(at);
+    const occurrences: Array<{ start: Date; end: Date | null }> = [];
+    for (let week = 0; week < MAX_OCCURRENCES; week++) {
+      const start = shiftZagrebCalendarDays(first, 7 * week);
+      if (zagrebDateKey(start) > untilDay) break;
+      const end = firstEnd ? shiftZagrebCalendarDays(firstEnd, 7 * week) : null;
+      occurrences.push({ start, end });
     }
-    return starts;
+    return occurrences;
   }
 
   private async createWeeklySeries(dto: AdminEventDto, createdByUserId?: number) {
@@ -258,10 +265,11 @@ export class AdminService {
     const untilDay = this.repeatUntilDay(dto.repeatWeeklyUntil);
     if (untilDay < zagrebDateKey(start)) throw new BadRequestException("Datum ponavljanja ne smije biti prije početka");
 
-    const durationMs = dto.endsAt ? new Date(dto.endsAt).getTime() - start.getTime() : null;
-    const occurrences = this.weeklyStarts(start, untilDay).map((occurrenceStart) => ({
-      startsAt: occurrenceStart.toISOString(),
-      endsAt: durationMs != null ? new Date(occurrenceStart.getTime() + durationMs).toISOString() : undefined,
+    const end = dto.endsAt ? new Date(dto.endsAt) : null;
+    if (end && Number.isNaN(end.getTime())) throw new BadRequestException("Neispravan datum završetka");
+    const occurrences = this.weeklyOccurrences(start, end, untilDay).map((occurrence) => ({
+      startsAt: occurrence.start.toISOString(),
+      endsAt: occurrence.end?.toISOString(),
     }));
     if (occurrences.length === 0) throw new BadRequestException("Nijedan termin ne pada u zadani raspon");
 
@@ -316,21 +324,20 @@ export class AdminService {
     const untilDay = this.repeatUntilDay(dto.repeatWeeklyUntil);
     if (untilDay < zagrebDateKey(firstStart)) throw new BadRequestException("Datum ponavljanja ne smije biti prije prvog termina");
 
-    const durationMs = firstEnd ? firstEnd.getTime() - firstStart.getTime() : null;
-    const occurrenceStarts = this.weeklyStarts(firstStart, untilDay).map((start) => start.getTime());
-    if (occurrenceStarts.length === 0) throw new BadRequestException("Nijedan termin ne pada u zadani raspon");
+    const series = this.weeklyOccurrences(firstStart, firstEnd, untilDay);
+    if (series.length === 0) throw new BadRequestException("Nijedan termin ne pada u zadani raspon");
 
     const updatedFirst = await this.prisma.event.update({
       where: { id },
       data: {
-        startsAt: new Date(occurrenceStarts[0]),
-        endsAt: durationMs != null ? new Date(occurrenceStarts[0] + durationMs) : null,
+        startsAt: series[0].start,
+        endsAt: series[0].end,
         isAllDay: false,
       },
     });
 
     const createdIds = [updatedFirst.id];
-    for (const t of occurrenceStarts.slice(1)) {
+    for (const occurrence of series.slice(1)) {
       const clone = await this.events.createFromDto(
         {
           title: event.title,
@@ -339,8 +346,8 @@ export class AdminService {
           cityName: event.cityName ?? undefined,
           categoryId: event.categoryId,
           categoryIds: event.categories.map((c) => c.categoryId),
-          startsAt: new Date(t).toISOString(),
-          endsAt: durationMs != null ? new Date(t + durationMs).toISOString() : undefined,
+          startsAt: occurrence.start.toISOString(),
+          endsAt: occurrence.end?.toISOString(),
           isAllDay: false,
           isFree: event.isFree,
           priceText: event.priceText ?? undefined,
