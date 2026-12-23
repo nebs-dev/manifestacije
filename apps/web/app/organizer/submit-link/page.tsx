@@ -7,8 +7,9 @@ import { AlertTriangle } from "lucide-react"
 import { ScreenshotsPicker, screenshotsPayload, type ScreenshotInput } from "@/components/screenshots-picker"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
+import { trackEvent } from "@/lib/analytics"
 import { orgFetch } from "@/lib/organizer/api"
-import { submissionMessage } from "@/lib/organizer/submission"
+import { isNewSubmission, submissionMessage } from "@/lib/organizer/submission"
 import { useOrganizerAuth } from "@/hooks/use-organizer-auth"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -76,7 +77,10 @@ export default function SubmitLinkPage() {
         body: JSON.stringify(body),
       })
       if (!res.ok) { toast.error("Greška", { description: await apiErrorText(res) }); return }
-      const message = submissionMessage(await res.json().catch(() => ({})))
+      const result = await res.json().catch(() => ({}))
+      // A repeat of content already received is not a new submission.
+      if (isNewSubmission(result)) trackEvent({ name: "submit_event_completed", params: { method: "url" } })
+      const message = submissionMessage(result)
       toast.success(message.title, message.description ? { description: message.description } : undefined)
       router.refresh()
       router.push("/organizer/events")

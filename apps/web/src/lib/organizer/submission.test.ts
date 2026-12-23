@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { submissionMessage } from "./submission"
+import { isNewSubmission, submissionMessage } from "./submission"
 
 describe("submissionMessage", () => {
   it("confirms a parsed submission", () => {
@@ -15,5 +15,11 @@ describe("submissionMessage", () => {
   })
   it("falls back to the generic confirmation for older API responses", () => {
     expect(submissionMessage({}).title).toBe("Poslano na pregled! Admin će obraditi vaš zahtjev.")
+  })
+
+  it("counts a submission as completed only when the server stored it now", () => {
+    expect(isNewSubmission({ parseStatus: "processing" })).toBe(true)
+    expect(isNewSubmission({})).toBe(true)
+    expect(isNewSubmission({ parseStatus: "parsed", alreadySubmitted: true })).toBe(false)
   })
 })

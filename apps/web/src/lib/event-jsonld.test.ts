@@ -29,6 +29,24 @@ function baseEvent(overrides: Partial<CroEvent> = {}): CroEvent {
 }
 
 describe("eventToJsonLd", () => {
+  it("keeps the real first day of an all-day run that is under way, not the day the page was rendered", () => {
+    // The public feed advances `date` to today for a range in progress
+    // (toCroEvent), so cards say "on now". The structured data must not move.
+    const event = baseEvent({
+      allDay: true,
+      date: "2026-12-22",
+      endDate: "2027-01-05",
+      startsAtISO: "2026-12-19T00:00:00+01:00",
+      endsAtISO: "2027-01-05T23:59:00+01:00",
+      occurrences: [],
+    })
+    expect(eventToJsonLd(event, WEB_URL)).toMatchObject({ startDate: "2026-12-19", endDate: "2027-01-05" })
+  })
+
+  it("still dates an all-day event from the demo data, which has no timestamps, by its date", () => {
+    expect(eventToJsonLd(baseEvent({ allDay: true, startsAtISO: undefined, date: "2026-08-28" }), WEB_URL).startDate).toBe("2026-08-28")
+  })
+
   it("maps a fully-populated event to schema.org Event JSON-LD", () => {
     const event = baseEvent({
       endsAtISO: "2026-08-29T02:00:00+02:00",

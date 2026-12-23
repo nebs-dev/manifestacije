@@ -270,6 +270,22 @@ Sentry's sampled spans above.
   | sort_by(-.p95) | .[:15][] | "\(.route)\tn=\(.n)\tp50=\(.p50)\tp95=\(.p95)\tmax=\(.max)\t5xx=\(.e5xx)"'
 ```
 
+## Google Analytics 4 and Search Console (read-only; credential not yet stored)
+
+`obs.py ga4 <numeric property id> '<runReport JSON>'` and
+`obs.py gsc <sc-domain:host | https://host/> '<searchAnalytics.query JSON>'`
+call the two read-only endpoints with a short-lived token minted from one
+Keychain item, `manifestacije-obs-google-credentials`
+(`scripts/observability/store-key.sh google`, from the clipboard). The item is
+either a service-account key or an `authorized_user` JSON (OAuth client id and
+secret plus a refresh token); the scopes are `analytics.readonly` and
+`webmasters.readonly` only. `obs.py check` probes it only once it exists.
+Signing uses the system `openssl`, with the key passed through a pipe. Offline
+tests: `python3 -I scripts/observability/test_obs.py`; nothing here has run
+against Google yet, because no credential is stored (2026-12-22). A property or
+site must grant the identity Viewer (GA4) or Restricted (Search Console) access
+before either command can answer 200.
+
 ## Known gaps (2026-12-21)
 
 - **Web stack traces are minified.** Vercel builds log "No auth token

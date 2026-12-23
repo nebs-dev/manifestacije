@@ -1,5 +1,10 @@
 export type SubmissionResult = { parseStatus?: "parsed" | "pending_review" | "processing"; alreadySubmitted?: boolean }
 
+/** Whether the server stored this submission now, rather than finding it already submitted. */
+export function isNewSubmission(result: SubmissionResult): boolean {
+  return result.alreadySubmitted !== true
+}
+
 /** Croatian confirmation for an organizer link/poster submission; the submission is stored in every case. */
 export function submissionMessage(result: SubmissionResult): { title: string; description?: string } {
   if (result.alreadySubmitted) {
