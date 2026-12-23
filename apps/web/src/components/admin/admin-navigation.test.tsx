@@ -27,7 +27,7 @@ describe("admin navigation (D-7)", () => {
   it("keeps every destination and lists each exactly once", () => {
     const hrefs = navItems.map((item) => item.href)
     expect(new Set(hrefs).size).toBe(hrefs.length)
-    expect(hrefs).toHaveLength(18)
+    expect(hrefs).toHaveLength(19)
   })
 
   it("renders the destinations under the three section headings, in order", async () => {
@@ -39,7 +39,7 @@ describe("admin navigation (D-7)", () => {
       expect(group.getAttribute("aria-labelledby")).toBe(group.querySelector("h2")!.id)
       expect([...group.querySelectorAll("a")].map((a) => a.textContent)).toEqual(section.items.map((i) => i.label))
     }
-    expect(container.querySelectorAll("nav a")).toHaveLength(18)
+    expect(container.querySelectorAll("nav a")).toHaveLength(19)
   })
 
   it("marks only the active destination with aria-current=page", async () => {

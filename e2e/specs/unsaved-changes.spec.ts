@@ -76,6 +76,9 @@ test("@critical an in-app link asks while dirty; after confirming, Back returns 
 test("@critical after an admin saves an edit, Back leaves the page at once and without a prompt", async ({ adminPage: page, adminApi }) => {
   const event = await createPublishedEvent(adminApi, { title: unique("E2E povratak") });
   await page.goto("/admin/events");
+  // The list writes its sort and page into the address after it loads; a
+  // navigation started before that is interrupted by it (seen on WebKit).
+  await expect(page).toHaveURL(/\/admin\/events\?.*sortBy=/);
   await page.goto(`/admin/events/${event.id}`);
   const title = page.getByLabel("Naziv", { exact: false }).first();
   await expect(title).toHaveValue(event.title);

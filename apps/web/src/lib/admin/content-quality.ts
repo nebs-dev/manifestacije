@@ -1,0 +1,138 @@
+/** The admin content-quality report (GET /api/admin/content-quality). */
+
+export type IssueGroup = "date" | "location" | "identity" | "info"
+export type IssueSeverity = "important" | "suggested"
+
+export type QualityIssue = {
+  code: string
+  severity: IssueSeverity
+  group: IssueGroup
+  message: string
+  /** in_text: the description holds what the field lacks; address_known: entered, not placed on the map. */
+  evidence?: "in_text" | "address_known"
+}
+
+export type QualityEventSummary = {
+  id: number
+  title: string
+  slug: string
+  status: string
+  startsAt: string
+  endsAt: string | null
+  isAllDay: boolean
+  city: string | null
+  venue: string | null
+  address: string | null
+  organizer: string | null
+  isFree: boolean | null
+  priceText: string | null
+  ticketUrl: string | null
+  sourceUrl: string | null
+  sourceType: string
+  hasImage: boolean
+  createdAt: string
+  publishedAt: string | null
+  href: string
+}
+
+export type QualityEventRow = QualityEventSummary & { issues: QualityIssue[] }
+
+export type DuplicatePairRow = { score: number; reasons: string[]; a: QualityEventSummary; b: QualityEventSummary }
+
+export type ContentQualityReport = {
+  generatedAt: string
+  since: string
+  total: number
+  truncated: boolean
+  counts: Record<string, number>
+  events: QualityEventRow[]
+  duplicates: DuplicatePairRow[]
+}
+
+export const ISSUE_LABELS: Record<string, string> = {
+  date_month_mismatch: "Mjesec se ne slaže s opisom",
+  date_year: "Sumnjiva godina",
+  end_before_start: "Završetak prije početka",
+  long_run: "Neobično dugo trajanje",
+  timed_long_range: "Jedan termin kroz više dana",
+  midnight_start: "Početak u 00:00",
+  missing_city: "Nema grada",
+  missing_venue: "Nema mjesta održavanja",
+  missing_coordinates: "Nije na karti",
+  placeholder_slug: "Adresa stranice ne odgovara naslovu",
+  mixed_script: "Ćirilica u tekstu",
+  missing_price: "Nema cijene",
+  missing_link: "Nema poveznice",
+  missing_organizer: "Nema organizatora",
+  generic_category: "Samo općenita kategorija",
+  short_description: "Kratak opis",
+  missing_image: "Nema slike",
+}
+
+export const GROUP_LABELS: Record<IssueGroup, string> = {
+  date: "Datumi",
+  location: "Lokacija",
+  identity: "Naslov i adresa",
+  info: "Dodatne informacije",
+}
+
+export type QualityFilter = {
+  /** "all", "duplicates", a group, or one issue code. */
+  view: "all" | "duplicates" | IssueGroup | `code:${string}`
+  importantOnly: boolean
+  /** Only findings whose information is already in the description or address. */
+  enteredElsewhere: boolean
+  query: string
+}
+
+export const DEFAULT_FILTER: QualityFilter = { view: "all", importantOnly: false, enteredElsewhere: false, query: "" }
+
+function fold(value: string): string {
+  return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/đ/gi, "d").toLowerCase()
+}
+
+function matchesQuery(event: QualityEventSummary, query: string): boolean {
+  const q = fold(query.trim())
+  if (!q) return true
+  if (/^\d+$/.test(q) && String(event.id) === q) return true
+  return fold(`${event.title} ${event.city ?? ""} ${event.venue ?? ""} ${event.organizer ?? ""}`).includes(q)
+}
+
+function issueMatches(issue: QualityIssue, filter: QualityFilter): boolean {
+  if (filter.importantOnly && issue.severity !== "important") return false
+  if (filter.enteredElsewhere && !issue.evidence) return false
+  if (filter.view === "all") return true
+  if (filter.view.startsWith("code:")) return issue.code === filter.view.slice(5)
+  return issue.group === filter.view
+}
+
+/** Events with at least one finding the filter keeps, each with only those findings, most serious first. */
+export function filterEvents(events: QualityEventRow[], filter: QualityFilter): QualityEventRow[] {
+  if (filter.view === "duplicates") return []
+  return events
+    .filter((event) => matchesQuery(event, filter.query))
+    .map((event) => ({ ...event, issues: event.issues.filter((issue) => issueMatches(issue, filter)) }))
+    .filter((event) => event.issues.length > 0)
+    .sort((a, b) => importantCount(b) - importantCount(a) || a.startsAt.localeCompare(b.startsAt))
+}
+
+function importantCount(event: QualityEventRow): number {
+  return event.issues.filter((issue) => issue.severity === "important").length
+}
+
+export function filterDuplicates(pairs: DuplicatePairRow[], filter: QualityFilter): DuplicatePairRow[] {
+  if (filter.view !== "all" && filter.view !== "duplicates") return []
+  if (filter.enteredElsewhere) return []
+  return pairs.filter((pair) => matchesQuery(pair.a, filter.query) || matchesQuery(pair.b, filter.query))
+}
+
+const ZAGREB = new Intl.DateTimeFormat("hr-HR", { timeZone: "Europe/Zagreb", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
+const ZAGREB_DAY = new Intl.DateTimeFormat("hr-HR", { timeZone: "Europe/Zagreb", day: "2-digit", month: "2-digit", year: "numeric" })
+
+/** "24. 12. 2026. 19:30" in Zagreb time; an all-day event without the clock. */
+export function zagrebWhen(iso: string | null, allDay = false): string {
+  if (!iso) return "—"
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return "—"
+  return (allDay ? ZAGREB_DAY : ZAGREB).format(date)
+}

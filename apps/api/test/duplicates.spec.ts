@@ -9,6 +9,28 @@ const event = (over: Partial<DuplicateRecord> = {}): DuplicateRecord => ({
 });
 const input = (over: Partial<DuplicateInput> = {}): DuplicateInput => ({ title: "Durdevacka carobna vecer", startsAt: "2026-07-10T18:00:00Z", cityName: "Durdevac", venueName: "Dvorana Suma", ...over });
 describe("shared deterministic duplicate matching", () => {
+  // Production, December 2026: Đakovo's concert programme was entered twice,
+  // once as "Koncert – <performer>" and once as "<performer>". With a two-word
+  // title the word "Koncert" alone cut the similarity to 50 %, under the 70 %
+  // threshold, so the pair was never flagged.
+  it.each([
+    ["Koncert – Kune", "Kune"],
+    ["Koncert – Podrumski bećari", "Podrumski bećari"],
+    ["Koncert: Marija Radonić & Libreto Band", "Marija Radonić i Libreto band"],
+  ])("flags %j and %j at the same place and time, and says why", (a, b) => {
+    const match = matchDuplicate(input({ title: a, startsAt: "2026-12-30T18:30:00Z" }), event({ title: b, startsAt: "2026-12-30T19:30:00+01:00", endsAt: null }));
+    expect(match).not.toBeNull();
+    expect(match?.reasons).toContain("Naslov se podudara bez općenitih riječi (npr. „koncert”)");
+  });
+  it.each([
+    ["two different performers on one programme", "Koncert – Kune", "Koncert – Psihomodo pop"],
+    ["a generic title against a named one", "Koncert", "Koncert – Kune"],
+    ["two different holidays in one town", "Advent u Belišću", "Badnjak u Belišću"],
+    ["two different kinds of event about one subject", "Festival vina", "Sajam vina"],
+    ["a cinema and a workshop for the same audience", "Kino za djecu", "Radionica za djecu"],
+  ])("does not flag %s", (_name, a, b) => {
+    expect(matchDuplicate(input({ title: a, startsAt: "2026-12-30T18:30:00Z", cityName: "Belišće" }), event({ title: b, cityName: "Belišće", startsAt: "2026-12-30T19:30:00+01:00", endsAt: null }))).toBeNull();
+  });
   it("handles Unicode/diacritics and near-identical distinctive titles", () => {
     expect(normalizeDuplicateText("ČĆ ĐŠŽ – café 東京")).toBe("cc dsz cafe 東京");
     expect(new DuplicatesService({} as never).titleSimilarity("Večer Đakovo", "Vecer Dakovo")).toBe(1);
