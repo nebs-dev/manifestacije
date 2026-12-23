@@ -184,10 +184,16 @@ describe("content quality: the admin endpoint", () => {
   });
 
   function prismaWith(rows: QualityEvent[], dismissed: { eventAId: number; eventBId: number }[] = []) {
-    return {
-      event: { findMany: jest.fn().mockResolvedValue(rows), count: jest.fn().mockResolvedValue(2), update: jest.fn(), delete: jest.fn() },
+    const prisma = {
+      event: { findMany: jest.fn().mockResolvedValue(rows), count: jest.fn().mockResolvedValue(2), findUniqueOrThrow: jest.fn().mockResolvedValue({ status: "PUBLISHED" }), update: jest.fn(), delete: jest.fn() },
       eventDuplicateCandidate: { findMany: jest.fn().mockResolvedValue(dismissed), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}) },
+      // Decisions run in a transaction on the same client; the race itself is
+      // proven in PostgreSQL (content-quality.integration.spec.ts).
+      $executeRaw: jest.fn(),
+      $transaction: jest.fn(),
     };
+    prisma.$transaction.mockImplementation((work: (tx: typeof prisma) => unknown) => work(prisma));
+    return prisma;
   }
 
   it("reads upcoming published and waiting events in one query and reports only those with findings", async () => {

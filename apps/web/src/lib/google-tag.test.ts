@@ -13,10 +13,16 @@ describe("the Google tag's configuration and page views", () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  it("turns the automatic page view off and hands the tag a cleaned address", () => {
+  it("turns the automatic page view off and sets a cleaned address before the configuration", () => {
     configureGoogleTag("G-TEST", "https://manifestacije.hr/eventi?q=Ivana", "https://www.google.com/search?q=x", "https://manifestacije.hr")
-    const config = commands(host).find((command) => command[0] === "config")
-    expect(config).toEqual(["config", "G-TEST", { send_page_view: false, page_location: "https://manifestacije.hr/eventi", page_referrer: "https://www.google.com/search" }])
+    const sent = commands(host)
+    const set = sent.findIndex((command) => command[0] === "set")
+    const config = sent.findIndex((command) => command[0] === "config")
+    expect(sent[set]).toEqual(["set", { page_location: "https://manifestacije.hr/eventi", page_referrer: "https://www.google.com/search" }])
+    // An address in config would outrank every later `set`, so the tag's own
+    // events after a client navigation would still report the entry page.
+    expect(sent[config]).toEqual(["config", "G-TEST", { send_page_view: false }])
+    expect(set).toBeLessThan(config)
   })
 
   it("sends one page view per cleaned address, with the previous page as referrer, never the search text", () => {

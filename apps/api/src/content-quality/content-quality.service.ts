@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
-import { DuplicateStatus, EventStatus } from "@prisma/client";
+import { DuplicateStatus, EventStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AdminService } from "../admin/admin.service";
 import { assessEvent, findDuplicatePairs, pairKey, type IssueCode, type QualityEvent } from "./content-quality";
@@ -86,11 +86,15 @@ export class ContentQualityService {
    * proposing the pair. Neither event is touched.
    */
   async dismissPair(eventAId: number, eventBId: number) {
-    const { low, high, existing } = await this.pair(eventAId, eventBId);
-    // A decision already taken in the duplicate queue (/admin/duplicates) stands.
-    if (existing && existing.status !== DuplicateStatus.OPEN) return { eventAId: low, eventBId: high, status: existing.status };
-    await this.record(low, high, DuplicateStatus.DISMISSED, "Nije duplikat (Kvaliteta sadržaja)");
-    return { eventAId: low, eventBId: high, status: DuplicateStatus.DISMISSED };
+    const { low, high } = await this.pair(eventAId, eventBId);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockEvents(tx, low, high);
+      const existing = await this.decision(tx, low, high);
+      // A decision already taken (here, in another tab, or in the duplicate queue) stands.
+      if (existing && existing.status !== DuplicateStatus.OPEN) return { eventAId: low, eventBId: high, status: existing.status };
+      await this.record(tx, low, high, DuplicateStatus.DISMISSED, "Nije duplikat (Kvaliteta sadržaja)");
+      return { eventAId: low, eventBId: high, status: DuplicateStatus.DISMISSED };
+    });
   }
 
   /**
@@ -98,17 +102,40 @@ export class ContentQualityService {
    * is archived — never deleted, so it can be restored from the editor — and
    * the pair is recorded as merged. The archive goes through the editor's own
    * status change, which revalidates the public pages. Nothing happens
-   * without this explicit request, and a pair already judged different is
-   * refused rather than overruled from here.
+   * without this explicit request; a pair already judged different is
+   * refused rather than overruled from here, and so is keeping an event that
+   * is itself archived (a stale screen, or another tab that chose the other
+   * survivor), which would leave neither public.
+   *
+   * Decisions on the same events are serialized: a dismissal or a second
+   * archive arriving meanwhile waits, then sees this one.
    */
   async archiveDuplicate({ keepId, archiveId }: { keepId: number; archiveId: number }, userId?: number) {
-    const { low, high, existing } = await this.pair(keepId, archiveId);
-    if (existing?.status === DuplicateStatus.DISMISSED) {
-      throw new ConflictException("Ovaj par je već označen kao „nisu duplikati”. Višak arhivirajte u uređivaču ako ste se predomislili.");
-    }
-    await this.admin.setEventStatus(archiveId, EventStatus.ARCHIVED, userId);
-    if (existing?.status !== DuplicateStatus.MERGED) await this.record(low, high, DuplicateStatus.MERGED, `Duplikat: arhiviran #${archiveId}, zadržan #${keepId} (Kvaliteta sadržaja)`);
-    return { eventAId: low, eventBId: high, status: DuplicateStatus.MERGED, archivedId: archiveId };
+    const { low, high } = await this.pair(keepId, archiveId);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockEvents(tx, low, high);
+      const existing = await this.decision(tx, low, high);
+      if (existing?.status === DuplicateStatus.DISMISSED) {
+        throw new ConflictException("Ovaj par je već označen kao „nisu duplikati”. Višak arhivirajte u uređivaču ako ste se predomislili.");
+      }
+      const kept = await tx.event.findUniqueOrThrow({ where: { id: keepId }, select: { status: true } });
+      if (kept.status === EventStatus.ARCHIVED) {
+        throw new ConflictException(`Događaj #${keepId} koji zadržavate već je arhiviran. Osvježite stranicu i provjerite koji događaj ostaje.`);
+      }
+      // On its own connection: this transaction holds only the advisory locks, never the event's row.
+      await this.admin.setEventStatus(archiveId, EventStatus.ARCHIVED, userId);
+      if (existing?.status !== DuplicateStatus.MERGED) await this.record(tx, low, high, DuplicateStatus.MERGED, `Duplikat: arhiviran #${archiveId}, zadržan #${keepId} (Kvaliteta sadržaja)`);
+      return { eventAId: low, eventBId: high, status: DuplicateStatus.MERGED, archivedId: archiveId };
+    }, { timeout: 20_000 });
+  }
+
+  /** One lock per event, taken in id order, so decisions on pairs that share an event never interleave. */
+  private async lockEvents(tx: Prisma.TransactionClient, low: number, high: number) {
+    for (const id of [low, high]) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`content-quality:event:${id}`}, 0))`;
+  }
+
+  private decision(tx: Prisma.TransactionClient, low: number, high: number) {
+    return tx.eventDuplicateCandidate.findUnique({ where: { eventAId_eventBId: { eventAId: low, eventBId: high } }, select: { status: true } });
   }
 
   private async pair(eventAId: number, eventBId: number) {
@@ -116,12 +143,11 @@ export class ContentQualityService {
     const [low, high] = eventAId < eventBId ? [eventAId, eventBId] : [eventBId, eventAId];
     const found = await this.prisma.event.count({ where: { id: { in: [low, high] } } });
     if (found !== 2) throw new NotFoundException("Događaj nije pronađen.");
-    const existing = await this.prisma.eventDuplicateCandidate.findUnique({ where: { eventAId_eventBId: { eventAId: low, eventBId: high } }, select: { status: true } });
-    return { low, high, existing };
+    return { low, high };
   }
 
-  private record(low: number, high: number, status: DuplicateStatus, reason: string) {
-    return this.prisma.eventDuplicateCandidate.upsert({
+  private record(tx: Prisma.TransactionClient, low: number, high: number, status: DuplicateStatus, reason: string) {
+    return tx.eventDuplicateCandidate.upsert({
       where: { eventAId_eventBId: { eventAId: low, eventBId: high } },
       update: { status },
       create: { eventAId: low, eventBId: high, score: 0, reason, status },

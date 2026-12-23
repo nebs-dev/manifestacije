@@ -92,6 +92,23 @@ describe("content quality view", () => {
     expect(container.querySelector('article[aria-label^="Mogući duplikat"]')).toBeNull()
   })
 
+  it("archiving an event hides every comparison that contains it; a dismissal hides only its own pair", async () => {
+    api.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+    vi.stubGlobal("confirm", vi.fn().mockReturnValue(true))
+    const chain = { ...report, duplicates: [
+      { score: 1, reasons: ["Podudaranje mjesta"], a: summary(1791, "Koncert – Kune"), b: summary(1338, "Kune") },
+      { score: 0.9, reasons: ["Podudaranje mjesta"], a: summary(1338, "Kune"), b: summary(1200, "Kune uživo") },
+      { score: 0.8, reasons: ["Podudaranje mjesta"], a: summary(1791, "Koncert – Kune"), b: summary(1100, "Kune u parku") },
+    ] }
+    const cards = () => [...container.querySelectorAll('article[aria-label^="Mogući duplikat"]')].map((card) => card.getAttribute("aria-label"))
+    await act(async () => root.render(<ContentQualityView report={chain} />))
+    // Keep #1791, archive #1338: the (#1338, #1200) card would offer to keep an archived event.
+    await act(async () => button(/Arhiviraj #1338 kao višak/).click())
+    expect(cards()).toEqual(["Mogući duplikat: #1791 i #1100"])
+    await act(async () => button(/^Nisu duplikati$/).click())
+    expect(cards()).toEqual([])
+  })
+
   it("filters to findings whose information is already in the description", async () => {
     await act(async () => root.render(<ContentQualityView report={report} />))
     await act(async () => button(/Podatak postoji, nije upisan/).click())

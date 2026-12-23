@@ -21,6 +21,23 @@ describe("the page address Google Analytics may receive", () => {
       .toBe("https://manifestacije.hr/?utm_source=fb&utm_medium=paid&utm_campaign=advent")
   })
 
+  it.each([
+    ["kategorija", "ana%40example.com"],
+    ["regija", "Ivana Horvat"],
+    ["kada", "sutra-kod-ane"],
+    ["besplatno", "091234567"],
+    ["pogled", "godina"],
+    ["datum", "ivana-horvat"],
+    ["page", "abc"],
+  ])("drops %s=%s: not a value its filter offers", (key, value) => {
+    expect(analyticsPageLocation(`https://manifestacije.hr/eventi?${key}=${value}`)).toBe("https://manifestacije.hr/eventi")
+  })
+
+  it("keeps the values the listing filters offer", () => {
+    const query = "kategorija=djeca-i-obitelj&regija=slavonija&kada=ovaj-vikend&besplatno=1&djeca=1&vani=1&pogled=mjesec&datum=2026-12-24&page=3"
+    expect(analyticsPageLocation(`https://manifestacije.hr/kalendar?${query}`)).toBe(`https://manifestacije.hr/kalendar?${query}`)
+  })
+
   it("drops a filter value too long to be a choice from a list", () => {
     expect(analyticsPageLocation(`https://manifestacije.hr/eventi?kategorija=${"x".repeat(80)}`)).toBe("https://manifestacije.hr/eventi")
   })

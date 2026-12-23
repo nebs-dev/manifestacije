@@ -6,8 +6,8 @@ import { analyticsPageLocation, analyticsReferrer } from "@/lib/analytics-locati
  * That loader runs `gtag('config', id)` with its defaults, which sends a
  * page_view carrying the browser's full address — `/eventi?q=<typed text>`
  * included — and lets the tag read that same address for every later hit.
- * Here the configuration turns the automatic page view off and hands the tag
- * a cleaned `page_location` instead (lib/analytics-location.ts); page views
+ * Here the configuration turns the automatic page view off and sets a
+ * cleaned `page_location` instead (lib/analytics-location.ts); page views
  * are then sent by PublicAnalytics, one per route, each with the cleaned
  * address and the previous page as referrer.
  *
@@ -41,14 +41,16 @@ export function gtag(...args: unknown[]): void {
 
 let lastLocation = ""
 
-/** The configuration command: no automatic page view, the cleaned address. */
+/**
+ * The configuration command, with no automatic page view. The cleaned address
+ * is `set` before it, not passed in it: a value in `config` outranks every
+ * later `set`, so the tag's own events (scroll, engagement) and ours would
+ * keep the entry page's address after a client-side navigation.
+ */
 export function configureGoogleTag(gaId: string, href: string, referrer: string, origin: string): void {
+  gtag("set", { page_location: analyticsPageLocation(href), page_referrer: analyticsReferrer(referrer, origin) })
   gtag("js", new Date())
-  gtag("config", gaId, {
-    send_page_view: false,
-    page_location: analyticsPageLocation(href),
-    page_referrer: analyticsReferrer(referrer, origin),
-  })
+  gtag("config", gaId, { send_page_view: false })
 }
 
 /**

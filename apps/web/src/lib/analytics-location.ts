@@ -14,18 +14,29 @@
  *
  * The fragment always goes.
  */
-const FILTER_PARAMS = new Set([
-  // Listing filters chosen from fixed options (eventi, kalendar, mapa…).
-  "kategorija",
-  "regija",
-  "kada",
-  "besplatno",
-  "djeca",
-  "vani",
-  "pogled",
-  "datum",
-  "page",
-])
+/** A category or region slug, as the lists link them: lowercase words joined by hyphens. */
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const oneOf = (...values: string[]) => (value: string) => values.includes(value)
+
+/**
+ * Listing filters a visitor picks from fixed options (eventi, kalendar,
+ * mapa…), each with the values those options produce. A value in any other
+ * shape was typed into the address, not chosen, and is dropped: the privacy
+ * and cookie pages promise that only chosen filters reach analytics.
+ */
+const FILTER_PARAMS: Record<string, (value: string) => boolean> = {
+  // Category and region slugs come from the database; their shape is checked,
+  // which no e-mail address, phone number or typed sentence passes.
+  kategorija: (value) => SLUG.test(value),
+  regija: (value) => SLUG.test(value),
+  kada: oneOf("danas", "ovaj-vikend", "ovaj-mjesec"),
+  besplatno: oneOf("1"),
+  djeca: oneOf("1"),
+  vani: oneOf("1"),
+  pogled: oneOf("mjesec", "tjedan"),
+  datum: (value) => /^\d{4}-\d{2}-\d{2}$/.test(value),
+  page: (value) => /^[1-9]\d{0,3}$/.test(value),
+}
 
 const CAMPAIGN_PARAMS = new Set([
   // Campaign attribution (lib/attribution.ts reads the same values, with the same limit).
@@ -49,7 +60,7 @@ const MAX_CAMPAIGN_LENGTH = 100
 const MAX_CLICK_ID_LENGTH = 256
 
 function kept(key: string, value: string): boolean {
-  if (FILTER_PARAMS.has(key)) return value.length <= MAX_FILTER_LENGTH
+  if (Object.hasOwn(FILTER_PARAMS, key)) return value.length <= MAX_FILTER_LENGTH && FILTER_PARAMS[key]!(value)
   if (key.startsWith("utm_")) return CAMPAIGN_PARAMS.has(key) && value.length <= MAX_CAMPAIGN_LENGTH
   return CAMPAIGN_PARAMS.has(key) && value.length <= MAX_CLICK_ID_LENGTH
 }

@@ -117,9 +117,11 @@ failure. Measure these instead of bounce rate:
    event page, `external` / `direct`. All are slugs or fixed values.
 3. **Search text.** The site no longer gives GA4 the typed search: the Google
    tag is loaded by `components/auth/public-analytics.tsx` with
-   `send_page_view: false` and a cleaned `page_location`
+   `send_page_view: false`, the cleaned `page_location` set before the
+   configuration so later pages replace it
    (`lib/analytics-location.ts` keeps only listing filters chosen from fixed
-   lists, the page number, `utm_*` and Ads click IDs; `grad` is dropped
+   lists, each only in the shape its options produce, the page number,
+   `utm_*` and Ads click IDs; `grad` is dropped
    because the home page's "Gdje?" box is free text), and the site sends one
    `page_view` per page itself (`lib/google-tag.ts`): a new path or a changed
    kept filter is a new page view, another search typed on the same listing

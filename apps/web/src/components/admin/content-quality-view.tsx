@@ -81,9 +81,10 @@ function ComparisonColumn({ event, label, onArchive, busy }: { event: QualityEve
   )
 }
 
-function DuplicatePairCard({ pair, onResolved }: { pair: DuplicatePairRow; onResolved: () => void }) {
+/** `archivedId` is the event an archive took off the public pages; a dismissal passes none. */
+function DuplicatePairCard({ pair, onResolved }: { pair: DuplicatePairRow; onResolved: (archivedId?: number) => void }) {
   const [busy, setBusy] = useState(false)
-  async function post(path: string, body: object, success: string, description: string) {
+  async function post(path: string, body: object, success: string, description: string, archivedId?: number) {
     setBusy(true)
     try {
       const res = await authedFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
@@ -92,7 +93,7 @@ function DuplicatePairCard({ pair, onResolved }: { pair: DuplicatePairRow; onRes
         return
       }
       toast.success(success, { description })
-      onResolved()
+      onResolved(archivedId)
     } catch {
       toast.error("Greška pri spajanju na server")
     } finally {
@@ -104,7 +105,7 @@ function DuplicatePairCard({ pair, onResolved }: { pair: DuplicatePairRow; onRes
   // (never deleted, so it can be restored in the editor), the other is kept.
   const archive = (surplus: QualityEventSummary, kept: QualityEventSummary) => {
     if (!window.confirm(`Arhivirati #${surplus.id} „${surplus.title}” kao duplikat i zadržati #${kept.id}? Arhivirani događaj nestaje s javnih stranica; vratiti ga možete u uređivaču.`)) return
-    void post("/api/admin/content-quality/duplicates/archive", { keepId: kept.id, archiveId: surplus.id }, `Arhiviran #${surplus.id}`, `Zadržan #${kept.id}`)
+    void post("/api/admin/content-quality/duplicates/archive", { keepId: kept.id, archiveId: surplus.id }, `Arhiviran #${surplus.id}`, `Zadržan #${kept.id}`, surplus.id)
   }
   return (
     <article aria-label={`Mogući duplikat: #${pair.a.id} i #${pair.b.id}`} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
@@ -165,17 +166,24 @@ function EventIssuesRow({ event }: { event: QualityEventRow }) {
 export function ContentQualityView({ report }: { report: ContentQualityReport }) {
   const [filter, setFilter] = useState<QualityFilter>(DEFAULT_FILTER)
   const [hiddenPairs, setHiddenPairs] = useState<Set<string>>(new Set())
+  // An archived event leaves every comparison it is in: another card would
+  // otherwise offer to keep it, or show it as still public.
+  const [archived, setArchived] = useState<Set<number>>(new Set())
+  const openPairs = useMemo(
+    () => report.duplicates.filter((pair) => !hiddenPairs.has(`${pair.a.id}:${pair.b.id}`) && !archived.has(pair.a.id) && !archived.has(pair.b.id)),
+    [report.duplicates, hiddenPairs, archived],
+  )
   const set = (patch: Partial<QualityFilter>) => setFilter((current) => ({ ...current, ...patch }))
 
   const duplicates = useMemo(
-    () => filterDuplicates(report.duplicates, filter).filter((pair) => !hiddenPairs.has(`${pair.a.id}:${pair.b.id}`)),
-    [report.duplicates, filter, hiddenPairs],
+    () => filterDuplicates(openPairs, filter),
+    [openPairs, filter],
   )
   const events = useMemo(() => filterEvents(report.events, filter), [report.events, filter])
 
   const groupCount = (group: IssueGroup) => report.events.filter((event) => event.issues.some((issue) => issue.group === group)).length
   const codes = Object.keys(ISSUE_LABELS).filter((code) => (report.counts[code] ?? 0) > 0)
-  const openDuplicates = report.duplicates.length - hiddenPairs.size
+  const openDuplicates = openPairs.length
 
   return (
     <div className="flex flex-col gap-4">
@@ -227,7 +235,10 @@ export function ContentQualityView({ report }: { report: ContentQualityReport })
             <DuplicatePairCard
               key={`${pair.a.id}:${pair.b.id}`}
               pair={pair}
-              onResolved={() => setHiddenPairs((current) => new Set(current).add(`${pair.a.id}:${pair.b.id}`))}
+              onResolved={(archivedId) => {
+                setHiddenPairs((current) => new Set(current).add(`${pair.a.id}:${pair.b.id}`))
+                if (archivedId) setArchived((current) => new Set(current).add(archivedId))
+              }}
             />
           ))}
         </section>
