@@ -169,6 +169,13 @@ The server events (`apps/api/src/observability/workflow-events.ts`, plus
 `event_updated`, `image_uploaded`, `source_submitted`, `source_parsed`,
 `source_reparsed`, `event_created_from_candidate`, `revision_approved`,
 `event_published` and others: `grep -rn '@TrackWorkflow(' apps/api/src`.
+AI-first creation (`apps/api/src/ai-intake/ai-intake.service.ts`) adds
+`ai_intake_started`, `ai_intake_processed`, `ai_intake_submitted`,
+`ai_intake_manual_fallback`, `ai_intake_retried`, `ai_intake_candidates_removed`
+and `ai_intake_limit_reached` (counts and codes only, no content). Its model
+calls are Langfuse traces named `organizer.ai_intake` / `admin.ai_intake`. Each
+processing is also a row in `AiIntakeRun` (status, error code, duration, model
+calls, cost), which is what the per-organizer daily limit counts.
 
 PostHog: sessions with their shape, synthetic marker included.
 

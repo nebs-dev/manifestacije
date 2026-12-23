@@ -44,9 +44,19 @@ PostHog, why, and how to read it. Code: `apps/web/src/lib/analytics.ts`
 | `calendar_clicked`, `calendar_provider_selected` | "Dodaj u kalendar" opened; Google or .ics chosen | `event_slug`, `event_title`, `provider` | `add-to-calendar-button.tsx` |
 | `calendar_click`, `map_click`, `weekend_click` | Home and navigation links to the calendar, map and weekend page | `source_page`, `source_component`, `destination` | `tracked-discovery-link.tsx` |
 | `organizer_registered` | An organizer account is created | — | `organizer/register-form.tsx` |
-| `submit_event_completed` (GA4 only) | An organizer submits a new event, or a link/poster for review | `method` (`manual`, `url`) | `organizer/event-form.tsx`, `organizer/submit-link/page.tsx` |
+| `submit_event_completed` (GA4 only) | An organizer submits a new event, or a link/poster for review | `method` (`manual`, `url`, `ai`), `event_count` (AI batch) | `organizer/event-form.tsx`, `organizer/submit-link/page.tsx`, `ai-intake/batch-review.tsx` |
+| `submit_event_started` | An organizer starts an AI-first submission (poster, PDF, link or text) | `method` (`ai`) | `ai-intake/intake-entry.tsx` |
 
-Declared but not sent today: `submit_event_started`, `newsletter_signup`.
+Declared but not sent today: `newsletter_signup`.
+
+AI-first creation is measured on the server, where nothing depends on consent:
+`ai_intake_started`, `ai_intake_processed` (outcome, duration, model calls,
+cost, candidate count, missing/uncertain/year-assumed counts, already-imported
+count), `ai_intake_submitted` (created/already/failed, corrected fields),
+`ai_intake_manual_fallback` (abandonment of the AI path), `ai_intake_retried`,
+`ai_intake_candidates_removed`, `ai_intake_limit_reached`. None carries what
+the person sent or what the model read; per-run duration, cost and outcome are
+also kept in the `AiIntakeRun` table.
 
 The Google tag is not mounted on `/organizer*` and `/admin*`. It stays loaded
 after a visitor moves there from a public page in the same visit, so the two
