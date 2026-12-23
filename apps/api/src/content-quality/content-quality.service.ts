@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { DuplicateStatus, EventStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AdminService } from "../admin/admin.service";
@@ -35,7 +35,7 @@ function summary(event: QualityEvent) {
 
 @Injectable()
 export class ContentQualityService {
-  constructor(private readonly prisma: PrismaService, @Optional() private readonly admin?: AdminService) {}
+  constructor(private readonly prisma: PrismaService, private readonly admin: AdminService) {}
 
   /**
    * Published and waiting events that have not ended (one query with its
@@ -106,7 +106,6 @@ export class ContentQualityService {
     if (existing?.status === DuplicateStatus.DISMISSED) {
       throw new ConflictException("Ovaj par je već označen kao „nisu duplikati”. Višak arhivirajte u uređivaču ako ste se predomislili.");
     }
-    if (!this.admin) throw new Error("AdminService is required to archive an event");
     await this.admin.setEventStatus(archiveId, EventStatus.ARCHIVED, userId);
     if (existing?.status !== DuplicateStatus.MERGED) await this.record(low, high, DuplicateStatus.MERGED, `Duplikat: arhiviran #${archiveId}, zadržan #${keepId} (Kvaliteta sadržaja)`);
     return { eventAId: low, eventBId: high, status: DuplicateStatus.MERGED, archivedId: archiveId };

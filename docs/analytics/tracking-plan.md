@@ -119,17 +119,24 @@ failure. Measure these instead of bounce rate:
    tag is loaded by `components/auth/public-analytics.tsx` with
    `send_page_view: false` and a cleaned `page_location`
    (`lib/analytics-location.ts` keeps only listing filters chosen from fixed
-   lists, the page number, `utm_*` and Ads click IDs), and the site sends one
-   `page_view` per route itself (`lib/google-tag.ts`). Every event also carries
-   the cleaned `page_location`. Two GA4 Admin settings remain, both the
-   owner's decision because they change production analytics:
+   lists, the page number, `utm_*` and Ads click IDs; `grad` is dropped
+   because the home page's "Gdje?" box is free text), and the site sends one
+   `page_view` per page itself (`lib/google-tag.ts`): a new path or a changed
+   kept filter is a new page view, another search typed on the same listing
+   is not. Every event also carries the cleaned `page_location`. What the
+   site's code sends is therefore clean. Two GA4 Admin settings decide what
+   Google's tag collects on its own, both the owner's decision because they
+   change production analytics, and **until both are off the guarantee is
+   incomplete**:
    - **Turn off** enhanced measurement → "Page changes based on browser history
-     events". It sends its own page view on client-side navigation, outside
-     the site's code, which would count each navigation twice and could still
-     read the browser's address. Turn off "Site search" as well;
-     `search_results` replaces it.
-   - **Keep, as a second line,** Data streams → Redact data → query
-     parameters: `q`, `search`, `city`, `token`.
+     events". It sends its own page view on every client-side navigation,
+     outside the site's code: each navigation is counted twice, and that
+     page view may carry the previous cleaned address or the browser's own.
+   - **Turn off** enhanced measurement → "Site search". It reads `q` from the
+     address into `view_search_results`; `search_results` replaces it.
+   - **Then check, and keep as a second line,** Data streams → Redact data →
+     query parameters: `q`, `search`, `grad`, `city`, `token`. Whether it is
+     enabled today has not been verified (no GA4 Admin access from this repo).
 4. Link GA4 to Search Console (backlog SEO-2).
 
 ## Recommended PostHog insights
@@ -156,4 +163,5 @@ All on consenting visitors only; filter out `distinct_id` starting with
 - Consenting visitors only; the consent rate is unknown.
 - Meta's in-app browser often drops the referrer, so untagged ad clicks look
   direct.
-- Until enhanced-measurement history page views are turned off (see 3 above), client-side navigations are counted twice in GA4.
+- Until enhanced-measurement history page views are turned off (see 3 above), client-side navigations are counted twice in GA4, and those extra page views are built by Google's tag, not by the site (they may carry the raw address).
+- `event_city`, `event_region`, `event_category` and `discovery_context` are added to the event-page events listed above (view and the actions taken on that page). Listing and related-event clicks keep their own parameters (`event_slug`, `source_page`, `section`); their dimensions are read from the `view_event_detail` that follows.

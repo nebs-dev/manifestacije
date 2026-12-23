@@ -1,4 +1,4 @@
-import { gtag as sendGAEvent } from "@/lib/google-tag"
+import { gtag } from "@/lib/google-tag"
 import { analyticsPageLocation } from "@/lib/analytics-location"
 import { captureAnalytics } from "@/lib/posthog/client"
 import { getConsent } from "@/lib/consent"
@@ -163,7 +163,7 @@ function sendToGoogle(name: string, eventParams: Params) {
     ? { ...eventParams, page_location: analyticsPageLocation(window.location.href) }
     : eventParams
   if (googleReady) {
-    sendGAEvent("event", name, params)
+    gtag("event", name, params)
     return
   }
   if (googleAbsent) return
@@ -190,7 +190,7 @@ export function markGoogleAnalyticsReady(): void {
   if (getConsent()?.analytics !== true) return
   for (const [name, params] of held) {
     try {
-      sendGAEvent("event", name, params)
+      gtag("event", name, params)
     } catch { /* never blocks the page */ }
   }
 }
@@ -208,7 +208,7 @@ export function withoutQuery(url: string): string {
 
 /**
  * Both tools are no-ops until the visitor accepts analytics: the Google tag
- * is not mounted (sendGAEvent then does nothing) and PostHog is not started
+ * is not mounted and nothing is queued for it and PostHog is not started
  * (lib/posthog/client.ts).
  */
 export function trackEvent(event: AnalyticsEvent): void {

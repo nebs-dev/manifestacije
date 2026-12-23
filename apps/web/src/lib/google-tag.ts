@@ -23,13 +23,20 @@ function host(): DataLayerHost | undefined {
   return typeof window === "undefined" ? undefined : (window as unknown as DataLayerHost)
 }
 
-/** Queues one command, exactly as Google's snippet does: the tag reads `arguments` objects. */
-export function gtag(..._args: unknown[]): void {
+/**
+ * The command function for one page's data layer, exactly as Google's snippet
+ * defines it: the tag reads `arguments` objects, not arrays.
+ */
+export function gtagFor(target: { dataLayer?: unknown[] }): (...args: unknown[]) => void {
+  return function (..._args: unknown[]) {
+    ;(target.dataLayer = target.dataLayer || []).push(arguments)
+  }
+}
+
+/** Queues one command on this page's tag; nothing on the server. */
+export function gtag(...args: unknown[]): void {
   const target = host()
-  if (!target) return
-  const dataLayer = (target.dataLayer = target.dataLayer || [])
-  // eslint-disable-next-line prefer-rest-params -- the tag only accepts an Arguments object
-  dataLayer.push(arguments)
+  if (target) gtagFor(target)(...args)
 }
 
 let lastLocation = ""
@@ -61,6 +68,13 @@ export function sendGooglePageView(href: string, origin: string, initialReferrer
   return true
 }
 
-export function resetGoogleTagForTests(): void {
+/**
+ * Forgets the page last reported, so the next call reports the page again:
+ * used when the tag is unmounted (consent withdrawn, an excluded route), so a
+ * visitor who consents again on the same page is counted.
+ */
+export function forgetGooglePageView(): void {
   lastLocation = ""
 }
+
+export const resetGoogleTagForTests = forgetGooglePageView

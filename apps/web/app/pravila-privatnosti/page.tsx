@@ -129,9 +129,9 @@ export default function PravilaPrivatnostiPage() {
             izostavljena, a adrese e-pošte i brojevi telefona uklonjeni; stranice za
             promjenu lozinke i preuzimanje profila ne snimaju se niti se s njih išta šalje. Iz adresa
             stranica koje šalje PostHog, i iz poveznica i slika u snimkama, uklanjamo parametre upita u kojima
-            mogu biti tokeni. Google Analytics prima adresu stranice samo s odabranim filtrima popisa
-            (npr. grad i kategorija) i oznakama kampanje; tekst pretrage i ostale parametre upita uklanjamo
-            prije slanja. Oznaku kampanje s kojom ste došli na stranicu (parametri <code>utm_</code>) preglednik
+            mogu biti tokeni. U adresi stranice koju šaljemo Google Analyticsu ostaju samo filtri popisa
+            odabrani s ponuđenog popisa (npr. kategorija i regija), broj stranice i oznake kampanje; tekst
+            pretrage, upisani grad i ostale parametre upita uklanjamo prije slanja. Oznaku kampanje s kojom ste došli na stranicu (parametri <code>utm_</code>) preglednik
             do vaše odluke drži samo u memoriji i šalje je PostHogu i Google Analyticsu tek ako pristanete na
             analitiku. Za pretragu PostHog prima samo je li upisan tekst, njegovu približnu duljinu i broj
             rezultata, nikad sam tekst. Slike koje prikazuje naš optimizator slika snimka bilježi s adresom izvorne slike

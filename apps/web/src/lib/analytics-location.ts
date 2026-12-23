@@ -7,14 +7,15 @@
  * that are known, low-cardinality and free of personal data are kept: the
  * listing filters a visitor picks from fixed lists, the page number, and the
  * campaign tags GA needs for attribution. Everything else is dropped — the
- * search text (`q`, `search`, the map's `city` box), preview and reset tokens,
- * return addresses, and any parameter added later that nobody reviewed.
+ * search text (`q`, `search`), anything typed into a place box (`grad` is
+ * the home page's free-text "Gdje?" field, `city` the map's), preview and
+ * reset tokens, return addresses, and any parameter added later that nobody
+ * reviewed. The event's own city reaches GA as `event_city`, from the event.
  *
  * The fragment always goes.
  */
-const KEPT_PARAMS = new Set([
-  // Listing filters chosen from fixed options (eventi, kalendar, mapa, gradovi…).
-  "grad",
+const FILTER_PARAMS = new Set([
+  // Listing filters chosen from fixed options (eventi, kalendar, mapa…).
   "kategorija",
   "regija",
   "kada",
@@ -24,7 +25,10 @@ const KEPT_PARAMS = new Set([
   "pogled",
   "datum",
   "page",
-  // Campaign attribution (lib/attribution.ts sets the same values explicitly).
+])
+
+const CAMPAIGN_PARAMS = new Set([
+  // Campaign attribution (lib/attribution.ts reads the same values, with the same limit).
   "utm_source",
   "utm_medium",
   "utm_campaign",
@@ -38,7 +42,17 @@ const KEPT_PARAMS = new Set([
 ])
 
 /** A filter value longer than this is not a choice from a list; it is dropped. */
-const MAX_VALUE_LENGTH = 64
+const MAX_FILTER_LENGTH = 64
+/** lib/attribution.ts's own limit, so a campaign kept there is never dropped here. */
+const MAX_CAMPAIGN_LENGTH = 100
+/** Google's click identifiers are opaque tokens longer than a campaign name. */
+const MAX_CLICK_ID_LENGTH = 256
+
+function kept(key: string, value: string): boolean {
+  if (FILTER_PARAMS.has(key)) return value.length <= MAX_FILTER_LENGTH
+  if (key.startsWith("utm_")) return CAMPAIGN_PARAMS.has(key) && value.length <= MAX_CAMPAIGN_LENGTH
+  return CAMPAIGN_PARAMS.has(key) && value.length <= MAX_CLICK_ID_LENGTH
+}
 
 /**
  * The address as analytics may carry it: same origin and path, only the
@@ -52,11 +66,11 @@ export function analyticsPageLocation(href: string): string {
   } catch {
     return href.split(/[?#]/, 1)[0]
   }
-  const kept = new URLSearchParams()
+  const params = new URLSearchParams()
   for (const [key, value] of url.searchParams) {
-    if (KEPT_PARAMS.has(key) && value.length <= MAX_VALUE_LENGTH) kept.append(key, value)
+    if (kept(key, value)) params.append(key, value)
   }
-  const query = kept.toString()
+  const query = params.toString()
   return `${url.origin}${url.pathname}${query ? `?${query}` : ""}`
 }
 

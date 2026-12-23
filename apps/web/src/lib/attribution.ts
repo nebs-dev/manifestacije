@@ -1,4 +1,5 @@
 import type { CaptureResult } from "posthog-js"
+import { gtagFor } from "@/lib/google-tag"
 
 /**
  * The campaign a visitor arrived with, held in memory until analytics is
@@ -83,12 +84,7 @@ export function gaCampaignFields(attribution: Attribution): Record<string, strin
 export function queueGoogleCampaign(host: { dataLayer?: unknown[] }, currentHref: string): boolean {
   const pending = pendingAttribution(currentHref)
   if (!pending) return false
-  const dataLayer = (host.dataLayer = host.dataLayer || [])
-  // The Google tag reads `arguments` objects as commands, which is what gtag() pushes.
-  const gtag = function (..._args: unknown[]) {
-    dataLayer.push(arguments)
-  }
-  gtag("set", gaCampaignFields(pending))
+  gtagFor(host)("set", gaCampaignFields(pending))
   return true
 }
 

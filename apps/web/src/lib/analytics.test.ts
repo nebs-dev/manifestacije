@@ -164,7 +164,7 @@ describe("events tracked before the Google tag has mounted", () => {
 describe("event dimensions and discovery context", () => {
   const dims = { event_city: "dakovo", event_region: "slavonija", event_category: "glazba" }
   beforeEach(() => {
-    vi.stubGlobal("window", { location: { pathname: "/eventi", search: "?q=Ivana%20Horvat", origin: "https://manifestacije.hr", href: "https://manifestacije.hr/eventi?q=Ivana%20Horvat&grad=osijek" } })
+    vi.stubGlobal("window", { location: { pathname: "/eventi", search: "?q=Ivana%20Horvat", origin: "https://manifestacije.hr", href: "https://manifestacije.hr/eventi?q=Ivana%20Horvat&kategorija=glazba" } })
     vi.stubGlobal("document", { referrer: "" })
     send.mockReset()
     capture.mockReset()
@@ -183,7 +183,7 @@ describe("event dimensions and discovery context", () => {
     }
     // Never the search text: neither in the parameters nor in the reported address.
     expect(JSON.stringify(send.mock.calls)).not.toMatch(/Ivana|Horvat/)
-    expect(send.mock.calls[0][2]).toMatchObject({ page_location: "https://manifestacije.hr/eventi?grad=osijek" })
+    expect(send.mock.calls[0][2]).toMatchObject({ page_location: "https://manifestacije.hr/eventi?kategorija=glazba" })
   })
 
   it("marks a related-event click as related and an arrival from another site as external", () => {
