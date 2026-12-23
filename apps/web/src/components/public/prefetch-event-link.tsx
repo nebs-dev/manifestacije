@@ -1,6 +1,6 @@
 "use client"
 
-import { trackEvent, type RelatedSection } from "@/lib/analytics"
+import { noteEventNavigation, trackEvent, type RelatedSection } from "@/lib/analytics"
 import Link from "next/link"
 import type { ComponentProps } from "react"
 
@@ -28,6 +28,7 @@ export function PrefetchEventLink({
       {...props}
       onClick={(event) => {
         onClick?.(event)
+        if (!event.defaultPrevented) noteEventNavigation(typeof props.href === "string" ? props.href : props.href.pathname ?? "", Boolean(related))
         if (!event.defaultPrevented && related) trackEvent({ name: "related_event_click", params: { event_slug: related.eventSlug, section: related.section, position: related.position } })
       }}
       onPointerEnter={(event) => {

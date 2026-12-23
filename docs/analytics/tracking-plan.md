@@ -30,7 +30,7 @@ PostHog, why, and how to read it. Code: `apps/web/src/lib/analytics.ts`
 
 | Event | When | Parameters | Where it fires |
 | --- | --- | --- | --- |
-| `view_event_detail` | An event page is shown | `event_slug`, `event_title` | `event-detail-tracking.tsx` |
+| `view_event_detail` | An event page is shown | `event_slug`, `event_title`, `event_city`, `event_region`, `event_category`, `discovery_context` | `event-detail-tracking.tsx` |
 | `search_results` | `/eventi` shows a search or a filtered list (once per distinct search per visit) | `source_page`, `has_text`, `query_length` (`0`, `1-2`, `3-5`, `6-10`, `11+`), `result_count`, `zero_results`, `filter_count` | `search-results-tracking.tsx` |
 | `home_search` | The home search form is submitted | `has_text`, `has_city` | `home-hero.tsx` |
 | `map_city_search` | The map's place search settles | `result_count` | `discovery-explorer.tsx` |
@@ -107,14 +107,29 @@ failure. Measure these instead of bounce rate:
    `submit_event_completed` (see the note on organizer pages above). All are
    already sent; GA4 only needs them marked.
 2. **Custom dimensions (event scope)**: `link_type`, `section`, `method`,
-   `query_length`, `zero_results`, `event_slug`. Metric: `result_count`.
-3. **Search text — action needed.** GA4 receives the page URL, and on
-   `/eventi?q=…` that URL carries the typed search. Enhanced measurement's
-   site search also reads `q` by default. To honour "no raw search text", in
-   Admin → Data streams → web stream → **Redact data**, enable query
-   parameter redaction for `q` (and turn off enhanced-measurement site search,
-   which `search_results` replaces). This is a production analytics setting,
-   so it is the owner's decision.
+   `query_length`, `zero_results`, `event_slug`, `event_city`, `event_region`,
+   `event_category`, `discovery_context`. Metric: `result_count`.
+   The four event dimensions are added to `view_event_detail` and to every
+   action on the same event page (ticket/source, map, share, calendar);
+   `discovery_context` is the page type the event was clicked on (home,
+   search, listing, calendar, map, city, region, category, related,
+   event_page, organizer_page, other_page) or, when the visit began on the
+   event page, `external` / `direct`. All are slugs or fixed values.
+3. **Search text.** The site no longer gives GA4 the typed search: the Google
+   tag is loaded by `components/auth/public-analytics.tsx` with
+   `send_page_view: false` and a cleaned `page_location`
+   (`lib/analytics-location.ts` keeps only listing filters chosen from fixed
+   lists, the page number, `utm_*` and Ads click IDs), and the site sends one
+   `page_view` per route itself (`lib/google-tag.ts`). Every event also carries
+   the cleaned `page_location`. Two GA4 Admin settings remain, both the
+   owner's decision because they change production analytics:
+   - **Turn off** enhanced measurement → "Page changes based on browser history
+     events". It sends its own page view on client-side navigation, outside
+     the site's code, which would count each navigation twice and could still
+     read the browser's address. Turn off "Site search" as well;
+     `search_results` replaces it.
+   - **Keep, as a second line,** Data streams → Redact data → query
+     parameters: `q`, `search`, `city`, `token`.
 4. Link GA4 to Search Console (backlog SEO-2).
 
 ## Recommended PostHog insights
@@ -141,4 +156,4 @@ All on consenting visitors only; filter out `distinct_id` starting with
 - Consenting visitors only; the consent rate is unknown.
 - Meta's in-app browser often drops the referrer, so untagged ad clicks look
   direct.
-- GA4 receives full page URLs, including `/eventi?q=` (see 3 above).
+- Until enhanced-measurement history page views are turned off (see 3 above), client-side navigations are counted twice in GA4.
