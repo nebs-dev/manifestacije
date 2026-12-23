@@ -133,10 +133,20 @@ export function maskReplayAttribute(name: string, value: string, element?: Eleme
   return value
 }
 
+/**
+ * The SDK copies a search engine's `q` out of the referrer into `ph_keyword`
+ * (and its session-entry and first-seen copies): search text that never
+ * passes through a URL key. It is dropped outright.
+ */
+const SEARCH_KEYWORD_KEY = /ph_keyword$/i
+
 function sanitizeUrlKeys<T extends Record<string, unknown> | undefined>(values: T): T {
   if (!values) return values
   const out: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(values)) out[key] = typeof value === "string" && URL_KEY.test(key) ? sanitizeLocation(value) : value
+  for (const [key, value] of Object.entries(values)) {
+    if (SEARCH_KEYWORD_KEY.test(key)) continue
+    out[key] = typeof value === "string" && URL_KEY.test(key) ? sanitizeLocation(value) : value
+  }
   return out as T
 }
 
