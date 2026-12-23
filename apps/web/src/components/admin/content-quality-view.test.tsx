@@ -79,6 +79,19 @@ describe("content quality view", () => {
     expect(container.querySelector('article[aria-label^="Mogući duplikat"]')).toBeNull()
   })
 
+  it("archives the chosen surplus event of a pair only after confirmation, keeping the other", async () => {
+    api.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal("confirm", confirm)
+    await act(async () => root.render(<ContentQualityView report={report} />))
+    await act(async () => button(/Arhiviraj #1791 kao višak/).click())
+    expect(api).not.toHaveBeenCalled()
+    await act(async () => button(/Arhiviraj #1791 kao višak/).click())
+    expect(api.mock.calls[0][0]).toBe("/api/admin/content-quality/duplicates/archive")
+    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ keepId: 1338, archiveId: 1791 })
+    expect(container.querySelector('article[aria-label^="Mogući duplikat"]')).toBeNull()
+  })
+
   it("filters to findings whose information is already in the description", async () => {
     await act(async () => root.render(<ContentQualityView report={report} />))
     await act(async () => button(/Podatak postoji, nije upisan/).click())

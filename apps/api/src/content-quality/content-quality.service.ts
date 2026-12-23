@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { DuplicateStatus, EventStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { AdminService } from "../admin/admin.service";
 import { assessEvent, findDuplicatePairs, pairKey, type IssueCode, type QualityEvent } from "./content-quality";
 
 /** Upcoming events reviewed at once; far above today's ~150, and a guard on the page's cost. */
@@ -34,7 +35,7 @@ function summary(event: QualityEvent) {
 
 @Injectable()
 export class ContentQualityService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() private readonly admin?: AdminService) {}
 
   /**
    * Published and waiting events that have not ended (one query with its
@@ -85,19 +86,46 @@ export class ContentQualityService {
    * proposing the pair. Neither event is touched.
    */
   async dismissPair(eventAId: number, eventBId: number) {
+    const { low, high, existing } = await this.pair(eventAId, eventBId);
+    // A decision already taken in the duplicate queue (/admin/duplicates) stands.
+    if (existing && existing.status !== DuplicateStatus.OPEN) return { eventAId: low, eventBId: high, status: existing.status };
+    await this.record(low, high, DuplicateStatus.DISMISSED, "Nije duplikat (Kvaliteta sadržaja)");
+    return { eventAId: low, eventBId: high, status: DuplicateStatus.DISMISSED };
+  }
+
+  /**
+   * An operator's verdict that two events are the same one: the surplus event
+   * is archived — never deleted, so it can be restored from the editor — and
+   * the pair is recorded as merged. The archive goes through the editor's own
+   * status change, which revalidates the public pages. Nothing happens
+   * without this explicit request, and a pair already judged different is
+   * refused rather than overruled from here.
+   */
+  async archiveDuplicate({ keepId, archiveId }: { keepId: number; archiveId: number }, userId?: number) {
+    const { low, high, existing } = await this.pair(keepId, archiveId);
+    if (existing?.status === DuplicateStatus.DISMISSED) {
+      throw new ConflictException("Ovaj par je već označen kao „nisu duplikati”. Višak arhivirajte u uređivaču ako ste se predomislili.");
+    }
+    if (!this.admin) throw new Error("AdminService is required to archive an event");
+    await this.admin.setEventStatus(archiveId, EventStatus.ARCHIVED, userId);
+    if (existing?.status !== DuplicateStatus.MERGED) await this.record(low, high, DuplicateStatus.MERGED, `Duplikat: arhiviran #${archiveId}, zadržan #${keepId} (Kvaliteta sadržaja)`);
+    return { eventAId: low, eventBId: high, status: DuplicateStatus.MERGED, archivedId: archiveId };
+  }
+
+  private async pair(eventAId: number, eventBId: number) {
     if (eventAId === eventBId) throw new BadRequestException("Događaj ne može biti duplikat samog sebe.");
     const [low, high] = eventAId < eventBId ? [eventAId, eventBId] : [eventBId, eventAId];
     const found = await this.prisma.event.count({ where: { id: { in: [low, high] } } });
     if (found !== 2) throw new NotFoundException("Događaj nije pronađen.");
-    const key = { eventAId_eventBId: { eventAId: low, eventBId: high } };
-    // A decision already taken in the duplicate queue (/admin/duplicates) stands.
-    const existing = await this.prisma.eventDuplicateCandidate.findUnique({ where: key, select: { status: true } });
-    if (existing && existing.status !== DuplicateStatus.OPEN) return { eventAId: low, eventBId: high, status: existing.status };
-    await this.prisma.eventDuplicateCandidate.upsert({
-      where: key,
-      update: { status: DuplicateStatus.DISMISSED },
-      create: { eventAId: low, eventBId: high, score: 0, reason: "Nije duplikat (Kvaliteta sadržaja)", status: DuplicateStatus.DISMISSED },
+    const existing = await this.prisma.eventDuplicateCandidate.findUnique({ where: { eventAId_eventBId: { eventAId: low, eventBId: high } }, select: { status: true } });
+    return { low, high, existing };
+  }
+
+  private record(low: number, high: number, status: DuplicateStatus, reason: string) {
+    return this.prisma.eventDuplicateCandidate.upsert({
+      where: { eventAId_eventBId: { eventAId: low, eventBId: high } },
+      update: { status },
+      create: { eventAId: low, eventBId: high, score: 0, reason, status },
     });
-    return { eventAId: low, eventBId: high, status: DuplicateStatus.DISMISSED };
   }
 }

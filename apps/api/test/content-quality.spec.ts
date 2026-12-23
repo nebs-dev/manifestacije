@@ -231,6 +231,25 @@ describe("content quality: the admin endpoint", () => {
     expect((prisma.eventDuplicateCandidate as Record<string, jest.Mock>).update).not.toHaveBeenCalled();
   });
 
+  it("archives the surplus event of a confirmed duplicate pair, keeps the other, and records the pair as merged", async () => {
+    const prisma = prismaWith([]);
+    const setStatus = jest.fn().mockResolvedValue({ id: 1791, status: "ARCHIVED" });
+    const service = new ContentQualityService(prisma as never, { setEventStatus: setStatus } as never);
+    await expect(service.archiveDuplicate({ keepId: 1338, archiveId: 1791 }, 7)).resolves.toEqual({ eventAId: 1338, eventBId: 1791, status: "MERGED", archivedId: 1791 });
+    // Through the editor's own status change, so the public pages are revalidated as for any archive.
+    expect(setStatus).toHaveBeenCalledWith(1791, "ARCHIVED", 7);
+    expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { eventAId_eventBId: { eventAId: 1338, eventBId: 1791 } }, update: { status: "MERGED" } }));
+    expect(prisma.event.delete).not.toHaveBeenCalled();
+  });
+
+  it("archives nothing when the pair was already judged different", async () => {
+    const prisma = prismaWith([]);
+    prisma.eventDuplicateCandidate.findUnique.mockResolvedValue({ status: "DISMISSED" });
+    const setStatus = jest.fn();
+    await expect(new ContentQualityService(prisma as never, { setEventStatus: setStatus } as never).archiveDuplicate({ keepId: 1338, archiveId: 1791 }, 7)).rejects.toThrow("nisu duplikati");
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
   it("refuses a pair of one event, or of an event that does not exist", async () => {
     const prisma = prismaWith([]);
     await expect(new ContentQualityService(prisma as never).dismissPair(5, 5)).rejects.toThrow("samog sebe");

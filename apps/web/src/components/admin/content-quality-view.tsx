@@ -41,7 +41,7 @@ function price(event: QualityEventSummary): string {
   return "—"
 }
 
-function ComparisonColumn({ event, label }: { event: QualityEventSummary; label: string }) {
+function ComparisonColumn({ event, label, onArchive, busy }: { event: QualityEventSummary; label: string; onArchive: () => void; busy: boolean }) {
   const rows: [string, string][] = [
     ["Početak", zagrebWhen(event.startsAt, event.isAllDay)],
     ["Završetak", zagrebWhen(event.endsAt, event.isAllDay)],
@@ -69,32 +69,42 @@ function ComparisonColumn({ event, label }: { event: QualityEventSummary; label:
           </div>
         ))}
       </dl>
-      <ButtonLink href={event.href} size="sm" variant="outline" className="self-start">
-        Uredi #{event.id}
-      </ButtonLink>
+      <div className="flex flex-wrap gap-2">
+        <ButtonLink href={event.href} size="sm" variant="outline">
+          Uredi #{event.id}
+        </ButtonLink>
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onArchive}>
+          Arhiviraj #{event.id} kao višak
+        </Button>
+      </div>
     </section>
   )
 }
 
-function DuplicatePairCard({ pair, onDismissed }: { pair: DuplicatePairRow; onDismissed: () => void }) {
+function DuplicatePairCard({ pair, onResolved }: { pair: DuplicatePairRow; onResolved: () => void }) {
   const [busy, setBusy] = useState(false)
-  async function dismiss() {
+  async function post(path: string, body: object, success: string, description: string) {
     setBusy(true)
     try {
-      const res = await authedFetch("/api/admin/content-quality/duplicates/dismiss", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventAId: pair.a.id, eventBId: pair.b.id }),
-      })
+      const res = await authedFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       if (!res.ok) {
         toast.error("Odluka nije spremljena.", { description: await apiErrorText(res) })
         return
       }
-      toast.success("Označeno: nisu duplikati", { description: `#${pair.a.id} i #${pair.b.id}` })
-      onDismissed()
+      toast.success(success, { description })
+      onResolved()
+    } catch {
+      toast.error("Greška pri spajanju na server")
     } finally {
       setBusy(false)
     }
+  }
+  const dismiss = () => post("/api/admin/content-quality/duplicates/dismiss", { eventAId: pair.a.id, eventBId: pair.b.id }, "Označeno: nisu duplikati", `#${pair.a.id} i #${pair.b.id}`)
+  // An explicit operator decision, confirmed: the surplus event is archived
+  // (never deleted, so it can be restored in the editor), the other is kept.
+  const archive = (surplus: QualityEventSummary, kept: QualityEventSummary) => {
+    if (!window.confirm(`Arhivirati #${surplus.id} „${surplus.title}” kao duplikat i zadržati #${kept.id}? Arhivirani događaj nestaje s javnih stranica; vratiti ga možete u uređivaču.`)) return
+    void post("/api/admin/content-quality/duplicates/archive", { keepId: kept.id, archiveId: surplus.id }, `Arhiviran #${surplus.id}`, `Zadržan #${kept.id}`)
   }
   return (
     <article aria-label={`Mogući duplikat: #${pair.a.id} i #${pair.b.id}`} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
@@ -105,15 +115,15 @@ function DuplicatePairCard({ pair, onDismissed }: { pair: DuplicatePairRow; onDi
         ))}
       </div>
       <div className="flex flex-col gap-3 md:flex-row">
-        <ComparisonColumn event={pair.a} label="Prvi" />
-        <ComparisonColumn event={pair.b} label="Drugi" />
+        <ComparisonColumn event={pair.a} label="Prvi" busy={busy} onArchive={() => archive(pair.a, pair.b)} />
+        <ComparisonColumn event={pair.b} label="Drugi" busy={busy} onArchive={() => archive(pair.b, pair.a)} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={dismiss}>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void dismiss()}>
           Nisu duplikati
         </Button>
         <p className="text-xs text-muted-foreground">
-          Ništa se ne spaja ni ne briše automatski: ako je riječ o istom događaju, uredite ili arhivirajte višak u uređivaču.
+          Ništa se ne spaja ni ne briše automatski: odlučujete vi. Arhiviranje viška traži potvrdu, a arhivirani događaj možete vratiti u uređivaču.
         </p>
       </div>
     </article>
@@ -217,7 +227,7 @@ export function ContentQualityView({ report }: { report: ContentQualityReport })
             <DuplicatePairCard
               key={`${pair.a.id}:${pair.b.id}`}
               pair={pair}
-              onDismissed={() => setHiddenPairs((current) => new Set(current).add(`${pair.a.id}:${pair.b.id}`))}
+              onResolved={() => setHiddenPairs((current) => new Set(current).add(`${pair.a.id}:${pair.b.id}`))}
             />
           ))}
         </section>
