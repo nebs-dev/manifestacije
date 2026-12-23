@@ -1,4 +1,6 @@
 import { sendGAEvent } from "@next/third-parties/google"
+import { captureAnalytics } from "@/lib/posthog/client"
+import { getConsent } from "@/lib/consent"
 
 export type DiscoveryDestination = "/kalendar" | "/mapa" | "/ovaj-vikend"
 export type DiscoverySourceComponent =
@@ -14,20 +16,32 @@ type DiscoveryParams = {
   destination: DiscoveryDestination
 }
 
-// GA4 event names and params used across the monetization plan's measurement
-// checklist. Keeping them here (instead of inline sendGAEvent calls scattered
-// through components) means every call site sends the same param shape, so
-// GA4 exploration reports and the pilot report template can rely on a fixed
-// schema.
+/** Where on an event page a related-event link sits (RelatedEventsSection). */
+import type { RelatedSection } from "./event-discovery"
+
+export type { RelatedSection }
+
+export type SearchQueryLength = "0" | "1-2" | "3-5" | "6-10" | "11+"
+
+// Event names and params for Google Analytics and PostHog; the catalogue,
+// recommended key events and reports are in docs/analytics/tracking-plan.md.
+// Keeping them here (instead of inline calls scattered through components)
+// means every call site sends the same param shape, so reports can rely on a
+// fixed schema. No event parameter carries what a visitor typed: search text
+// is reduced to a length bucket (searchResultsParams). Google Analytics still
+// receives each page's own address, /eventi?q=… included; redacting q there is
+// a GA4 setting (docs/analytics/tracking-plan.md).
 type AnalyticsEvent =
   | { name: "home_search"; params: { has_text: boolean; has_city: boolean } }
   | { name: "filter_change"; params: { source_page: string; filter: string; action: "apply" | "remove" } }
   | { name: "filter_reset"; params: { source_page: string } }
   | { name: "calendar_date_select"; params: { view: string } }
   | { name: "map_city_search"; params: { result_count: number } }
-  | { name: "related_event_click"; params: { event_slug: string } }
+  | { name: "search_results"; params: { source_page: string; has_text: boolean; query_length: SearchQueryLength; result_count: number; zero_results: boolean; filter_count: number } }
+  | { name: "related_event_click"; params: { event_slug: string; section: RelatedSection; position: number } }
+  | { name: "related_listing_click"; params: { event_slug: string; section: RelatedSection; destination: string } }
   | { name: "view_event_detail"; params: { event_slug: string; event_title: string } }
-  | { name: "click_ticket_or_source"; params: { event_slug: string; event_title: string; url: string } }
+  | { name: "click_ticket_or_source"; params: { event_slug: string; event_title: string; link_type: "ticket" | "source"; url: string } }
   | { name: "click_map_or_directions"; params: { event_slug: string; event_title: string } }
   | { name: "share_event"; params: { event_slug: string; event_title: string; method: "native_share" | "copy_link" } }
   | { name: "calendar_clicked"; params: { event_slug: string; event_title: string } }
@@ -40,12 +54,116 @@ type AnalyticsEvent =
   | { name: "map_click"; params: DiscoveryParams }
   | { name: "weekend_click"; params: DiscoveryParams }
 
+/**
+ * Sent to Google Analytics only. PostHog already counts a completed
+ * submission on the server, for every organizer and whatever their consent
+ * (`event_submitted`, apps/api organizer.controller.ts); a browser copy would
+ * count the same submission twice there.
+ */
+const GOOGLE_ONLY = new Set<AnalyticsEvent["name"]>(["submit_event_completed"])
+
+type Params = Record<string, string | number | boolean>
+
+/**
+ * The Google tag mounts a render after the page itself on a fresh load (the
+ * consent store reads as "undecided" while the page hydrates), so a page's
+ * own tracking, which runs as it mounts, would reach a tag that is not there
+ * yet and be lost: the landing page's view_event_detail above all. Events are
+ * held in memory until the tag mounts, and only while the stored decision is
+ * yes. Once mounted, the tag stays loaded for the rest of the visit; a
+ * withdrawal switches it off (privacy-tools.tsx).
+ */
+let googleReady = false
+/** On a page where the tag never mounts (/organizer, /admin, auth): nothing waits for it. */
+let googleAbsent = false
+const heldForGoogle: [string, Params][] = []
+const MAX_HELD = 20
+
+function sendToGoogle(name: string, params: Params) {
+  if (googleReady) {
+    sendGAEvent("event", name, params)
+    return
+  }
+  if (googleAbsent) return
+  if (heldForGoogle.length < MAX_HELD && getConsent()?.analytics === true) heldForGoogle.push([name, params])
+}
+
+/**
+ * Called by PublicAnalytics on a route where the tag is not mounted. If the
+ * tag loaded earlier in the visit it is still there and events keep going to
+ * it; otherwise they are dropped instead of being held for a later public
+ * page, where they would be reported under the wrong address.
+ */
+export function markGoogleAnalyticsAbsent(): void {
+  if (googleReady) return
+  googleAbsent = true
+  heldForGoogle.length = 0
+}
+
+/** Called by PublicAnalytics once the tag has mounted. */
+export function markGoogleAnalyticsReady(): void {
+  googleReady = true
+  googleAbsent = false
+  const held = heldForGoogle.splice(0)
+  if (getConsent()?.analytics !== true) return
+  for (const [name, params] of held) {
+    try {
+      sendGAEvent("event", name, params)
+    } catch { /* never blocks the page */ }
+  }
+}
+
+export function resetGoogleAnalyticsForTests(): void {
+  googleReady = false
+  googleAbsent = false
+  heldForGoogle.length = 0
+}
+
+/** An address as analytics may carry it: no query, no fragment. */
+export function withoutQuery(url: string): string {
+  return url.split(/[?#]/, 1)[0]
+}
+
+/**
+ * Both tools are no-ops until the visitor accepts analytics: the Google tag
+ * is not mounted (sendGAEvent then does nothing) and PostHog is not started
+ * (lib/posthog/client.ts).
+ */
 export function trackEvent(event: AnalyticsEvent): void {
   if (typeof window === "undefined") return
+  const params: Params = { ...event.params }
+  if (typeof params.url === "string") params.url = withoutQuery(params.url)
   try {
-    sendGAEvent("event", event.name, event.params)
+    sendToGoogle(event.name, params)
   } catch {
     // Analytics must never block navigation or another primary user action.
+  }
+  if (GOOGLE_ONLY.has(event.name)) return
+  try {
+    captureAnalytics(event.name, params)
+  } catch {
+    // Same rule for PostHog.
+  }
+}
+
+function queryLengthBucket(length: number): SearchQueryLength {
+  if (length === 0) return "0"
+  if (length <= 2) return "1-2"
+  if (length <= 5) return "3-5"
+  if (length <= 10) return "6-10"
+  return "11+"
+}
+
+/** A search's shape for analytics: whether there was text and how long, never the text. */
+export function searchResultsParams({ query, resultCount, filterCount, sourcePage }: { query: string; resultCount: number; filterCount: number; sourcePage: string }) {
+  const length = query.trim().length
+  return {
+    source_page: sourcePage,
+    has_text: length > 0,
+    query_length: queryLengthBucket(length),
+    result_count: resultCount,
+    zero_results: resultCount === 0,
+    filter_count: filterCount,
   }
 }
 

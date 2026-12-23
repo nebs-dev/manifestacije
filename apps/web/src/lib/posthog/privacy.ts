@@ -1,5 +1,6 @@
 import type { CaptureResult, PostHogConfig } from "posthog-js"
 import { redactString } from "@/lib/sentry-options"
+import { withLandingAttribution } from "@/lib/attribution"
 
 /**
  * Everything that decides what PostHog may record in the browser. Kept apart
@@ -257,6 +258,8 @@ export function posthogConfig({ apiUrl, replay }: { apiUrl: string; replay: bool
     // X-POSTHOG-SESSION-ID and X-POSTHOG-DISTINCT-ID on calls to the API
     // only, so a server event and a Sentry report link to this session.
     tracing_headers: apiHostname ? [apiHostname] : [],
-    before_send: beforeSend,
+    // The landing page's campaign, when the visitor consented on a later page
+    // (lib/attribution.ts); added before the same cleaning as everything else.
+    before_send: (event) => beforeSend(withLandingAttribution(event)),
   }
 }

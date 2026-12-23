@@ -5,7 +5,13 @@ import { useEffect, useSyncExternalStore } from "react"
 import { PublicAnalytics } from "@/components/auth/public-analytics"
 import { ConsentBanner } from "@/components/privacy/consent-banner"
 import { getConsent, subscribeConsent } from "@/lib/consent"
+import { rememberLandingAttribution } from "@/lib/attribution"
 import { applyConsent, applyRoute, posthogConfigured } from "@/lib/posthog/client"
+
+// The campaign of the page the visit began on, kept in memory only
+// (lib/attribution.ts). Read when this module first runs in the browser,
+// before any page's effect can rewrite the address.
+if (typeof window !== "undefined") rememberLandingAttribution()
 
 /** Stops a Google Analytics tag that already loaded, and removes its cookies. */
 function disableGoogleAnalytics(gaId: string, disabled: boolean) {

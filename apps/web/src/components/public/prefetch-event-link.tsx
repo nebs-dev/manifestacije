@@ -1,6 +1,6 @@
 "use client"
 
-import { trackEvent } from "@/lib/analytics"
+import { trackEvent, type RelatedSection } from "@/lib/analytics"
 import Link from "next/link"
 import type { ComponentProps } from "react"
 
@@ -8,12 +8,13 @@ import { prefetchEventImage } from "@/lib/event-image-prefetch"
 
 type PrefetchEventLinkProps = ComponentProps<typeof Link> & {
   heroImage?: string
-  relatedEventSlug?: string
+  /** Set on links in an event page's discovery section: counted as related_event_click. */
+  related?: { eventSlug: string; section: RelatedSection; position: number }
 }
 
 export function PrefetchEventLink({
   heroImage,
-  relatedEventSlug,
+  related,
   onClick,
   onPointerEnter,
   onFocus,
@@ -27,7 +28,7 @@ export function PrefetchEventLink({
       {...props}
       onClick={(event) => {
         onClick?.(event)
-        if (!event.defaultPrevented && relatedEventSlug) trackEvent({ name: "related_event_click", params: { event_slug: relatedEventSlug } })
+        if (!event.defaultPrevented && related) trackEvent({ name: "related_event_click", params: { event_slug: related.eventSlug, section: related.section, position: related.position } })
       }}
       onPointerEnter={(event) => {
         onPointerEnter?.(event)

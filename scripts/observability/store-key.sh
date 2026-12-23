@@ -6,9 +6,10 @@
 #   store-key.sh sentry      then copy the sntryu_... user auth token
 #   store-key.sh langfuse    then copy the pk-lf-... public key, and after the
 #                            prompt the sk-lf-... secret key (two captures)
-#   store-key.sh google      then copy the whole contents of the Google service-account key
-#                            JSON (or an authorized_user JSON with refresh_token); it is
-#                            validated, base64url-encoded and stored as one Keychain item
+#   store-key.sh google      copy the whole contents of the Google service-account key JSON
+#                            (or an authorized_user JSON with refresh_token) FIRST, then run
+#                            it: this one reads the clipboard at once and does not wait; it
+#                            is validated, base64url-encoded and stored as one Keychain item
 #   store-key.sh claude      then copy the sk-ant-oat01-... token that
 #                            `claude setup-token` prints, for the weekly job
 #

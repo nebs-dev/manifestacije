@@ -9,15 +9,15 @@ import { ArrowLeft, Baby, Building2, CalendarDays, Clock, MapPin, Tags, Ticket, 
 import { SiteHeader } from "@/components/public/site-header";
 import { SiteFooter } from "@/components/public/site-footer";
 import { EventHeroMedia } from "@/components/public/event-hero-media";
-import { EventCard } from "@/components/public/event-card";
+import { RelatedEventsSection } from "@/components/public/related-events-section";
 import { CategoryBadge, PriceBadge } from "@/components/public/badges";
 import { ShareButton } from "@/components/public/share-button";
 import { AddToCalendarButton } from "@/components/public/add-to-calendar-button";
 import { EventDetailTracking } from "@/components/public/event-detail-tracking";
 import { EventBackLink } from "@/components/public/event-back-link";
-import { TicketLink, MapLink } from "@/components/public/tracked-links";
+import { TicketLink, MapLink, SourceLink } from "@/components/public/tracked-links";
 import { formatDateRange, priceLabel, regionName } from "@/lib/data";
-import { EVENT_DETAIL_REVALIDATE, fetchEvent, fetchRelatedEvents, WEB_URL } from "@/lib/public-api";
+import { EVENT_DETAIL_REVALIDATE, fetchEvent, fetchEventDiscovery, WEB_URL } from "@/lib/public-api";
 import { PREVIEW_SLUG_COOKIE, PREVIEW_TOKEN_COOKIE } from "@/lib/event-preview";
 import { eventToJsonLd, breadcrumbsToJsonLd, safeJsonLdString } from "@/lib/event-jsonld";
 import { citySlugForEvent } from "@/lib/seo-taxonomy";
@@ -29,7 +29,7 @@ import { DEFAULT_OG_IMAGE, DEFAULT_OG_IMAGE_META } from "@/lib/seo-images";
 // Cached for 5 minutes instead of rendered on every request (PERF-02). A
 // dynamic segment is only cached once generateStaticParams exists, so an empty
 // one turns the route into ISR without prerendering any slug at build time;
-// fetchEvent and fetchRelatedEvents ask for the same 300s, because a route's
+// fetchEvent and fetchEventDiscovery ask for the same 300s, because a route's
 // revalidate is the lowest of the fetches it made. Event mutations still
 // refresh these pages through the existing `events` tag webhook.
 export const revalidate = EVENT_DETAIL_REVALIDATE;
@@ -111,7 +111,7 @@ export default async function EventDetailPage({
   const preview = previewToken(params.eventSlug);
   const event = await fetchEvent(params.eventSlug, preview, { revalidate: EVENT_DETAIL_REVALIDATE });
   if (!event) notFound();
-  const related = await fetchRelatedEvents(event, { revalidate: EVENT_DETAIL_REVALIDATE });
+  const discovery = await fetchEventDiscovery(event, { revalidate: EVENT_DETAIL_REVALIDATE });
   const eventCategories = event.categories.length > 0 ? event.categories : [{ slug: event.category, name: event.category }];
   const citySlug = event.city ? citySlugForEvent(event) : undefined;
   const addressLine = publicAddressLine(event.address, event.city, event.venue);
@@ -262,7 +262,7 @@ export default async function EventDetailPage({
 
               {event.source && event.source !== "Manifestacije.hr" && (
                 <p className="mt-12 text-xs text-muted-foreground">
-                  Izvor: <a href={event.source} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{event.source}</a>
+                  Izvor: <SourceLink href={event.source} slug={event.slug} title={event.title} />
                 </p>
               )}
             </article>
@@ -307,8 +307,11 @@ export default async function EventDetailPage({
                   </InfoRow>
                   <InfoRow icon={<Tags className="size-5" aria-hidden />} label="Kategorije">
                     <span className="flex flex-wrap gap-1.5">
+                      {/* Each category's listing: the page's only link into category discovery. */}
                       {eventCategories.map((category) => (
-                        <CategoryBadge key={category.slug} category={category.slug} label={category.name} />
+                        <Link key={category.slug} href={`/kategorije/${category.slug}`} className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <CategoryBadge category={category.slug} label={category.name} className="hover:border-primary/40 hover:text-primary" />
+                        </Link>
                       ))}
                     </span>
                   </InfoRow>
@@ -318,14 +321,7 @@ export default async function EventDetailPage({
             </aside>
           </div>
 
-          {related.length > 0 && (
-            <section className="mt-16 border-t border-border pt-12">
-              <h2 className="mb-6 font-heading text-2xl font-semibold">Moglo bi te zanimati</h2>
-              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-                {related.map((item) => <EventCard key={item.slug} event={item} related />)}
-              </div>
-            </section>
-          )}
+          <RelatedEventsSection eventSlug={event.slug} sections={discovery} />
         </div>
       </main>
       <SiteFooter />

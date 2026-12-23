@@ -5,6 +5,7 @@ import { SiteHeader } from "@/components/public/site-header";
 import { SiteFooter } from "@/components/public/site-footer";
 import { FiltersPanel } from "@/components/public/filters-panel";
 import { ResultsGrid } from "@/components/public/results-grid";
+import { SearchResultsTracking } from "@/components/public/search-results-tracking";
 import { fetchEvents, fetchCategoryInventory, WEB_URL, type PublicFilters } from "@/lib/public-api";
 import { eventsToItemListJsonLd, safeJsonLdString } from "@/lib/event-jsonld";
 
@@ -35,6 +36,9 @@ export default async function EventsPage({ searchParams }: { searchParams: Recor
     fetchEvents(filters),
     fetchCategoryInventory(),
   ]);
+  const chosenFilters = [filters.category, filters.region, filters.city, filters.free ? "besplatno" : undefined, filters.when];
+  const filterCount = chosenFilters.filter(Boolean).length;
+  const filterKey = chosenFilters.map((value) => value ?? "").join("|");
   const returnParams = new URLSearchParams();
   for (const [key, value] of Object.entries(searchParams)) {
     const first = str(value);
@@ -48,6 +52,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Recor
       {results.length > 0 && (
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLdString(eventsToItemListJsonLd(results, WEB_URL)) }} />
       )}
+      <SearchResultsTracking query={filters.q ?? ""} filterKey={filterKey} resultCount={results.length} filterCount={filterCount} />
       <main className="mx-auto max-w-6xl px-4 py-10 md:py-14">
         <header className="mb-8">
           <p className="text-sm font-medium uppercase tracking-[0.18em] text-accent-foreground">Pregled</p>

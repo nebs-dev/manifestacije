@@ -91,4 +91,68 @@ describe("PostHog in the browser: consent changes while the SDK downloads", () =
     // An opt-out saved by an earlier withdrawal must not outlive the new consent.
     expect(sdk.fake.opt_in_capturing).toHaveBeenCalledTimes(1)
   })
+
+  describe("events tracked while PostHog is still starting", () => {
+    const storeConsent = (record: ConsentRecord) => window.localStorage.setItem("mf_privacy_consent", JSON.stringify(record))
+    afterEach(() => window.localStorage.clear())
+
+    it("holds an event from a page that loaded with consent already given, and sends it once PostHog starts", async () => {
+      storeConsent(granted)
+      const client = await freshClient()
+      const grant = client.applyConsent(granted)
+      client.captureAnalytics("view_event_detail", { event_slug: "advent" })
+      expect(sdk.fake.capture).not.toHaveBeenCalled()
+      sdk.release()
+      await grant
+      expect(sdk.fake.capture).toHaveBeenCalledTimes(1)
+      expect(sdk.fake.capture).toHaveBeenCalledWith("view_event_detail", { event_slug: "advent" })
+    })
+
+    it("drops an event held on a page the visitor has since left, so it never carries the next page's address", async () => {
+      storeConsent(granted)
+      const client = await freshClient()
+      window.history.pushState({}, "", "/eventi/advent")
+      const grant = client.applyConsent(granted)
+      client.captureAnalytics("view_event_detail", { event_slug: "advent" })
+      window.history.pushState({}, "", "/eventi/badnjak")
+      client.captureAnalytics("view_event_detail", { event_slug: "badnjak" })
+      sdk.release()
+      await grant
+      expect(sdk.fake.capture.mock.calls).toEqual([["view_event_detail", { event_slug: "badnjak" }]])
+      window.history.pushState({}, "", "/")
+    })
+
+    it("keeps what it holds through the undecided reading a page makes while it hydrates", async () => {
+      storeConsent(granted)
+      const client = await freshClient()
+      client.captureAnalytics("search_results", { result_count: 0 })
+      await client.applyConsent(null)
+      const grant = client.applyConsent(granted)
+      sdk.release()
+      await grant
+      expect(sdk.fake.capture).toHaveBeenCalledWith("search_results", { result_count: 0 })
+    })
+
+    it("holds nothing for a visitor who has not said yes", async () => {
+      const client = await freshClient()
+      client.captureAnalytics("view_event_detail", { event_slug: "advent" })
+      const grant = client.applyConsent(granted)
+      sdk.release()
+      await grant
+      expect(sdk.fake.capture).not.toHaveBeenCalled()
+    })
+
+    it("drops what it held when the visitor withdraws before PostHog starts", async () => {
+      storeConsent(granted)
+      const client = await freshClient()
+      const grant = client.applyConsent(granted)
+      client.captureAnalytics("view_event_detail", { event_slug: "advent" })
+      storeConsent(withdrawn)
+      const withdraw = client.applyConsent(withdrawn)
+      sdk.release()
+      await Promise.all([grant, withdraw])
+      await client.applyConsent(granted)
+      expect(sdk.fake.capture).not.toHaveBeenCalled()
+    })
+  })
 })

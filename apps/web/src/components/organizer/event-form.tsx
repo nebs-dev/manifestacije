@@ -7,6 +7,7 @@ import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-
 import { FormEvent, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
+import { trackEvent } from "@/lib/analytics"
 import { X } from "lucide-react"
 import { API_URL } from "@/lib/api"
 import { orgFetch, type Category } from "@/lib/organizer/api"
@@ -227,6 +228,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
         return
       }
       markClean()
+      if (!eventId) trackEvent({ name: "submit_event_completed", params: { method: "manual" } })
       toast.success(eventId && published ? "Izmjene su poslane na pregled. Trenutačno objavljena verzija ostaje vidljiva." : eventId ? "Događaj ažuriran" : "Događaj poslan na pregled")
       await release()
       router.push("/organizer/events")

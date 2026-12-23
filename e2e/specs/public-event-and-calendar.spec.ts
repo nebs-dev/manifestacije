@@ -170,3 +170,21 @@ test("@critical a made-up token on a public event buys no Draft Mode session", a
   expect(names).not.toContain("__prerender_bypass");
   await expect(page.getByText(/Pregled za uredništvo/)).toBeHidden();
 });
+
+test("@critical an event page leads on to what else is on in the same town, and to the town's listing", async ({ page, adminApi }) => {
+  // The next event is sooner than the one being read: the list is soonest
+  // first, and other browser projects create their own pair in the same town.
+  const next = await createPublishedEvent(adminApi, { title: unique("E2E još u gradu"), cityName: "Ilok", date: futureDate(79) });
+  const current = await createPublishedEvent(adminApi, { title: unique("E2E polazni"), cityName: "Ilok", date: futureDate(80) });
+
+  await page.goto(`/eventi/${current.slug}`);
+  const sameTown = page.getByRole("region", { name: "Još u Iloku" });
+  await expect(sameTown.getByRole("heading", { name: "Još u Iloku" })).toBeVisible();
+  // The page never recommends itself.
+  await expect(sameTown.getByRole("link", { name: new RegExp(current.title) })).toHaveCount(0);
+  await expect(sameTown.getByRole("link", { name: "Sva događanja: Ilok" })).toHaveAttribute("href", "/gradovi/ilok");
+
+  await sameTown.getByRole("link", { name: new RegExp(next.title) }).click();
+  await expect(page).toHaveURL(new RegExp(`/eventi/${next.slug}$`));
+  await expect(page.getByRole("heading", { name: next.title, level: 1 })).toBeVisible();
+});
