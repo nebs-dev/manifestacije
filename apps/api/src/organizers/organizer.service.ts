@@ -14,7 +14,7 @@ import { EmailService } from "../email/email.service";
 import { formatHrDate } from "../email/format-date";
 import { ResendContactsService } from "../contacts/resend-contacts.service";
 import { OrganizerEventDto, OrganizerProfileDto, SubmitSourceDto, pickOrganizerEventInput } from "./organizer.dto";
-import { safeFetch, SsrfBlockedError, SSRF_PUBLIC_MESSAGE } from "../common/ssrf";
+import { fetchSourcePage, isFacebookUrl } from "../ai-intake/source-page";
 
 /** Same organizer + same content within this window is treated as a retry of one submission. */
 const SUBMISSION_DEDUPE_MS = 24 * 60 * 60 * 1000;
@@ -78,6 +78,46 @@ export class OrganizerService {
     }
 
     return event;
+  }
+
+  /**
+   * Notices for events an organizer created from one AI-first submission.
+   * One event is announced exactly as a hand-filled form announces it; a
+   * batch gets one summary to the organizer and one to the admins instead of
+   * an e-mail per event. Never throws.
+   */
+  async notifyIntakeEvents(
+    events: { id: number; title: string; slug: string; startsAt: Date; cityName: string | null }[],
+    organizer: { id: number; name: string; status: string },
+    status: typeof EventStatus.PUBLISHED | typeof EventStatus.PENDING_REVIEW,
+    organizerEmail?: string,
+    userId?: number,
+  ): Promise<void> {
+    try {
+      if (events.length === 1) {
+        await this.notifyEventCreated(events[0], organizer.name, status, organizerEmail);
+      } else if (events.length > 1) {
+        const first = events[0];
+        const label = `${events.length} događaja (${first.title} i drugi)`;
+        const sends: Promise<unknown>[] = [];
+        if (organizerEmail) {
+          sends.push(this.email.sendEventSubmitted(organizerEmail, { eventTitle: label, organizerEventUrl: `${this.email.webUrl}/organizer/events`, webUrl: this.email.webUrl }, first.id));
+        }
+        sends.push(status === EventStatus.PENDING_REVIEW
+          ? this.email.sendAdminNewSubmission({
+              titleOrSource: label, entityLabel: "unos", organizerLabel: organizer.name, sourceTypeLabel: "Organizator — AI unos",
+              adminReviewUrl: `${this.email.webUrl}/admin/events`, webUrl: this.email.webUrl,
+            }, first.id)
+          : this.email.sendAdminAutoPublished({
+              title: label, organizerName: organizer.name, adminEventUrl: `${this.email.webUrl}/admin/events`,
+              publicEventUrl: `${this.email.webUrl}/eventi/${first.slug}`, webUrl: this.email.webUrl,
+            }, first.id));
+        await Promise.allSettled(sends);
+      }
+      await this.contacts.syncEventSubmitter(organizerEmail, EmailContactSource.EVENT_SUBMISSION, organizer, userId);
+    } catch {
+      // notification and contact failures never fail the events already created
+    }
   }
 
   /** Never throws — organizer/admin notification failures must never fail event creation.
@@ -171,7 +211,7 @@ export class OrganizerService {
       ...(dto.screenshots ?? []).map((shot) => ({ base64: shot.base64, mediaType: shot.mediaType, imageUrl: shot.imageUrl || undefined })),
     ].filter((shot, index, all) => all.findIndex((other) => other.base64 === shot.base64) === index).slice(0, MAX_PARSE_IMAGES);
     const hasScreenshot = screenshots.length > 0;
-    const isFacebook = this.isFacebookUrl(sourceUrl);
+    const isFacebook = isFacebookUrl(sourceUrl);
 
     if (isFacebook && !rawText && !hasScreenshot) {
       throw new BadRequestException("Facebook link se ne može pouzdano pročitati. Uploadajte screenshot/plakat ili zalijepite tekst opisa.");
@@ -181,44 +221,16 @@ export class OrganizerService {
       throw new BadRequestException("Dodajte link, tekst ili screenshot/plakat.");
     }
 
-    // Fetch URL content unless it's Facebook (parser handles FB warning itself)
+    // Fetch URL content unless it's Facebook (parser handles FB warning itself).
+    // A listing page (many event sub-links, no dates in text) is read through
+    // its event pages instead.
     let rawHtml: string | undefined;
     const fetchWarnings: string[] = [];
     if (sourceUrl && !isFacebook) {
-      try {
-        const response = await safeFetch(sourceUrl, {
-          headers: { "User-Agent": "Manifestacije/1.0 event-ingestion-bot (+https://manifestacije.hr)" },
-          timeoutMs: 12_000,
-        });
-        if (response.ok) {
-          rawHtml = await response.text();
-        } else {
-          fetchWarnings.push(`HTTP ${response.status} when fetching URL`);
-        }
-      } catch (err) {
-        // A refused address is reported generically. The submitter can reach
-        // this endpoint after self-registering, so confirming which of their
-        // addresses resolved privately would turn it into a network probe.
-        if (err instanceof SsrfBlockedError) {
-          this.logger.warn(`organizer submission refused: ${err.reason}`);
-          fetchWarnings.push(SSRF_PUBLIC_MESSAGE);
-        } else {
-          fetchWarnings.push(`Failed to fetch URL: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-    }
-
-    // If main page is a listing (many event sub-links, no dates in text), crawl sub-pages
-    let subPageWarning: string | undefined;
-    if (rawHtml && sourceUrl && !isFacebook && !hasScreenshot) {
-      const crawl = await this.parser.crawlListingSubPages(rawHtml, sourceUrl);
-      if (crawl.subTexts.length > 0) {
-        rawText = crawl.subTexts.join("\n\n---\n\n");
-        rawHtml = undefined;
-        if (crawl.totalFound > crawl.fetched) {
-          subPageWarning = `Stranica sadrži ${crawl.totalFound} događaja; obrađeno prvih ${crawl.fetched}.`;
-        }
-      }
+      const page = await fetchSourcePage(this.parser, sourceUrl, { crawlListing: !hasScreenshot, logger: this.logger, logLabel: "organizer submission" });
+      rawHtml = page.rawHtml;
+      if (page.rawText) rawText = page.rawText;
+      fetchWarnings.push(...page.warnings);
     }
 
     const useLlm = Boolean(dto.useLlm || hasScreenshot || isFacebook);
@@ -280,9 +292,6 @@ export class OrganizerService {
 
       if (fetchWarnings.length) {
         result.candidates.forEach((c) => c.warnings.push(...fetchWarnings));
-      }
-      if (subPageWarning) {
-        result.candidates.forEach((c) => c.warnings.push(subPageWarning!));
       }
 
       const { confidence, status } = this.sourceMetaFromResult(result, isFacebook);
@@ -385,7 +394,10 @@ export class OrganizerService {
     });
     // Old computed hints may predate disclosure rules. Never return another
     // organizer's private record ID from historical parser metadata.
-    return sources.map(source => {
+    // AI-first submissions the organizer reviews themself are listed apart
+    // (GET organizer/ai-intake), not as requests waiting for the admin. Filtered
+    // here, not in SQL: a JSON-path NOT would also drop rows without the key.
+    return sources.filter(source => (source.parsedJson as { intake?: { reviewer?: unknown } } | null)?.intake?.reviewer !== "organizer").map(source => {
       const parsed = withoutInlinePoster(source.parsedJson) as { candidates?: Record<string, unknown>[]; _existingEventId?: unknown } | null;
       if (!parsed || typeof parsed !== "object") return source;
       const { _existingEventId: _rootHint, ...safeParsed } = parsed;
@@ -404,15 +416,5 @@ export class OrganizerService {
     // date/time is flagged even when every required field came through.
     const needsReview = forceReview || result.candidates.some(candidateNeedsReview);
     return { confidence, status: needsReview ? "NEEDS_REVIEW" : "PARSED" };
-  }
-
-  private isFacebookUrl(url?: string): boolean {
-    if (!url) return false;
-    try {
-      const hostname = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-      return hostname === "fb.me" || hostname === "facebook.com" || hostname.endsWith(".facebook.com");
-    } catch {
-      return false;
-    }
   }
 }

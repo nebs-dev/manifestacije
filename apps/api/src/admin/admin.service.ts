@@ -14,13 +14,7 @@ import { venueDuplicateGroups } from "./venue-duplicates";
 import { safeHttpUrlOrUndefined } from "../common/safe-url";
 import { safeFetch } from "../common/ssrf";
 
-/**
- * Telemetry after a committed decision. The editor's action has already
- * succeeded, so nothing thrown here may turn it into an error response.
- */
-function afterCommitTelemetry(send: () => void): void {
-  try { send(); } catch { /* advisory */ }
-}
+import { afterCommitTelemetry } from "../observability/after-commit";
 
 /** True only when the host really is our Cloudinary delivery domain. */
 function isOurCloudinary(url: string): boolean {
@@ -673,9 +667,12 @@ export class AdminService {
       // be walked to know that — which Prisma's JSON filters cannot express,
       // hence the raw query. Both candidate shapes are handled: the batch
       // format, and the legacy single-candidate one still in the oldest rows.
+      // An organizer's AI-first submission is the organizer's to review until
+      // they submit its events (ActiveAdminNotification applies the same rule).
       const openCandidates = Prisma.sql`
         es."eventId" IS NULL
         AND es."status" IN ('NEW', 'PARSED', 'NEEDS_REVIEW')
+        AND COALESCE(es."parsedJson"->'intake'->>'reviewer', '') <> 'organizer'
         AND CASE WHEN jsonb_typeof(es."parsedJson"->'candidates') = 'array' THEN
               EXISTS (
                 SELECT 1 FROM jsonb_array_elements(es."parsedJson"->'candidates') c
@@ -1057,7 +1054,7 @@ export class AdminService {
   }
 
   /** Re-reads an organizer poster only from our own Cloudinary storage, never an arbitrary URL. */
-  private async fetchStoredPoster(url?: string): Promise<{ base64: string; mediaType: string } | undefined> {
+  async fetchStoredPoster(url?: string): Promise<{ base64: string; mediaType: string } | undefined> {
     if (!url) return undefined;
     try {
       const parsed = new URL(url);
@@ -1075,10 +1072,11 @@ export class AdminService {
     }
   }
 
-  async createEventFromSource(id: number, candidateIndex = 0, candidateOverride?: CandidateOverrideDto, publish = false, createdByUserId?: number) {
+  /** `organizerId` attributes the event to that organizer (an admin's choice in a batch); the source's own, or the parsed organizer name, otherwise. */
+  async createEventFromSource(id: number, candidateIndex = 0, candidateOverride?: CandidateOverrideDto, publish = false, createdByUserId?: number, organizerId?: number) {
     const result = await this.prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
-      return this.importCandidate(tx, id, candidateIndex, candidateOverride, publish, createdByUserId);
+      return this.importCandidate(tx, id, candidateIndex, candidateOverride, publish, createdByUserId, organizerId);
     }, { timeout: 60000 });
     // External side effects follow commit; retries cannot recreate this candidate.
     if (result.feedback) afterCommitTelemetry(() => sendExtractionFeedback({ ...result.feedback!, ids: { eventSourceId: id, candidateIndex, eventId: result.event.id } }));
@@ -1088,7 +1086,7 @@ export class AdminService {
     return { event: result.event, candidateIndex: result.candidateIndex };
   }
 
-  private async importCandidate(db: Prisma.TransactionClient, id: number, candidateIndex: number, candidateOverride?: CandidateOverrideDto, publish = false, createdByUserId?: number) {
+  private async importCandidate(db: Prisma.TransactionClient, id: number, candidateIndex: number, candidateOverride?: CandidateOverrideDto, publish = false, createdByUserId?: number, organizerOverride?: number) {
     const source = await db.eventSource.findUnique({ where: { id } });
     if (!source?.parsedJson) throw new BadRequestException("Izvor nema obrađene podatke.");
     if (source.eventId || source.status === "LINKED") throw new ConflictException("Izvor je već obrađen.");
@@ -1123,7 +1121,7 @@ export class AdminService {
       : await this.findOrCreateCategory(candidate.category, db);
     if (categoryIds?.[0] && !category) throw new BadRequestException(`Category '${categoryIds[0]}' not found in taxonomy`);
 
-    const organizerId = source.organizerId ?? await this.findOrCreateOrganizerId(candidate.organizerName, db);
+    const organizerId = organizerOverride ?? source.organizerId ?? await this.findOrCreateOrganizerId(candidate.organizerName, db);
     const imageUrl = await this.rehostCandidateImage(candidate.imageUrl);
 
     const event = await this.events.createFromDto(
@@ -1313,8 +1311,9 @@ export class AdminService {
    * `DiscoveredEvent` so the next check does not re-queue it, and the row
    * becomes LINKED only when nothing undecided is left.
    *
-   * There is deliberately no bulk *create*: publishing is the one decision
-   * that must stay one event at a time, in front of an editor.
+   * Bulk *create* is AiIntakeService.submitAdmin: it runs this file's own
+   * single-candidate import once per selected candidate, each in its own
+   * transaction, so the rules above hold for every event in a batch.
    */
   async ignoreCandidates(id: number, candidateIndexes: number[]) {
     const unique = [...new Set(candidateIndexes)].sort((a, b) => a - b);
