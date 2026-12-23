@@ -135,8 +135,10 @@ The user describes a goal, not a procedure. Pick the skill the work calls for:
   which is the same discipline as **Fixing a defect** below
 - new or changed business behaviour → `mattpocock-skills:tdd`
 - the change is finished → local review, then `mattpocock-skills:pr` for the body
-- something reached production, or got past both tests and review →
+- a production incident → `mattpocock-skills:diagnosing-bugs` on the evidence
+  (see **Production incidents** below); once the cause is a proven defect →
   `retro-after-incident`
+- something got past both tests and review → `retro-after-incident`
 
 Do not run any of them on a typo, a version bump, or a one-line doc edit.
 
@@ -149,6 +151,15 @@ security-sensitive: red → green → refactor. Not for config or docs.
 `mattpocock-skills:diagnosing-bugs` is the same discipline as **Fixing a defect** below, which
 stays the authority on *where* a test goes for this repo. No fix is written
 before the cause is proven.
+
+## Production incidents
+
+A Sentry issue, a 5xx or a user's error report: read the evidence yourself —
+Sentry, Railway HTTP logs, Vercel runtime logs — before asking anyone to
+transcribe it. The Sentry token in `~/.config/sentry-read-token` is read-only
+and stays read-only; it is never printed, committed or sent anywhere but
+`de.sentry.io`. The commands and the gotchas of each source are in
+`docs/agents/production-incidents.md`.
 
 ## Fixing a defect
 
