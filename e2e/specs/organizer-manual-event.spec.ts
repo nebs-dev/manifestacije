@@ -45,7 +45,7 @@ test("@smoke @critical an organizer submits a manual event and it waits for revi
   const date = futureDate(28);
   await stubGeocoder(page);
 
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   await expect(page.getByRole("heading", { name: "Novi događaj" })).toBeVisible();
 
   await page.getByPlaceholder("npr. Jazz večer u Galeriji").fill(title);
@@ -83,7 +83,7 @@ test("the form refuses an incomplete schedule instead of saving a broken event",
   const title = unique("E2E bez vremena");
   await stubGeocoder(page);
 
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   await page.getByPlaceholder("npr. Jazz večer u Galeriji").fill(title);
   // A date with no start time: the editor must object rather than invent one.
   await page.locator("#event-form input[type='date']").first().fill(futureDate(14).iso);
@@ -110,7 +110,7 @@ test("the form stays locked while the event is being saved, so no late edit is l
     await route.continue();
   });
 
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   const titleField = page.getByPlaceholder("npr. Jazz večer u Galeriji");
   await titleField.fill(title);
   const date = page.getByLabel("Datum", { exact: true });

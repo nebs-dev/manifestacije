@@ -199,6 +199,8 @@ const server = createServer(async (req, res) => {
       userTextChars: blocks.filter((b) => b?.type === "text").reduce((sum, b) => sum + b.text.length, 0),
       // Never store the image bytes, only how many arrived.
       images: blocks.filter((b) => b?.type === "image").length,
+      // A PDF arrives as a document block; again only the count is kept.
+      documents: blocks.filter((b) => b?.type === "document").length,
       text: blocks
         .filter((b) => b?.type === "text")
         .map((b) => b.text)

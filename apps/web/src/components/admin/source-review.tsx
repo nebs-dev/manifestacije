@@ -130,6 +130,7 @@ export function SourceReview({
             counts={counts}
             sourceId={source.id}
             onBulkDone={() => { setDirty(false); onReparse?.() }}
+            beforeBulk={leaveActive}
           />
         )}
 

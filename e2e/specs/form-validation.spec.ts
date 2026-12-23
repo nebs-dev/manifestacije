@@ -27,7 +27,7 @@ test("@mobile an admin's empty submit marks the missing fields and focuses the f
 });
 
 test("@critical @mobile an organizer's empty submit marks the missing fields inline", async ({ organizerPage: page }) => {
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   const form = page.locator("#event-form");
   await expect(page.getByRole("heading", { name: "Novi događaj" })).toBeVisible();
   // The categories arrive asynchronously; wait so a category error could show.
@@ -44,5 +44,5 @@ test("@critical @mobile an organizer's empty submit marks the missing fields inl
   await expect(form.getByRole("alert").filter({ hasText: "Odaberite barem jednu kategoriju." })).toHaveCount(0);
 
   // Nothing was sent: still on the form, no redirect to the list.
-  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await expect(page).toHaveURL(/\/organizer\/events\/new\/rucno$/);
 });

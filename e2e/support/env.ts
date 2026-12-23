@@ -92,6 +92,9 @@ export const apiServerEnv: Record<string, string> = {
   // when the client is constructed without an explicit baseURL (client.js:68).
   ANTHROPIC_API_KEY: "e2e-stub-key",
   ANTHROPIC_BASE_URL: AI_STUB_URL,
+  // The pool organizers share one day across every spec and project; the
+  // limit itself is proven in apps/api/test/ai-intake.integration.spec.ts.
+  ORGANIZER_AI_DAILY_LIMIT: "1000",
 
   // Email: recorded, never sent.
   EMAIL_PROVIDER: "resend",

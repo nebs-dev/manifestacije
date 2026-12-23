@@ -105,6 +105,12 @@ export class AiStub {
     await this.request.post(`${AI_STUB_URL}/__control`, { data: { mode: "raw", text, stopReason } });
   }
 
+  /** Sizes of the last model call (never its image or PDF bytes). */
+  async lastCall(): Promise<{ images: number; documents: number; text: string } | null> {
+    const response = await this.request.get(`${AI_STUB_URL}/__requests`);
+    return ((await response.json()) as { last: { images: number; documents: number; text: string } | null }).last;
+  }
+
   async callCount(): Promise<number> {
     const response = await this.request.get(`${AI_STUB_URL}/__requests`);
     return ((await response.json()) as { count: number }).count;

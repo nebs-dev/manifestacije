@@ -77,7 +77,7 @@ export default function PravilaPrivatnostiPage() {
 
           <h3>e) Automatska obrada izvora događaja</h3>
           <p>
-            Kada urednik ili organizator pošalje izvor događaja (tekst, poveznicu ili sliku) na
+            Kada urednik ili organizator pošalje izvor događaja (tekst, poveznicu, sliku ili PDF) na
             automatsku obradu, njegov sadržaj šaljemo tvrtki Anthropic (model Claude), koja iz njega
             izdvaja podatke o događaju (naziv, datum, mjesto). Anthropic te podatke obrađuje kao naš
             izvršitelj obrade, prema našim uputama i ugovoru o obradi podataka, i ne koristi ih za
@@ -229,6 +229,7 @@ export default function PravilaPrivatnostiPage() {
             <li>Snimke sesija (uz privolu): do 30 dana.</li>
             <li>Tekst i rezultati automatske obrade u Langfuseu (samo ako je bilježenje sadržaja uključeno, vidi 2.e): naša ih aplikacija briše nakon 7 dana; u sigurnosnim kopijama pružatelja mogu ostati još do 30 dana.</li>
             <li>Tehnički zapisi automatske obrade u Langfuseu (bez poslanog teksta i slika): za njih zasad nije određen rok čuvanja i ne brišu se automatski.</li>
+            <li>Izvori poslani na automatsku obradu (tekst, poveznica, slike i PDF): čuvaju se uz izvor kako bi ga urednik mogao pregledati i kako bi se obrada mogla ponoviti; za njih zasad nije određen rok čuvanja; brišu se kad urednik obriše izvor, a na zahtjev i ranije (kao podaci računa, niže).</li>
             <li>Ostali zapisi radnji i grešaka u alatima za dijagnostiku: do 12 mjeseci.</li>
             <li>Podaci računa organizatora: čuvaju se dok je račun aktivan. Na zahtjev brišemo račun i sve vezane osobne podatke u roku od 30 dana.</li>
             <li>Objavljeni događaji mogu ostati vidljivi kao arhiva kulturnih zbivanja i nakon brisanja računa, ali bez osobnih podataka autora.</li>

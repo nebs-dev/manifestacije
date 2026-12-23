@@ -4,7 +4,7 @@ import { RichTextEditor } from "@/components/rich-text-editor"
 import { PricingSelect } from "@/components/pricing-select"
 
 import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-duplicate-warning"
-import { FormEvent, useEffect, useRef, useState } from "react"
+import { FormEvent, useEffect, useRef, useState, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { trackEvent } from "@/lib/analytics"
@@ -53,6 +53,7 @@ export type EventData = {
 const ID = {
   title: "organizer-title", description: "organizer-description", schedule: "organizer-schedule", venue: "organizer-venue", location: "organizer-location",
   categories: "organizer-category-first", price: "organizer-price", ticketUrl: "organizer-ticket-url", sourceUrl: "organizer-source-url",
+  confirmDate: "organizer-confirm-date",
 } as const
 
 /** Existing API messages that name a field (EventsService / EventRevisionsService). */
@@ -63,19 +64,36 @@ const SERVER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/termin|Neispravan datum|Završetak|Vrijeme završetka/i, `${ID.schedule}-first`],
 ]
 
-function Field({ label, htmlFor, required, error, groupId, children }: {
+/** Where a prefilled value came from, in AI-first review. */
+export type FieldHint = "extracted" | "uncertain" | "missing"
+export type FieldHintKey = "title" | "description" | "schedule" | "venue" | "location" | "categories" | "price" | "ticketUrl"
+
+const HINT_TEXT: Record<FieldHint, string> = { extracted: "Iz izvora", uncertain: "Provjerite", missing: "Nije pronađeno" }
+const HINT_CLASS: Record<FieldHint, string> = {
+  extracted: "bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-200 dark:ring-emerald-900",
+  uncertain: "bg-amber-50 text-amber-900 ring-amber-200 dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-900",
+  missing: "bg-muted text-muted-foreground ring-border",
+}
+
+export function FieldHintBadge({ hint }: { hint?: FieldHint }) {
+  if (!hint) return null
+  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${HINT_CLASS[hint]}`}>{HINT_TEXT[hint]}</span>
+}
+
+function Field({ label, htmlFor, required, error, groupId, hint, children }: {
   label: string
   htmlFor?: string
   required?: boolean
   error?: string
   groupId?: string
+  hint?: FieldHint
   children: React.ReactNode
 }) {
   return (
     <div role={groupId ? "group" : undefined} aria-labelledby={groupId} className="flex flex-col gap-1.5">
       {htmlFor
-        ? <Label htmlFor={htmlFor}>{label}{required && <RequiredMark />}</Label>
-        : <div id={groupId} className="flex items-center gap-2 text-sm leading-none font-medium">{label}{required && <RequiredMark />}</div>}
+        ? <div className="flex flex-wrap items-center gap-2"><Label htmlFor={htmlFor}>{label}{required && <RequiredMark />}</Label><FieldHintBadge hint={hint} /></div>
+        : <div id={groupId} className="flex items-center gap-2 text-sm leading-none font-medium">{label}{required && <RequiredMark />}<FieldHintBadge hint={hint} /></div>}
       {children}
       {error && htmlFor && <FieldError id={errorIdFor(htmlFor)}>{error}</FieldError>}
     </div>
@@ -116,8 +134,25 @@ function LegacyUrlWarning({ value, initial, allowContactLinks = false }: { value
   )
 }
 
-export function OrganizerEventForm({ eventId, initial, published = false }: { eventId?: number; initial?: EventData; published?: boolean }) {
+/**
+ * AI-first review of one extracted event: the same form, prefilled, with where
+ * each value came from, an explicit date confirmation when the date was not
+ * certain, and the submission sent to the intake (so the event stays linked
+ * to its source) instead of the plain create endpoint.
+ */
+export type AiReviewOptions = {
+  prelude?: ReactNode
+  hints?: Partial<Record<FieldHintKey, FieldHint>>
+  categorySlug?: string
+  confirmDate?: boolean
+  submit: (body: Record<string, unknown>) => Promise<{ ok: true; message: string } | { ok: false; message: string }>
+  doneHref: string
+}
+
+export function OrganizerEventForm({ eventId, initial, published = false, ai }: { eventId?: number; initial?: EventData; published?: boolean; ai?: AiReviewOptions }) {
   const router = useRouter()
+  const [dateConfirmed, setDateConfirmed] = useState(!ai?.confirmDate)
+  const initialCategorySlug = useRef(ai?.categorySlug)
   const [categories, setCategories] = useState<Category[]>([])
   const [categoryIds, setCategoryIds] = useState<number[]>(
     initial?.categoryIds?.length ? initial.categoryIds : initial?.categoryId ? [initial.categoryId] : []
@@ -152,7 +187,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   let duplicateInput = null
   try {
     const schedule = scheduleRowsToApi(scheduleRows)
-    if (!eventId) duplicateInput = duplicateCheckInput({ title, venueName, cityName: location?.cityName, address: location?.address, sourceUrl,
+    if (!eventId) duplicateInput = duplicateCheckInput({ title, venueName, cityName: location?.cityName ?? initial?.cityName, address: location?.address ?? initial?.address ?? undefined, sourceUrl,
       ...schedule[0], occurrences: scheduleRows.length > 1 ? schedule : undefined })
   } catch { /* Incomplete schedule. */ }
   const duplicates = useEventDuplicateCheck(duplicateInput, orgFetch, "/api/organizer/duplicates/check")
@@ -160,7 +195,14 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
   useEffect(() => {
     fetch(`${API_URL}/api/public/categories`)
       .then((r) => r.json())
-      .then(setCategories)
+      .then((list: Category[]) => {
+        setCategories(list)
+        // The model's category, when the taxonomy has it; the person can change it.
+        if (initialCategorySlug.current) {
+          const match = list.find((c) => c.slug === initialCategorySlug.current)
+          if (match) setCategoryIds((prev) => (prev.length ? prev : [match.id]))
+        }
+      })
       .catch(() => {})
   }, [])
 
@@ -185,6 +227,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
     const urls = organizerUrlErrors({ ticketUrl, sourceUrl }, initial)
     if (urls.ticketUrl) found[ID.ticketUrl] = urls.ticketUrl
     if (urls.sourceUrl) found[ID.sourceUrl] = urls.sourceUrl
+    if (!dateConfirmed) found[ID.confirmDate] = "Potvrdite da su datum i vrijeme točni."
     return found
   }
 
@@ -211,13 +254,25 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
           sourceUrl,
           imageUrl: image.imageUrl,
         }),
-        cityName: location?.cityName || undefined,
+        // A new event keeps the prefilled place (AI-first) until the person picks another.
+        cityName: location?.cityName || (!eventId ? initial?.cityName : undefined) || undefined,
         categoryId: primaryCategoryId,
         categoryIds: categoryIds.length ? categoryIds : undefined,
         venueName: String(form.get("venueName") || "") || (eventId && initial?.venueName ? "" : undefined),
-        ...(location ? { address: location.address, lat: location.lat || undefined, lng: location.lng || undefined } : {}),
+        ...(location ? { address: location.address, lat: location.lat || undefined, lng: location.lng || undefined }
+          : !eventId && initial?.address ? { address: initial.address, lat: initial.lat ?? undefined, lng: initial.lng ?? undefined } : {}),
       }
       if (!eventId && !await duplicates.beforeSave(body)) return
+      if (ai) {
+        const outcome = await ai.submit(body)
+        if (!outcome.ok) { toast.error("Događaj nije spremljen", { description: outcome.message }); return }
+        markClean()
+        trackEvent({ name: "submit_event_completed", params: { method: "ai", event_count: 1 } })
+        toast.success(outcome.message)
+        await release()
+        router.push(ai.doneHref)
+        return
+      }
       const res = eventId
         ? await orgFetch(`/api/organizer/events/${eventId}`, { method: "PUT", body: JSON.stringify(body) })
         : await orgFetch("/api/organizer/events", { method: "POST", body: JSON.stringify(body) })
@@ -244,12 +299,13 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
     if (dirty && !window.confirm(UNSAVED_CHANGES_MESSAGE)) return
     markClean()
     await release()
-    router.push("/organizer/events")
+    router.push(ai?.doneHref ?? "/organizer/events")
   }
 
   return (
     <form id="event-form" noValidate onInputCapture={duplicates.cancelPending} onChangeCapture={duplicates.cancelPending} onSubmit={submit} className="group/organizer-form flex flex-col gap-6 [&_:is(input,textarea,select,button,a,[contenteditable=true])]:scroll-mb-24">
       <FormErrorSummary errors={errors} />
+      {ai?.prelude}
       {duplicates.warning}
       <p className="-mb-2 text-xs text-muted-foreground"><span aria-hidden className="text-destructive">*</span> označava obavezno polje.</p>
       {/* Locked from submit until the server answers: a change made during a
@@ -281,10 +337,10 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
           <CardDescription>{published ? "Izmjene se šalju na pregled. Trenutačno objavljena verzija ostaje vidljiva do odobrenja." : "Podaci su usklađeni s admin unosom."}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <Field label="Naziv događaja" htmlFor={ID.title} required error={errors[ID.title]}>
+          <Field label="Naziv događaja" htmlFor={ID.title} required error={errors[ID.title]} hint={ai?.hints?.title}>
             <Input id={ID.title} name="title" value={title} onChange={e => { clear(ID.title); setTitle(e.target.value) }} placeholder="npr. Jazz večer u Galeriji" aria-required="true" {...A(ID.title)} />
           </Field>
-          <Field label="Opis" htmlFor={ID.description} required={descriptionRequired} error={errors[ID.description]}>
+          <Field label="Opis" htmlFor={ID.description} required={descriptionRequired} error={errors[ID.description]} hint={ai?.hints?.description}>
             <RichTextEditor id={ID.description} name="description" value={description} onChange={(value) => { clear(ID.description); setDescription(value) }} rows={5} placeholder="Opišite događaj…"
               required={descriptionRequired} invalid={Boolean(errors[ID.description])} describedBy={errors[ID.description] ? errorIdFor(ID.description) : undefined} />
           </Field>
@@ -295,23 +351,33 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
         <CardHeader><CardTitle>Vrijeme i lokacija</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <Field label="Raspored" groupId="organizer-schedule-label">
+            <Field label="Raspored" groupId="organizer-schedule-label" hint={ai?.hints?.schedule}>
               <EventScheduleEditor idPrefix={ID.schedule} errors={errors} rows={scheduleRows} onChange={(rows) => { clear(...Object.keys(errors).filter((id) => id.startsWith(ID.schedule))); setScheduleRows(rows) }} />
             </Field>
+            {ai?.confirmDate && (
+              <div className="mt-3 flex flex-col gap-1">
+                <label className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950">
+                  <input id={ID.confirmDate} type="checkbox" checked={dateConfirmed} onChange={(e) => { clear(ID.confirmDate); setDateConfirmed(e.target.checked) }}
+                    className="mt-0.5 size-4 accent-primary" {...A(ID.confirmDate)} />
+                  <span>Provjerio/la sam datum i vrijeme. Izvor ih ne navodi jasno{ai.hints?.schedule === "missing" ? " ili ih nismo pronašli" : ""}, pa ih potvrdite ili ispravite.</span>
+                </label>
+                {errors[ID.confirmDate] && <FieldError id={errorIdFor(ID.confirmDate)}>{errors[ID.confirmDate]}</FieldError>}
+              </div>
+            )}
           </div>
-          <Field label="Naziv mjesta / dvorane" htmlFor={ID.venue}>
+          <Field label="Naziv mjesta / dvorane" htmlFor={ID.venue} hint={ai?.hints?.venue}>
             <Input id={ID.venue} name="venueName" value={venueName} onChange={e => setVenueName(e.target.value)} placeholder="npr. Galerija Waldinger" />
           </Field>
           <div className="sm:col-span-2">
-            <Field label="Precizna lokacija" htmlFor={ID.location}>
+            <Field label="Precizna lokacija" htmlFor={ID.location} hint={ai?.hints?.location}>
               <LocationAutocomplete
                 id={ID.location}
                 value={location}
                 onChange={setLocation}
                 placeholder="Pretraži adresu ili naziv mjesta…"
               />
-              {!location && savedAddress && (
-                <p className="mt-1 text-xs text-muted-foreground">Trenutno: {savedAddress}</p>
+              {!location && (savedAddress || (!eventId && initial?.cityName)) && (
+                <p className="mt-1 text-xs text-muted-foreground">Trenutno: {[savedAddress, !eventId ? initial?.cityName : undefined].filter(Boolean).join(", ")}</p>
               )}
             </Field>
           </div>
@@ -320,7 +386,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
 
       <Card>
         <CardHeader>
-          <CardTitle id="organizer-categories-label">Kategorije{categoryRequired && <RequiredMark />}</CardTitle>
+          <CardTitle id="organizer-categories-label" className="flex items-center gap-2">Kategorije{categoryRequired && <RequiredMark />}<FieldHintBadge hint={ai?.hints?.categories} /></CardTitle>
           <CardDescription>Odaberite jednu ili više.</CardDescription>
         </CardHeader>
         <CardContent>
@@ -353,13 +419,13 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
       <Card>
         <CardHeader><CardTitle>Ulaznice i cijena</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <Field label="Način naplate" htmlFor="organizer-pricing">
+          <Field label="Način naplate" htmlFor="organizer-pricing" hint={ai?.hints?.price}>
             <PricingSelect id="organizer-pricing" value={isFree} onChange={setIsFree} priceInputId={ID.price} />
           </Field>
           <Field label="Cijena (tekst, neobavezno)" htmlFor={ID.price}>
             <ClearableInput id={ID.price} name="priceText" value={priceText} onChange={setPriceText} placeholder="npr. 10 EUR" clearLabel="Obriši cijenu" />
           </Field>
-          <Field label="Link za ulaznice" htmlFor={ID.ticketUrl} error={errors[ID.ticketUrl]}>
+          <Field label="Link za ulaznice" htmlFor={ID.ticketUrl} error={errors[ID.ticketUrl]} hint={ai?.hints?.ticketUrl}>
             <ClearableInput id={ID.ticketUrl} name="ticketUrl" value={ticketUrl} onChange={(v) => { clear(ID.ticketUrl); setTicketUrl(v) }} placeholder="https://…" inputMode="url" clearLabel="Obriši poveznicu za ulaznice"
               invalid={Boolean(errors[ID.ticketUrl])} describedBy={errors[ID.ticketUrl] ? errorIdFor(ID.ticketUrl) : undefined} />
             <LegacyUrlWarning value={ticketUrl} initial={initial?.ticketUrl} allowContactLinks />
@@ -378,7 +444,7 @@ export function OrganizerEventForm({ eventId, initial, published = false }: { ev
           field or above the on-screen keyboard. */}
       <div role="group" aria-label="Radnje obrasca" className="sticky bottom-0 z-10 -mx-1 flex gap-3 border-t border-border bg-background/95 px-1 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 pointer-coarse:group-has-[:is(input:not([type=checkbox]),textarea,[contenteditable=true]):focus]/organizer-form:static">
         <Button type="submit" disabled={loading}>
-          {loading ? "Slanje…" : eventId ? "Spremi promjene" : "Pošalji na pregled"}
+          {loading ? "Slanje…" : eventId ? "Spremi promjene" : ai ? "Pošalji događaj" : "Pošalji na pregled"}
         </Button>
         <Button type="button" variant="outline" onClick={cancel}>
           Odustani

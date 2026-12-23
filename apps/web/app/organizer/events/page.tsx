@@ -6,9 +6,10 @@ import Link from "next/link"
 import { toast } from "sonner"
 import { useOrganizerAuth } from "@/hooks/use-organizer-auth"
 import { orgFetch, type OrgEvent, type OrgSource } from "@/lib/organizer/api"
+import { openOrganizerIntakes, type OpenIntake } from "@/lib/ai-intake/api"
 import { Button } from "@/components/ui/button"
 import { DeleteButton } from "@/components/admin/states"
-import { CalendarPlus, Link2, Clock, CheckCircle2, AlertCircle, ChevronRight } from "lucide-react"
+import { CalendarPlus, Link2, Clock, CheckCircle2, AlertCircle, ChevronRight, Loader2, Sparkles } from "lucide-react"
 
 const STATUS_LABEL: Record<string, string> = {
   PENDING_REVIEW: "Na pregledu",
@@ -49,6 +50,7 @@ export default function OrganizerEventsPage() {
   const { loading: authLoading } = useOrganizerAuth()
   const [events, setEvents] = useState<OrgEvent[]>([])
   const [sources, setSources] = useState<OrgSource[]>([])
+  const [intakes, setIntakes] = useState<OpenIntake[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -59,8 +61,9 @@ export default function OrganizerEventsPage() {
         if (!r.ok) { console.error("sources fetch failed", r.status, await r.text()); return [] }
         return r.json()
       }),
+      openOrganizerIntakes(),
     ])
-      .then(([evs, srcs]) => { setEvents(evs); setSources(srcs) })
+      .then(([evs, srcs, open]) => { setEvents(evs); setSources(srcs); setIntakes(open) })
       .catch((err) => console.error("organizer page fetch error", err))
       .finally(() => setLoading(false))
   }, [authLoading])
@@ -91,6 +94,26 @@ export default function OrganizerEventsPage() {
           </Link>
         </div>
       </div>
+
+      {intakes.length > 0 && (
+        <section aria-labelledby="open-intakes" className="flex flex-col gap-2">
+          <h2 id="open-intakes" className="flex items-center gap-2 font-heading text-lg font-semibold"><Sparkles className="size-4 text-primary" aria-hidden />Čeka vaš pregled</h2>
+          {intakes.map((intake) => (
+            <Link key={intake.id} href={`/organizer/events/new/ai/${intake.id}`}
+              className="flex items-center justify-between gap-4 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 transition-colors hover:bg-primary/10">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{intake.title}</p>
+                <p className="text-sm text-muted-foreground">
+                  {new Date(intake.createdAt).toLocaleDateString("hr")} · {intake.processing ? "u obradi" : intake.failed ? "obrada nije uspjela" : `${intake.open} od ${intake.candidates} za pregled`}
+                </p>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-primary">
+                {intake.processing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}{intake.failed ? "Nastavi" : "Pregledaj"}<ChevronRight className="size-4" aria-hidden />
+              </span>
+            </Link>
+          ))}
+        </section>
+      )}
 
       {events.length === 0 ? (
         <div className="rounded-xl border border-border bg-card p-10 text-center text-muted-foreground">
