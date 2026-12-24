@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { ContentQualityService } from "../src/content-quality/content-quality.service";
+import { DuplicatesService } from "../src/duplicates/duplicates.service";
 
 // Opt-in PostgreSQL tests. Never fall back to the application's DATABASE_URL.
 const databaseUrl = process.env.REVISION_TEST_DATABASE_URL;
@@ -31,6 +32,8 @@ integration("duplicate decisions from the content-quality screen, in PostgreSQL"
     },
   };
   const service = new ContentQualityService(prisma as never, admin as never);
+  // The duplicate queue (/admin/duplicates) decides the same pairs by row id.
+  const queue = new DuplicatesService(prisma as never);
   let a: number, b: number, c: number;
 
   beforeAll(() => prisma.$connect());
@@ -93,5 +96,30 @@ integration("duplicate decisions from the content-quality screen, in PostgreSQL"
     await prisma.event.update({ where: { id: b }, data: { status: "PUBLISHED" } });
     await expect(service.archiveDuplicate({ keepId: a, archiveId: b }, 1)).resolves.toMatchObject({ status: "MERGED", archivedId: b });
     expect(await statusOf(b)).toBe("ARCHIVED");
+  });
+
+  it("a decision from the duplicate queue waits for an archive under way and never overwrites it", async () => {
+    const row = await prisma.eventDuplicateCandidate.create({ data: { eventAId: Math.min(a, b), eventBId: Math.max(a, b), score: 0.9, reason: "QA" } });
+    hold = gate();
+    const archiving = service.archiveDuplicate({ keepId: a, archiveId: b }, 1);
+    await entered.opened;
+    let settled = false;
+    const dismissing = queue.dismiss(row.id).then(() => "dismissed", (error: Error) => error.message).finally(() => { settled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(settled).toBe(false);
+    hold.open();
+    await archiving;
+    expect(await dismissing).toMatch(/već/);
+    expect(await pairStatus(a, b)).toBe("MERGED");
+    expect(await statusOf(b)).toBe("ARCHIVED");
+  });
+
+  it("the duplicate queue does not overrule a pair already judged on the content-quality screen", async () => {
+    await service.dismissPair(a, c);
+    const row = await prisma.eventDuplicateCandidate.findUniqueOrThrow({ where: { eventAId_eventBId: { eventAId: Math.min(a, c), eventBId: Math.max(a, c) } } });
+    await expect(queue.merge(row.id)).rejects.toThrow(/već/);
+    expect(await pairStatus(a, c)).toBe("DISMISSED");
+    // Repeating the same decision is harmless.
+    await expect(queue.dismiss(row.id)).resolves.toMatchObject({ status: "DISMISSED" });
   });
 });

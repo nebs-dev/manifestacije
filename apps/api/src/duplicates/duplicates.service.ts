@@ -1,5 +1,7 @@
 import { DuplicateInput, duplicateSlots, matchDuplicate, publicDuplicate, titleSimilarity } from "./duplicate-matching";
-import { Injectable } from "@nestjs/common";
+import { ConflictException, Injectable } from "@nestjs/common";
+import { DuplicateStatus } from "@prisma/client";
+import { lockDuplicateDecision } from "./decision-lock";
 import { PrismaService } from "../prisma/prisma.service";
 
 @Injectable()
@@ -59,11 +61,31 @@ export class DuplicatesService {
   }
 
   merge(id: number) {
-    return this.prisma.eventDuplicateCandidate.update({ where: { id }, data: { status: "MERGED" } });
+    return this.decide(id, DuplicateStatus.MERGED);
   }
 
   dismiss(id: number) {
-    return this.prisma.eventDuplicateCandidate.update({ where: { id }, data: { status: "DISMISSED" } });
+    return this.decide(id, DuplicateStatus.DISMISSED);
+  }
+
+  /**
+   * A queue decision, under the same per-event locks as the content-quality
+   * screen: it waits for a decision under way, and a pair already decided the
+   * other way is refused, never silently overruled. Repeating it is harmless.
+   */
+  private decide(id: number, status: DuplicateStatus) {
+    return this.prisma.$transaction(async (tx) => {
+      const row = await tx.eventDuplicateCandidate.findUniqueOrThrow({ where: { id }, select: { eventAId: true, eventBId: true } });
+      await lockDuplicateDecision(tx, row.eventAId, row.eventBId);
+      const current = await tx.eventDuplicateCandidate.findUniqueOrThrow({ where: { id } });
+      if (current.status === status) return current;
+      if (current.status !== DuplicateStatus.OPEN) {
+        throw new ConflictException(current.status === DuplicateStatus.MERGED
+          ? "Ovaj par je već riješen kao duplikat (jedan je događaj arhiviran). Osvježite stranicu."
+          : "Ovaj par je već označen kao „nisu duplikati”. Osvježite stranicu.");
+      }
+      return tx.eventDuplicateCandidate.update({ where: { id }, data: { status } });
+    });
   }
 
   titleSimilarity(a: string, b: string) { return titleSimilarity(a, b); }

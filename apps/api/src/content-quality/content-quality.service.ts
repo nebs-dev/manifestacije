@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { lockDuplicateDecision } from "../duplicates/decision-lock";
 import { DuplicateStatus, EventStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AdminService } from "../admin/admin.service";
@@ -130,8 +131,8 @@ export class ContentQualityService {
   }
 
   /** One lock per event, taken in id order, so decisions on pairs that share an event never interleave. */
-  private async lockEvents(tx: Prisma.TransactionClient, low: number, high: number) {
-    for (const id of [low, high]) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`content-quality:event:${id}`}, 0))`;
+  private lockEvents(tx: Prisma.TransactionClient, low: number, high: number) {
+    return lockDuplicateDecision(tx, low, high);
   }
 
   private decision(tx: Prisma.TransactionClient, low: number, high: number) {

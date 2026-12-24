@@ -179,16 +179,26 @@ export function ContentQualityView({ report }: { report: ContentQualityReport })
     () => filterDuplicates(openPairs, filter),
     [openPairs, filter],
   )
-  const events = useMemo(() => filterEvents(report.events, filter), [report.events, filter])
+  // An archived event leaves the notes list and every count too, as it would on a fresh report.
+  const liveEvents = useMemo(() => report.events.filter((event) => !archived.has(event.id)), [report.events, archived])
+  const counts = useMemo(() => {
+    const next = { ...report.counts }
+    for (const event of report.events) {
+      if (!archived.has(event.id)) continue
+      for (const issue of event.issues) next[issue.code] = Math.max(0, (next[issue.code] ?? 0) - 1)
+    }
+    return next
+  }, [report.counts, report.events, archived])
+  const events = useMemo(() => filterEvents(liveEvents, filter), [liveEvents, filter])
 
-  const groupCount = (group: IssueGroup) => report.events.filter((event) => event.issues.some((issue) => issue.group === group)).length
-  const codes = Object.keys(ISSUE_LABELS).filter((code) => (report.counts[code] ?? 0) > 0)
+  const groupCount = (group: IssueGroup) => liveEvents.filter((event) => event.issues.some((issue) => issue.group === group)).length
+  const codes = Object.keys(ISSUE_LABELS).filter((code) => (counts[code] ?? 0) > 0)
   const openDuplicates = openPairs.length
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        {report.total} nadolazećih objavljenih ili poslanih događaja, {report.events.length} s nekom napomenom. Samo za pregled:
+        {Math.max(0, report.total - archived.size)} nadolazećih objavljenih ili poslanih događaja, {liveEvents.length} s nekom napomenom. Samo za pregled:
         ništa se ne mijenja automatski, a nedostatak neobaveznog podatka ne sprječava objavu.
         {report.truncated ? " Prikazano je prvih 1000 događaja." : ""}
       </p>
@@ -208,7 +218,7 @@ export function ContentQualityView({ report }: { report: ContentQualityReport })
         <div className="flex flex-wrap gap-2">
           {codes.map((code) => (
             <FilterChip key={code} active={filter.view === `code:${code}`} onClick={() => set({ view: `code:${code}` })}>
-              {ISSUE_LABELS[code]} ({report.counts[code]})
+              {ISSUE_LABELS[code]} ({counts[code]})
             </FilterChip>
           ))}
         </div>
