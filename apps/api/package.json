@@ -17,7 +17,8 @@
     "locations:repair": "tsx src/scripts/repair-event-locations.ts",
     "urls:audit": "tsx src/scripts/audit-unsafe-urls.ts",
     "discovery:consolidate": "tsx src/scripts/discovery-consolidation.ts",
-    "eval:extraction": "tsx src/scripts/extraction-eval.ts"
+    "eval:extraction": "tsx src/scripts/extraction-eval.ts",
+    "eval:intake": "tsx src/scripts/intake-eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.109.0",
