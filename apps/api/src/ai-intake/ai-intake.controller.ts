@@ -8,7 +8,7 @@ import { requireOrganizerId } from "../organizers/organizer.controller";
 import { TrackWorkflow } from "../observability/workflow-events";
 import { adminChannel, organizerChannel } from "../observability/workflow-descriptions";
 import { AiIntakeService, IntakeActor } from "./ai-intake.service";
-import { AdminIntakeSubmitDto, IgnoreIntakeCandidatesDto, OrganizerIntakeSubmitDto, StartIntakeDto } from "./ai-intake.dto";
+import { AdminIntakeSubmitDto, IgnoreIntakeCandidatesDto, LinkManualEventDto, OrganizerIntakeSubmitDto, SharedFieldsDto, StartIntakeDto } from "./ai-intake.dto";
 import { PDF_LIMITS } from "./pdf-document";
 
 /**
@@ -77,6 +77,12 @@ export class OrganizerAiIntakeController {
     return this.intake.recordManualFallback(this.actor(user), id, typeof body?.reason === "string" ? body.reason : "other");
   }
 
+  @Post(":id/manual-event")
+  @TrackWorkflow("ai_intake_manual_event_linked", { describe: organizerChannel })
+  linkManualEvent(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: LinkManualEventDto) {
+    return this.intake.linkManualEvent(this.actor(user), id, dto.eventId);
+  }
+
   @Get(":id/document")
   @Header("Cache-Control", "private, no-store")
   @Header("X-Content-Type-Options", "nosniff")
@@ -89,6 +95,12 @@ export class OrganizerAiIntakeController {
   @Header("X-Content-Type-Options", "nosniff")
   async image(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Param("n", ParseIntPipe) n: number) {
     return fileResponse(await this.intake.inlineImage(this.actor(user), id, n), `izvor-${id}-${n}`);
+  }
+
+  @Post(":id/images/:n/keep")
+  @TrackWorkflow("ai_intake_image_keep_requested", { describe: organizerChannel })
+  keepImage(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Param("n", ParseIntPipe) n: number) {
+    return this.intake.keepImage(this.actor(user), id, n);
   }
 }
 
@@ -122,6 +134,25 @@ export class AdminAiIntakeController {
   async document(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number) {
     return fileResponse(await this.intake.documentFile(this.actor(user), id), `izvor-${id}.pdf`);
   }
+
+  @Get(":id/images/:n")
+  @Header("Cache-Control", "private, no-store")
+  @Header("X-Content-Type-Options", "nosniff")
+  async image(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Param("n", ParseIntPipe) n: number) {
+    return fileResponse(await this.intake.inlineImage(this.actor(user), id, n), `izvor-${id}-${n}`);
+  }
+
+  @Post(":id/images/:n/keep")
+  @TrackWorkflow("ai_intake_image_keep_requested", { describe: adminChannel })
+  keepImage(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Param("n", ParseIntPipe) n: number) {
+    return this.intake.keepImage(this.actor(user), id, n);
+  }
+
+  @Post(":id/manual-event")
+  @TrackWorkflow("ai_intake_manual_event_linked", { describe: adminChannel })
+  linkManualEvent(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: LinkManualEventDto) {
+    return this.intake.linkManualEvent(this.actor(user), id, dto.eventId);
+  }
 }
 
 /**
@@ -138,5 +169,11 @@ export class AdminSourceBatchController {
   @TrackWorkflow("source_batch_created", { describe: (req) => ({ ...adminChannel(), items: Array.isArray(req.body?.items) ? req.body.items.length : undefined, publish: req.body?.publish === true }) })
   createEvents(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: AdminIntakeSubmitDto) {
     return this.intake.submitAdmin(user.id, id, dto);
+  }
+
+  @Post(":id/shared-fields")
+  @TrackWorkflow("source_shared_fields_requested", { describe: (req) => ({ ...adminChannel(), selected: Array.isArray(req.body?.candidateIndexes) ? req.body.candidateIndexes.length : undefined, overwrite: req.body?.overwrite === true }) })
+  sharedFields(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: SharedFieldsDto) {
+    return this.intake.applySharedFields(user.id, id, dto);
   }
 }

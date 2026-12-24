@@ -51,6 +51,8 @@ export interface EventSource {
   organizerName: string | null
   organizerEmail: string | null
   firstCandidateTitle?: string
+  /** Sent through AI-first creation: what was sent is kept for the manual form. */
+  fromIntake?: boolean
 }
 
 export interface ParsedCandidate {

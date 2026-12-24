@@ -501,6 +501,8 @@ integration("EventRevision PostgreSQL workflow", () => {
 
   it("exercises authenticated organizer-to-admin HTTP approval with the real database and validation pipe", async () => {
     const before = await (await request("/api/public/events/qa-objavljeni-koncert")).json();
+    // Status and publication time are not part of the public contract; they are read from the row.
+    const stored = await prisma.event.findUniqueOrThrow({ where: { id: eventId }, select: { status: true, publishedAt: true } });
     const response = await request(`/api/organizer/events/${eventId}`, userId, "PUT", { title: "HTTP prijedlog", slug: "hijack", status: "DRAFT", endsAt: null });
     expect(response.status).toBe(200);
     const saved = await response.json();
@@ -516,7 +518,11 @@ integration("EventRevision PostgreSQL workflow", () => {
     const decision = await request(`/api/admin/event-revisions/${saved.revision.id}/approve`, adminId, "POST", { version: detail.version });
     expect(decision.status).toBe(201);
     const after = await (await request("/api/public/events/qa-objavljeni-koncert")).json();
-    expect(after).toMatchObject({ id: eventId, slug: before.slug, title: "HTTP prijedlog", endsAt: null, status: "PUBLISHED", publishedAt: before.publishedAt });
+    expect(after).toMatchObject({ id: eventId, slug: before.slug, title: "HTTP prijedlog", endsAt: null });
+    // The public response carries no internal or personal field (it once did).
+    for (const field of ["status", "publishedAt", "createdByUserId", "publishedByUserId", "sourceType", "organizerId"]) expect(after).not.toHaveProperty(field);
+    if (after.organizer) for (const field of ["email", "phone", "contactEmail", "contactPhone", "userId"]) expect(after.organizer).not.toHaveProperty(field);
+    expect(await prisma.event.findUniqueOrThrow({ where: { id: eventId }, select: { status: true, publishedAt: true } })).toEqual({ status: "PUBLISHED", publishedAt: stored.publishedAt });
     expect((await request(`/api/admin/event-revisions/${saved.revision.id}/approve`, adminId, "POST", { version: detail.version })).status).toBe(409);
   });
 

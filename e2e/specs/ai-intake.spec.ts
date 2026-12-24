@@ -2,7 +2,7 @@ import { expect, test, unique } from "../support/fixtures";
 import { wellFormedCandidate } from "../support/ai-stub";
 import { futureDate, type FixtureDate } from "../support/dates";
 import { createPublishedEvent } from "../support/factory";
-import { confirmDuplicateIfOffered } from "../support/flows";
+import { confirmDuplicateIfOffered, pickLocation, stubGeocoder } from "../support/flows";
 import { makePdf } from "../support/make-pdf";
 
 /**
@@ -44,7 +44,7 @@ test("@smoke @critical @mobile an organizer pastes text, checks the prefilled fo
   expect(await ai.callCount()).toBe(1);
 });
 
-test("@critical a PDF programme becomes a batch: a probable duplicate stays out, shared fields go to the selected, a removed one fails alone", async ({ organizerPage: page, organizerApi, adminApi, ai }) => {
+test("@critical a PDF programme becomes a batch: a probable duplicate stays out, shared fields go to the selected without silently replacing their own values, a removed one fails alone", async ({ organizerPage: page, organizerApi, adminApi, ai }) => {
   const run = unique("E2E program");
   const dates: [FixtureDate, FixtureDate, FixtureDate] = [futureDate(40), futureDate(41), futureDate(42)];
   const titles: [string, string, string] = [`${run} prva`, `${run} druga`, `${run} treca`];
@@ -73,6 +73,10 @@ test("@critical a PDF programme becomes a batch: a probable duplicate stays out,
   await page.getByLabel("Cijena", { exact: true }).first().fill("5 EUR");
   await page.getByLabel("Način naplate").first().selectOption("PAID");
   await page.getByRole("button", { name: "Primijeni na odabrane (2)" }).click();
+  // The model said "free"; a shared value never silently replaces a different
+  // one. The person sees which kept their own value and replaces it on purpose.
+  await expect(page.getByText("Nije promijenjeno jer već imaju drugačiju vrijednost")).toBeVisible();
+  await page.getByRole("button", { name: "Zamijeni i kod njih (2)" }).click();
 
   // Meanwhile the second one is removed from another device.
   expect((await organizerApi.post(`/api/organizer/ai-intake/${id}/ignore`, { data: { candidateIndexes: [1] } })).ok()).toBe(true);
@@ -106,7 +110,7 @@ test("@critical a scanned PDF is sent to the model as the document itself", asyn
   await expect(page.getByRole("button", { name: /PDF, 2 stranica/ })).toBeVisible();
 });
 
-test("@critical @mobile when the model is down the organizer keeps what they sent and fills the form by hand", async ({ organizerPage: page, organizerApi, ai }) => {
+test("@critical @mobile when the model is down the organizer keeps what they sent and fills the form by hand", async ({ organizerPage: page, organizerApi, adminApi, ai }) => {
   const marker = unique("E2E pad modela");
   await ai.willFail(503);
   await page.goto("/organizer/events/new");
@@ -120,9 +124,28 @@ test("@critical @mobile when the model is down the organizer keeps what they sen
   const open = (await (await organizerApi.get("/api/organizer/ai-intake")).json()) as IntakeRow[];
   expect(open.some((row) => row.failed)).toBe(true);
 
+  const sourceId = Number(page.url().match(/ai\/(\d+)$/)?.[1]);
   await page.getByRole("button", { name: "Ispuni ručno" }).click();
   await expect(page.locator("#organizer-description")).toHaveValue(new RegExp(marker));
   await expect(page.getByLabel(/Naziv događaja/)).toHaveValue("");
+
+  // Completed by hand, the event is linked to what was sent: the source counts as a finished submission.
+  await stubGeocoder(page);
+  await page.getByLabel(/Naziv događaja/).fill(marker);
+  await page.locator("#event-form input[type='date']").first().fill(futureDate(29).iso);
+  await page.locator("#event-form input[type='time']").first().fill("19:00");
+  await page.locator("#event-form input[type='time']").nth(1).fill("21:00");
+  await page.getByPlaceholder("npr. Galerija Waldinger").fill("Galerija Waldinger");
+  await pickLocation(page, "Trg Ante Starčevića", /Trg Ante Starčevića 1/);
+  await page.getByRole("checkbox", { name: "Glazba" }).check();
+  await page.getByRole("button", { name: "Pošalji na pregled" }).click();
+  await confirmDuplicateIfOffered(page);
+  await expect(page).toHaveURL(/\/organizer\/events$/);
+  const events = (await (await organizerApi.get("/api/organizer/events")).json()) as (OrgEvent & { id: number })[];
+  const created = events.find((event) => event.title === marker);
+  expect(created?.status).toBe("PENDING_REVIEW");
+  const source = (await (await adminApi.get(`/api/admin/event-sources/${sourceId}`)).json()) as { eventId: number | null };
+  expect(source.eventId).toBe(created?.id);
 });
 
 test("@critical an admin creates several events from one source as drafts for an organizer", async ({ adminPage: page, adminApi, ai }) => {

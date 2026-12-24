@@ -7,27 +7,24 @@ import { confirmDuplicateIfOffered } from "../support/flows";
 /**
  * A reply that parses but is not whole must reach the editor as a warning on
  * the candidate, on the screen where the event is confirmed, before
- * "Kreiraj događaj" is pressed. Pasted text through the real admin form, the
+ * "Kreiraj događaj" is pressed. Pasted text through the real admin intake, the
  * real API build and the real review screen; only the model is stubbed.
  */
 
 async function pasteAndOpenSource(page: Page, text: string) {
   await page.goto("/admin/sources");
-  const form = page.locator("#admin-source-screenshot-form");
-  const textField = form.getByLabel(/^Tekst/);
+  await page.getByRole("button", { name: "+ Zalijepi tekst" }).click();
+  const textField = page.getByLabel("Tekst objave ili programa");
   await textField.fill(text);
-  await form.getByLabel("AI parser (Claude)").check();
   // What the form holds when it is sent. A WebKit run once timed out waiting
-  // for this request with no request in the API log; checking both here
-  // makes a repeat name the step that lost the input.
+  // for this request with no request in the API log; checking it here makes a
+  // repeat name the step that lost the input.
   await expect(textField).toHaveValue(text);
-  await expect(form.getByLabel("AI parser (Claude)")).toBeChecked();
-  const response = page.waitForResponse((res) => res.url().endsWith("/api/admin/event-sources/manual-email"));
-  await form.getByRole("button", { name: "Kreiraj izvor" }).click();
-  const created = await response;
-  expect(created.status()).toBe(201);
-  const { id } = (await created.json()) as { id: number };
-  await page.goto(`/admin/sources/${id}`);
+  const response = page.waitForResponse((res) => res.url().endsWith("/api/admin/ai-intake") && res.request().method() === "POST");
+  await page.getByRole("button", { name: "Izvuci podatke" }).click();
+  expect((await response).status()).toBe(201);
+  // Stored first, read in the background; the progress page moves on to the review when it is done.
+  await expect(page).toHaveURL(/\/admin\/sources\/\d+$/);
 }
 
 test("@critical a title cut at an unescaped quote is flagged on the candidate before it is confirmed", async ({ adminPage: page, ai }) => {

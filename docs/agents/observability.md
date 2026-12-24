@@ -171,8 +171,12 @@ The server events (`apps/api/src/observability/workflow-events.ts`, plus
 `event_published` and others: `grep -rn '@TrackWorkflow(' apps/api/src`.
 AI-first creation (`apps/api/src/ai-intake/ai-intake.service.ts`) adds
 `ai_intake_started`, `ai_intake_processed`, `ai_intake_submitted`,
-`ai_intake_manual_fallback`, `ai_intake_retried`, `ai_intake_candidates_removed`
-and `ai_intake_limit_reached` (counts and codes only, no content). Its model
+`ai_intake_manual_fallback`, `ai_intake_retried`, `ai_intake_candidates_removed`,
+`ai_intake_image_kept`, `source_shared_fields_applied` and
+`ai_intake_limit_reached` (counts and codes only, no content); the controller's
+`@TrackWorkflow` adds the matching `*_requested` events. The source cleanup
+(`apps/api/src/source-cleanup/`) sends `source_cleanup_run` with counts only
+and records each pass in `SourceCleanupRun`. Its model
 calls are Langfuse traces named `organizer.ai_intake` / `admin.ai_intake`. Each
 processing is also a row in `AiIntakeRun` (status, error code, duration, model
 calls, cost), which is what the per-organizer daily limit counts.

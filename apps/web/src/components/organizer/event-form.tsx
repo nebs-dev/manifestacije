@@ -20,6 +20,8 @@ import { FormErrorSummary } from "@/components/ui/form-error-summary"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { LocationAutocomplete, type LocationValue } from "@/components/ui/location-autocomplete"
 import { EventImagePicker, type EventImageValue } from "@/components/admin/event-image-picker"
+import { SourceImageChoices, type IntakeSource } from "@/components/ai-intake/source-image-choices"
+import { linkIntakeEvent } from "@/lib/ai-intake/api"
 import { EventScheduleEditor, resolveFirstScheduleError, scheduleRowsFromEvent, scheduleRowsToApi, validateScheduleRows, type ScheduleRow } from "@/components/event-schedule-editor"
 import { errorIdFor, fieldA11y, saveFailure, useFieldErrors } from "@/lib/form-validation"
 import { UNSAVED_CHANGES_MESSAGE, useDirtyTracker, useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard"
@@ -149,7 +151,8 @@ export type AiReviewOptions = {
   doneHref: string
 }
 
-export function OrganizerEventForm({ eventId, initial, published = false, ai }: { eventId?: number; initial?: EventData; published?: boolean; ai?: AiReviewOptions }) {
+/** `source`: what the person sent to AI-first creation, when they complete the event by hand after it. */
+export function OrganizerEventForm({ eventId, initial, published = false, ai, source }: { eventId?: number; initial?: EventData; published?: boolean; ai?: AiReviewOptions; source?: IntakeSource }) {
   const router = useRouter()
   const [dateConfirmed, setDateConfirmed] = useState(!ai?.confirmDate)
   const initialCategorySlug = useRef(ai?.categorySlug)
@@ -282,6 +285,10 @@ export function OrganizerEventForm({ eventId, initial, published = false, ai }: 
         else toast.error("Greška", { description: failure.text })
         return
       }
+      if (!eventId && source) {
+        const created = (await res.json().catch(() => null)) as { id?: number } | null
+        if (created?.id) await linkIntakeEvent(source.channel, source.view.id, created.id)
+      }
       markClean()
       if (!eventId) trackEvent({ name: "submit_event_completed", params: { method: "manual" } })
       toast.success(eventId && published ? "Izmjene su poslane na pregled. Trenutačno objavljena verzija ostaje vidljiva." : eventId ? "Događaj ažuriran" : "Događaj poslan na pregled")
@@ -320,7 +327,8 @@ export function OrganizerEventForm({ eventId, initial, published = false, ai }: 
           <CardTitle>Plakat ili slika</CardTitle>
           <CardDescription>Neobavezno, ali preporučeno: dodajte plakat ili fotografiju događaja.</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="flex flex-col gap-4">
+          {source && <SourceImageChoices source={source} current={image.imageUrl} onChoose={(imageUrl) => setImage({ imageUrl })} />}
           <EventImagePicker
             value={image}
             onChange={setImage}

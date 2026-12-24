@@ -7,32 +7,45 @@ import { intakeImageUrl, openIntakeDocument, type IntakeChannel } from "@/lib/ai
 import { FIELD_LABELS, type FieldOrigins, type IntakeView } from "@/lib/ai-intake/model"
 import { safeExternalUrl } from "@/lib/safe-url"
 
-/** What was sent, so the person can compare it with the fields while reviewing. */
-export function SourcePreview({ view, channel }: { view: IntakeView; channel: IntakeChannel }) {
-  const link = view.sourceUrl ? safeExternalUrl(view.sourceUrl) : null
-  // Images kept with the submission itself (no hosted copy) are fetched with the session.
-  const [inline, setInline] = useState<string[]>([])
+/**
+ * The images kept with the submission itself (no hosted copy), fetched with
+ * the session as object URLs, in their order (index n is image n; null when
+ * one could not be read).
+ */
+export function useInlineImages(view: Pick<IntakeView, "id" | "inlineImages">, channel: IntakeChannel): (string | null)[] {
+  const [inline, setInline] = useState<(string | null)[]>([])
   useEffect(() => {
-    if (channel !== "organizer" || !view.inlineImages) return
-    let urls: string[] = []
+    if (!view.inlineImages) return
+    let urls: (string | null)[] = []
     let live = true
-    void Promise.all(Array.from({ length: view.inlineImages }, (_, n) => intakeImageUrl(view.id, n))).then((list) => {
-      urls = list.filter((u): u is string => Boolean(u))
-      if (live) setInline(urls); else urls.forEach((u) => URL.revokeObjectURL(u))
+    void Promise.all(Array.from({ length: view.inlineImages }, (_, n) => intakeImageUrl(channel, view.id, n))).then((list) => {
+      urls = list
+      if (live) setInline(urls); else urls.forEach((u) => u && URL.revokeObjectURL(u))
     })
-    return () => { live = false; urls.forEach((u) => URL.revokeObjectURL(u)) }
+    return () => { live = false; urls.forEach((u) => u && URL.revokeObjectURL(u)) }
   }, [channel, view.id, view.inlineImages])
+  return inline
+}
+
+/**
+ * What was sent, so the person can compare it with the fields while reviewing.
+ * `withImages={false}` where the images are shown elsewhere (the manual form's
+ * own image choice), so they are not fetched twice.
+ */
+export function SourcePreview({ view, channel, withImages = true }: { view: IntakeView; channel: IntakeChannel; withImages?: boolean }) {
+  const link = view.sourceUrl ? safeExternalUrl(view.sourceUrl) : null
+  const inline = useInlineImages(withImages ? view : { id: view.id, inlineImages: 0 }, channel)
   return (
     <section aria-label="Izvor" className="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-3">
       <h2 className="text-sm font-medium">Izvor</h2>
       <div className="flex flex-wrap items-start gap-2">
-        {view.images.map((src, index) => (
+        {withImages && view.images.map((src, index) => (
           <a key={src} href={src} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-md border border-border">
             {/* eslint-disable-next-line @next/next/no-img-element -- the organizer's own stored poster */}
             <img src={src} alt={`Poslana slika ${index + 1}`} className="h-24 w-auto object-cover" />
           </a>
         ))}
-        {inline.map((src, index) => (
+        {inline.map((src, index) => src && (
           // eslint-disable-next-line @next/next/no-img-element -- a local object URL of the organizer's own image
           <img key={src} src={src} alt={`Poslana slika ${view.images.length + index + 1}`} className="h-24 w-auto rounded-md border border-border object-cover" />
         ))}

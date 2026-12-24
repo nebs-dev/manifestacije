@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
-import { correctedFields, fieldOrigins } from "../src/ai-intake/field-origins";
+import { correctedFields, fieldOrigins, unconfirmedDate } from "../src/ai-intake/field-origins";
+import { applyShared } from "../src/ai-intake/shared-fields";
 import { DEFAULT_ORGANIZER_AI_DAILY_LIMIT, dailyLimitMessage, isStaleRun, organizerDailyLimit, zagrebDayStart } from "../src/ai-intake/intake-limits";
 
 jest.mock("@anthropic-ai/sdk", () => ({ __esModule: true, default: jest.fn() }));
@@ -102,3 +103,46 @@ describe("stale runs", () => {
     expect(isStaleRun(undefined, now)).toBe(false);
   });
 });
+
+describe("shared values for several candidates", () => {
+  const candidate = { title: "Koncert", city: "", venueName: "Hrvatski dom", address: "", category: "glazba", isFree: null, priceText: "", ticketUrl: "", lat: 45.3, lng: 19 };
+
+  it("fills only empty fields, leaves an equal one alone, and reports a different one without touching it", () => {
+    const { next, applied, conflicts } = applyShared(candidate, { city: "Vukovar", venueName: "Kino Vukovar", category: " Glazba ", isFree: true, priceText: "" }, false);
+    expect(applied).toEqual(["city", "isFree"]);
+    expect(conflicts).toEqual(["venueName"]);
+    expect(next).toMatchObject({ city: "Vukovar", venueName: "Hrvatski dom", category: "glazba", isFree: true, priceText: "" });
+    // A new city means the old coordinates no longer describe the place.
+    expect(next).not.toHaveProperty("lat");
+  });
+
+  it("overwrites a different value only when asked to", () => {
+    const { next, applied, conflicts } = applyShared(candidate, { venueName: "Kino Vukovar" }, true);
+    expect(applied).toEqual(["venueName"]);
+    expect(conflicts).toEqual([]);
+    expect(next.venueName).toBe("Kino Vukovar");
+  });
+
+  it("changes nothing for blank values, and keeps coordinates when no place field changed", () => {
+    const { next, applied } = applyShared(candidate, { ticketUrl: "  ", city: "" }, true);
+    expect(applied).toEqual([]);
+    expect(next).toEqual(candidate);
+  });
+});
+
+describe("unconfirmed dates on submission", () => {
+  const assumed = { ...fieldOriginsInput(), startsAt: "2027-01-16T18:00:00.000Z", warnings: ["Godina nije navedena u izvoru."] };
+
+  it("refuses the model's own assumed date unless confirmed, and accepts a date the person changed", () => {
+    expect(unconfirmedDate(assumed, "2027-01-16T18:00:00.000Z", undefined)).toBe(true);
+    expect(unconfirmedDate(assumed, "2027-01-16T19:00:00+01:00", false)).toBe(true);
+    expect(unconfirmedDate(assumed, undefined, false)).toBe(true);
+    expect(unconfirmedDate(assumed, "2027-01-16T18:00:00.000Z", true)).toBe(false);
+    expect(unconfirmedDate(assumed, "2027-01-23T18:00:00.000Z", undefined)).toBe(false);
+    expect(unconfirmedDate({ ...assumed, warnings: [] }, "2027-01-16T18:00:00.000Z", undefined)).toBe(false);
+  });
+});
+
+function fieldOriginsInput() {
+  return { title: "Koncert", description: "", startsAt: "", endsAt: "", city: "Osijek", venueName: "", address: "", category: "glazba", isFree: null, priceText: "", ticketUrl: "", imageUrl: "", missingFields: [], warnings: [] as string[] };
+}

@@ -1,44 +1,11 @@
 import { expect, test, unique } from "../support/fixtures";
 import { futureDate } from "../support/dates";
-import { confirmDuplicateIfOffered, pickLocation } from "../support/flows";
+import { confirmDuplicateIfOffered, pickLocation, stubGeocoder } from "../support/flows";
 
 /**
  * Journey 2 — an organizer fills the form by hand and the event arrives in the
  * admin queue as PENDING_REVIEW rather than published.
  */
-
-/**
- * Intercepts the geocoder. /api/geocode is a Next route whose only job is to
- * forward to Google Places or, with no key, to OpenStreetMap Nominatim — so
- * this stubs an external provider at the one seam it can be reached from, not
- * one of our own application APIs. Hitting the live service from a test suite
- * would be slow, rate-limited and, for Nominatim, against its usage policy.
- */
-async function stubGeocoder(page: import("@playwright/test").Page) {
-  await page.route("**/api/geocode**", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      // Nominatim's shape, which is what the route returns for either provider.
-      body: JSON.stringify([
-        {
-          place_id: "e2e-1",
-          lat: "45.5607",
-          lon: "18.6758",
-          display_name: "Trg Ante Starčevića 1, Osijek, Osječko-baranjska, Hrvatska",
-          address: {
-            road: "Trg Ante Starčevića",
-            house_number: "1",
-            city: "Osijek",
-            county: "Osječko-baranjska",
-            state: "Osječko-baranjska",
-            regionSlug: "slavonija-i-baranja",
-          },
-        },
-      ]),
-    });
-  });
-}
 
 test("@smoke @critical an organizer submits a manual event and it waits for review", async ({ organizerPage: page, organizerApi }) => {
   const title = unique("E2E ručni unos");

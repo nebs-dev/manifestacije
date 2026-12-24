@@ -156,4 +156,37 @@ describe("intake entry", () => {
     expect(container.querySelector<HTMLAnchorElement>('a[href="/organizer/events/new/rucno"]')).not.toBeNull()
     expect(button("Izvuci podatke").disabled).toBe(true)
   })
+
+  it("for an admin keeps a forwarded e-mail's subject and sender with the source; an organizer is never asked", async () => {
+    api.mockResolvedValue(res(201, intake({ id: 77, channel: "admin", state: "processing" })))
+    const started = vi.fn()
+    await act(async () => root.render(<IntakeEntry channel="admin" manualHref="/admin/events/new" withEmailDetails onStarted={started} />))
+    await act(async () => button("+ Zalijepi tekst").click())
+    const textarea = container.querySelector<HTMLTextAreaElement>("#intake-text")!
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "Ljetni program"); textarea.dispatchEvent(new Event("input", { bubbles: true })) })
+    await act(async () => type(container.querySelector<HTMLInputElement>("#intake-email-subject")!, "Program TZ Rovinj"))
+    await act(async () => type(container.querySelector<HTMLInputElement>("#intake-email-from")!, "info@tz.example"))
+    await act(async () => button("Izvuci podatke").click())
+    const [url, init] = api.mock.calls.find(([, i]) => i?.method === "POST")!
+    expect(url).toBe("/api/admin/ai-intake")
+    const form = init.body as FormData
+    expect([form.get("text"), form.get("emailSubject"), form.get("emailFrom")]).toEqual(["Ljetni program", "Program TZ Rovinj", "info@tz.example"])
+    expect(started).toHaveBeenCalledWith(77)
+
+    await act(async () => root.render(<IntakeEntry channel="organizer" manualHref="/organizer/events/new/rucno" onStarted={() => {}} />))
+    expect(container.querySelector("#intake-email-subject")).toBeNull()
+  })
+
+  it("shows the server's Croatian message with its reference number and keeps what was typed (2026-12-15 incident)", async () => {
+    api.mockResolvedValue(res(500, { statusCode: 500, message: "Dogodila se neočekivana greška. Pokušajte ponovno. Ako se ponovi, javite referentni broj: mHYPE9b0SnehYE7Y7fhULg." }))
+    await act(async () => root.render(<IntakeEntry channel="admin" manualHref="/admin/events/new" withEmailDetails onStarted={() => {}} />))
+    await act(async () => button("+ Zalijepi tekst").click())
+    const textarea = container.querySelector<HTMLTextAreaElement>("#intake-text")!
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "Queen & ABBA Pod Svijećama"); textarea.dispatchEvent(new Event("input", { bubbles: true })) })
+    await act(async () => button("Izvuci podatke").click())
+    const alert = container.querySelector('[role="alert"]')!.textContent
+    expect(alert).toContain("mHYPE9b0SnehYE7Y7fhULg")
+    expect(alert).not.toContain("statusCode")
+    expect(container.querySelector<HTMLTextAreaElement>("#intake-text")!.value).toBe("Queen & ABBA Pod Svijećama")
+  })
 })

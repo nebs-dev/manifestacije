@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, BeforeApplicationShutdown, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { EmailContactSource, EventSourceStatus, EventSourceType, EventStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AiEventParserService, MAX_PARSE_IMAGES, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
@@ -11,6 +11,7 @@ import { assertManualTitle, EventsService } from "../events/events.service";
 import { RevalidateService } from "../admin/revalidate.service";
 import { AdminService } from "../admin/admin.service";
 import { OrganizerService } from "../organizers/organizer.service";
+import { UploadsService } from "../admin/uploads.service";
 import { OrganizerEventDto, pickOrganizerEventInput } from "../organizers/organizer.dto";
 import { ScreenshotInputDto } from "../ai-parser/screenshot.dto";
 import { compareExtraction, sendExtractionFeedback } from "../observability/extraction-feedback";
@@ -19,9 +20,10 @@ import { estimateCostUsd, type UsageInfo } from "../observability/ai-trace";
 import { captureServerEvent } from "../observability/posthog";
 import { PDF_LIMITS, readPdf, textChunks, type PdfReading } from "./pdf-document";
 import { fetchSourcePage, isFacebookUrl } from "./source-page";
-import { correctedFields, fieldOrigins } from "./field-origins";
+import { correctedFields, fieldOrigins, unconfirmedDate } from "./field-origins";
 import { dailyLimitMessage, isStaleRun, MEDIA_TEXT_CHARS, organizerDailyLimit, PDF_SUPPLEMENT_CHARS, zagrebDayStart } from "./intake-limits";
-import type { AdminIntakeSubmitDto, OrganizerIntakeItemDto, StartIntakeDto } from "./ai-intake.dto";
+import type { AdminIntakeSubmitDto, OrganizerIntakeItemDto, SharedFieldsDto, StartIntakeDto } from "./ai-intake.dto";
+import { applyShared, filledShared, type SharedField } from "./shared-fields";
 
 /** Who asks. An organizer acts only for the organizer on their account; an admin for anyone. */
 export type IntakeActor =
@@ -54,6 +56,13 @@ export type IntakeItemResult = {
 };
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+/** An inline image's identity, stable while the list around it changes. */
+const imageKey = (base64: string) => sha(base64).slice(0, 24);
+/** Hosted copies of inline images, by imageKey. */
+function keptImagesOf(parsedJson: unknown): Record<string, string> {
+  const kept = (parsedJson as { keptImages?: unknown } | null)?.keptImages;
+  return kept && typeof kept === "object" && !Array.isArray(kept) ? (kept as Record<string, string>) : {};
+}
 
 function inputKind(meta: IntakeMeta["inputs"]): string {
   const kinds = [meta.images ? "image" : "", meta.pdf ? "pdf" : "", meta.url ? "url" : "", meta.text ? "text" : ""].filter(Boolean);
@@ -91,10 +100,10 @@ function errorCode(error: unknown): string {
  * the source review's own import, one candidate at a time.
  */
 @Injectable()
-export class AiIntakeService {
+export class AiIntakeService implements BeforeApplicationShutdown {
   private readonly logger = new Logger("AiIntakeService");
-  /** Runs in flight in this process, so tests (and shutdown) can wait for them. */
-  private readonly inFlight = new Map<number, Promise<void>>();
+  /** Runs in flight in this process, by source, so tests and shutdown can wait for them. */
+  private readonly inFlight = new Map<number, { runId: number; job: Promise<void> }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -104,6 +113,7 @@ export class AiIntakeService {
     private readonly organizers: OrganizerService,
     private readonly admin: AdminService,
     private readonly revalidate: RevalidateService,
+    private readonly uploads: UploadsService,
   ) {}
 
   // ---------------------------------------------------------------- start
@@ -136,9 +146,14 @@ export class AiIntakeService {
       throw new BadRequestException(`Uz slike PDF može imati najviše ${PDF_LIMITS.maxVisualPages} stranica. Pošaljite PDF bez slika ili ga podijelite.`);
     }
 
+    // An admin can record where pasted text came from (the old manual e-mail
+    // form); an organizer's submission never carries it.
+    const email = actor.channel === "admin" ? { subject: dto.emailSubject?.trim() || undefined, from: dto.emailFrom?.trim() || undefined } : {};
+    const contextHint = dto.contextHint?.trim() || email.subject;
     const sourceImageUrls = screenshots.map((shot) => shot.imageUrl).filter((url): url is string => Boolean(url));
     const contentKey = submissionKey({ sourceUrl, rawText: text, screenshots: screenshots.map((shot) => shot.base64), sourceImageUrls });
-    const key = sha(`${contentKey}:${pdf?.sha256 ?? ""}:${dto.contextHint?.trim() ?? ""}`);
+    // The sender is appended only when there is one, so every other key stays as it was before e-mail details existed.
+    const key = sha(`${contentKey}:${pdf?.sha256 ?? ""}:${contextHint ?? ""}${email.from ? `:${email.from}` : ""}`);
     const meta: IntakeMeta = {
       channel: actor.channel,
       reviewer: actor.channel,
@@ -169,10 +184,14 @@ export class AiIntakeService {
       const source = await tx.eventSource.create({
         data: {
           organizerId: actor.channel === "organizer" ? actor.organizerId : null,
-          type: sourceUrl ? EventSourceType.URL : EventSourceType.MANUAL,
+          type: email.subject || email.from ? EventSourceType.EMAIL : sourceUrl ? EventSourceType.URL : EventSourceType.MANUAL,
           sourceUrl,
           rawText: text,
-          parsedJson: { ...pendingSourceJson(sourceUrl, { submissionKey: key, sourceImageUrls, pendingScreenshots: unstored }), intake: meta, contextHint: dto.contextHint?.trim() || undefined } as object,
+          rawEmailSubject: email.subject,
+          rawEmailFrom: email.from,
+          // The editor sent it: it does not wait in the unread list.
+          adminViewedAt: actor.channel === "admin" ? new Date() : undefined,
+          parsedJson: { ...pendingSourceJson(sourceUrl, { submissionKey: key, sourceImageUrls, pendingScreenshots: unstored }), intake: meta, contextHint } as object,
           confidence: 0,
           status: EventSourceStatus.NEW,
         },
@@ -229,13 +248,47 @@ export class AiIntakeService {
   private launch(sourceId: number, runId: number, screenshots?: ScreenshotInputDto[], pdf?: PdfReading, pdfBytes?: Buffer) {
     const job = this.process(sourceId, runId, screenshots, pdf, pdfBytes)
       .catch((error) => this.logger.error(`ai intake ${sourceId} crashed: ${error instanceof Error ? error.message : String(error)}`))
-      .finally(() => this.inFlight.delete(sourceId));
-    this.inFlight.set(sourceId, job);
+      // A retry of a stale run replaces the entry; the old job must not remove the new one.
+      .finally(() => { if (this.inFlight.get(sourceId)?.runId === runId) this.inFlight.delete(sourceId); });
+    this.inFlight.set(sourceId, { runId, job });
   }
 
   /** Waits for a run started in this process; resolves at once when there is none. */
   async settled(sourceId: number): Promise<void> {
-    await this.inFlight.get(sourceId);
+    await this.inFlight.get(sourceId)?.job;
+  }
+
+  /**
+   * On SIGTERM (a deploy, a restart) the runs this process is still reading
+   * would otherwise stay "processing" until the 30-minute stale cut-off. They
+   * get a short grace to finish; the rest are marked interrupted at once, with
+   * the source kept, so the person can retry straight away. A run that still
+   * answers afterwards is discarded by finishRun, like a stale one.
+   */
+  async beforeApplicationShutdown() {
+    await this.interruptInFlight(Number(process.env.AI_INTAKE_SHUTDOWN_GRACE_MS ?? 5000));
+  }
+
+  async interruptInFlight(graceMs: number) {
+    const running = [...this.inFlight.entries()];
+    if (!running.length) return;
+    if (graceMs > 0) await Promise.race([Promise.allSettled(running.map(([, entry]) => entry.job)), new Promise((resolve) => setTimeout(resolve, graceMs))]);
+    for (const [sourceId, entry] of running) {
+      if (this.inFlight.get(sourceId)?.runId !== entry.runId) continue;
+      try {
+        const source = await this.prisma.eventSource.findUnique({ where: { id: sourceId } });
+        if (!source) continue;
+        const json = (source.parsedJson ?? {}) as Record<string, unknown>;
+        const evidence = readEvidence(source.parsedJson);
+        const reason = "Obrada je prekinuta ponovnim pokretanjem poslužitelja. Izvor je spremljen; pokušajte ponovno ili unesite događaj ručno.";
+        const written = await this.finishRun(sourceId, entry.runId,
+          { parsedJson: { ...pendingSourceJson(source.sourceUrl ?? undefined, { ...evidence, parseError: reason }), intake: json.intake, contextHint: json.contextHint } as object, confidence: 0, status: EventSourceStatus.NEEDS_REVIEW },
+          { status: "failed", errorCode: "interrupted", finishedAt: new Date() }, false);
+        if (written) captureServerEvent("ai_intake_processed", { outcome: "failed", error_code: "interrupted" }, undefined);
+      } catch (error) {
+        this.logger.warn(`ai intake ${sourceId}: could not mark interrupted (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
   }
 
   private async process(sourceId: number, runId: number, screenshotsIn?: ScreenshotInputDto[], pdfIn?: PdfReading, pdfBytesIn?: Buffer) {
@@ -350,16 +403,23 @@ export class AiIntakeService {
    * overwrite the newer run's candidates (or events already linked to them).
    * Returns false when the result was discarded.
    */
-  private async finishRun(sourceId: number, runId: number, source: Prisma.EventSourceUpdateInput, run: Prisma.AiIntakeRunUpdateInput): Promise<boolean> {
+  private async finishRun(sourceId: number, runId: number, source: Prisma.EventSourceUpdateInput, run: Prisma.AiIntakeRunUpdateInput, recordLate = true): Promise<boolean> {
     const written = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${sourceId} FOR UPDATE`;
       const latest = await tx.aiIntakeRun.findFirst({ where: { eventSourceId: sourceId }, orderBy: { id: "desc" }, select: { id: true, status: true } });
       if (latest?.id !== runId || latest.status !== "running") return false;
-      await tx.eventSource.update({ where: { id: sourceId }, data: source });
+      // Hosted copies of inline images made while the run was going (manual
+      // form) outlive it: the outcome is written over the source's JSON.
+      const before = await tx.eventSource.findUniqueOrThrow({ where: { id: sourceId }, select: { parsedJson: true } });
+      const kept = keptImagesOf(before.parsedJson);
+      const data = Object.keys(kept).length && source.parsedJson && typeof source.parsedJson === "object"
+        ? { ...source, parsedJson: { ...(source.parsedJson as Record<string, unknown>), keptImages: kept } as object }
+        : source;
+      await tx.eventSource.update({ where: { id: sourceId }, data });
       await tx.aiIntakeRun.update({ where: { id: runId }, data: run });
       return true;
     });
-    if (!written) {
+    if (!written && recordLate) {
       // The cost was spent all the same; it stays on the (already failed) run.
       await this.prisma.aiIntakeRun.update({ where: { id: runId }, data: { modelCalls: run.modelCalls, costUsd: run.costUsd, durationMs: run.durationMs } }).catch(() => undefined);
       captureServerEvent("ai_intake_processed", { outcome: "discarded_late" }, undefined);
@@ -380,10 +440,17 @@ export class AiIntakeService {
   // ------------------------------------------------------------------ read
 
   private async loadOwned(actor: IntakeActor, id: number, db: Prisma.TransactionClient = this.prisma) {
-    const source = await db.eventSource.findUnique({
+    // The run first, then the source: a run's outcome and the source it wrote
+    // commit together, so a finished run read first guarantees the source read
+    // after it holds that outcome. Read the other way round (an include is a
+    // second query), a poll could see a failed run beside the source as it was
+    // before the failure, and report "ready" with no candidates.
+    const latestRun = await db.aiIntakeRun.findFirst({ where: { eventSourceId: id }, orderBy: { id: "desc" } });
+    const found = await db.eventSource.findUnique({
       where: { id },
-      include: { document: { select: { pageCount: true, sizeBytes: true, readMode: true } }, intakeRuns: { orderBy: { id: "desc" }, take: 1 } },
+      include: { document: { select: { pageCount: true, sizeBytes: true, readMode: true } } },
     });
+    const source = found && { ...found, intakeRuns: latestRun ? [latestRun] : [] };
     const intake = (source?.parsedJson as Record<string, unknown> | null)?.intake as IntakeMeta | undefined;
     // Another organizer's source is "not found", not "forbidden": its existence is not theirs to learn.
     if (!source || !intake) throw new NotFoundException("Unos nije pronađen.");
@@ -436,6 +503,8 @@ export class AiIntakeService {
       text: source.rawText,
       images: evidence.sourceImageUrls ?? [],
       inlineImages: (evidence.pendingScreenshots ?? []).length,
+      // The hosted copy of each inline image, once kept for the manual form.
+      keptImages: (evidence.pendingScreenshots ?? []).map((image) => keptImagesOf(source.parsedJson)[imageKey(image.base64)] ?? null),
       document: source.document ? { pageCount: source.document.pageCount, sizeBytes: source.document.sizeBytes, readMode: source.document.readMode } : null,
       createdAt: source.createdAt,
       candidates: view,
@@ -457,6 +526,48 @@ export class AiIntakeService {
     const image = readEvidence(source.parsedJson).pendingScreenshots?.[n];
     if (!image) throw new NotFoundException("Slika nije pronađena.");
     return { bytes: Buffer.from(image.base64, "base64"), mediaType: image.mediaType };
+  }
+
+  /**
+   * A hosted copy of image n of those kept inline (sent when its own upload
+   * failed), so the manual form can use it as the event image without the
+   * person uploading it again. Kept once per image: a second request gets the
+   * stored address. The upload runs outside any transaction; two requests at
+   * the same time may both upload, and the one that loses the race under the
+   * row lock deletes its own copy and returns the winner's. The inline copy
+   * stays for a retry.
+   */
+  async keepImage(actor: IntakeActor, id: number, n: number): Promise<{ imageUrl: string }> {
+    const source = await this.loadOwned(actor, id);
+    const image = readEvidence(source.parsedJson).pendingScreenshots?.[n];
+    if (!image) throw new NotFoundException("Slika nije pronađena.");
+    const key = imageKey(image.base64);
+    const known = keptImagesOf(source.parsedJson)[key];
+    if (known) return { imageUrl: known };
+    const buffer = Buffer.from(image.base64, "base64");
+    const uploaded = await this.uploads.uploadEventImage({ buffer, mimetype: image.mediaType, size: buffer.length, originalname: `izvor-${id}-${n}` });
+    let stored: string;
+    try {
+      stored = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
+        const latest = await tx.eventSource.findUniqueOrThrow({ where: { id }, select: { parsedJson: true } });
+        const winner = keptImagesOf(latest.parsedJson)[key];
+        if (winner) return winner;
+        const json = (latest.parsedJson ?? {}) as Record<string, unknown>;
+        await tx.eventSource.update({ where: { id }, data: { parsedJson: { ...json, keptImages: { ...keptImagesOf(latest.parsedJson), [key]: uploaded.imageUrl } } as object } });
+        return uploaded.imageUrl;
+      });
+    } catch (error) {
+      // Never leave an upload nothing points to.
+      await this.uploads.destroyOwnedImage(uploaded.imageUrl);
+      throw error;
+    }
+    if (stored !== uploaded.imageUrl) {
+      await this.uploads.destroyOwnedImage(uploaded.imageUrl);
+      return { imageUrl: stored };
+    }
+    captureServerEvent("ai_intake_image_kept", { channel: actor.channel }, { userId: actor.userId });
+    return { imageUrl: stored };
   }
 
   // ----------------------------------------------------------------- retry
@@ -515,6 +626,9 @@ export class AiIntakeService {
           if (candidate._status === "ignored") throw new ConflictException("Ovaj događaj ste uklonili s popisa.");
           const input = pickOrganizerEventInput(item.event);
           assertManualTitle(input.title, "create");
+          if (unconfirmedDate(candidate, input.startsAt, item.dateConfirmed)) {
+            throw new BadRequestException("Potvrdite datum i vrijeme: izvor ih ne navodi pouzdano.");
+          }
           const event = await this.events.createFromDto(input, { organizerId: actor.organizerId, status, sourceType: "ORGANIZER_FORM", createdByUserId: actor.userId }, tx);
           const saved = await tx.event.findUniqueOrThrow({ where: { id: event.id }, include: { city: true, category: true, venue: true, occurrences: true } });
           const final = {
@@ -586,8 +700,9 @@ export class AiIntakeService {
       try {
         const stored = (source.parsedJson as unknown as ParsedSourceResult | null)?.candidates?.[item.candidateIndex];
         // A date the source does not state (or a year it leaves out) is never
-        // published in bulk: the editor confirms it on the candidate itself.
-        if (!item.candidate && stored && !(stored as StoredCandidate)._status && fieldOrigins(stored).confirmDate) {
+        // created in bulk, nor through an override that repeats it: the
+        // editor confirms it on the candidate itself.
+        if (stored && !(stored as StoredCandidate)._status && unconfirmedDate(stored, item.candidate?.startsAt, false)) {
           throw new BadRequestException("Datum nije potvrđen izvorom. Provjerite ga i kreirajte ovaj događaj pojedinačno.");
         }
         const { event } = await this.admin.createEventFromSource(id, item.candidateIndex, item.candidate, dto.publish === true, userId, dto.organizerId);
@@ -602,6 +717,48 @@ export class AiIntakeService {
     const summary = this.summary(results);
     captureServerEvent("ai_intake_submitted", { channel: "admin", ...summary, published: dto.publish === true, assigned_organizer: Boolean(dto.organizerId) }, { userId });
     return { results, summary };
+  }
+
+  /**
+   * The admin's shared values for the selected candidates of one source,
+   * written to the stored candidates under the source's row lock, so the
+   * review card, a reload and the bulk create all see them. A candidate
+   * already created or ignored is skipped; one with a different value of its
+   * own keeps it and is reported, unless the editor asked to overwrite.
+   */
+  async applySharedFields(userId: number, id: number, dto: SharedFieldsDto) {
+    const values = filledShared(dto);
+    if (!Object.keys(values).length) throw new BadRequestException("Upišite barem jednu zajedničku vrijednost.");
+    if (values.category && !(await this.prisma.category.findUnique({ where: { slug: values.category }, select: { id: true } }))) {
+      throw new BadRequestException("Kategorija ne postoji.");
+    }
+    const indexes = [...new Set(dto.candidateIndexes)].sort((a, b) => a - b);
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
+      const source = await tx.eventSource.findUnique({ where: { id }, select: { parsedJson: true } });
+      if (!source) throw new NotFoundException("Izvor nije pronađen.");
+      const result = source.parsedJson as unknown as ParsedSourceResult | null;
+      if (!Array.isArray(result?.candidates)) throw new BadRequestException("Izvor nema kandidata.");
+      for (const index of indexes) if (index < 0 || index >= result.candidates.length) throw new BadRequestException("Kandidat ne postoji.");
+      const updated: { candidateIndex: number; fields: SharedField[] }[] = [];
+      const conflicts: { candidateIndex: number; fields: SharedField[]; title: string }[] = [];
+      const skipped: number[] = [];
+      const candidates = result.candidates.map((candidate, index) => {
+        if (!indexes.includes(index)) return candidate;
+        if (candidate._status === "created" || candidate._status === "ignored") { skipped.push(index); return candidate; }
+        const { next, applied, conflicts: kept } = applyShared(candidate as unknown as Record<string, unknown>, values, dto.overwrite === true);
+        if (applied.length) updated.push({ candidateIndex: index, fields: applied });
+        if (kept.length) conflicts.push({ candidateIndex: index, fields: kept, title: candidate.title });
+        return next as unknown as typeof candidate;
+      });
+      if (updated.length) await tx.eventSource.update({ where: { id }, data: { parsedJson: { ...(source.parsedJson as object), candidates } as object } });
+      return { updated, conflicts, skipped };
+    });
+    captureServerEvent("source_shared_fields_applied", {
+      channel: "admin", selected: indexes.length, updated: outcome.updated.length, conflicts: outcome.conflicts.length, skipped: outcome.skipped.length,
+      overwrite: dto.overwrite === true, fields: Object.keys(values).sort().join(","),
+    }, { userId });
+    return outcome;
   }
 
   private async createdEventId(id: number, index: number) {
@@ -648,6 +805,29 @@ export class AiIntakeService {
     });
     captureServerEvent("ai_intake_candidates_removed", { channel: "organizer", count: unique.length }, { userId: actor.userId });
     return this.read(actor, id);
+  }
+
+  /**
+   * An event the person completed by hand from this source (the manual form
+   * after a failure, or by choice) is linked to it, as a submitted candidate
+   * would be: the source then counts as a completed submission (its originals
+   * are kept for 12 months, not 30 days) and the editor sees where the event
+   * came from. Only the source's owner may link, and an organizer only their
+   * own event. A source already linked keeps its first link.
+   */
+  async linkManualEvent(actor: IntakeActor, id: number, eventId: number): Promise<{ linked: boolean }> {
+    await this.loadOwned(actor, id);
+    const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { id: true, organizerId: true } });
+    if (!event || (actor.channel === "organizer" && event.organizerId !== actor.organizerId)) throw new NotFoundException("Događaj nije pronađen.");
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
+      const source = await tx.eventSource.findUniqueOrThrow({ where: { id }, select: { eventId: true, parsedJson: true } });
+      if (source.eventId) return { linked: source.eventId === eventId };
+      const candidates = (source.parsedJson as unknown as ParsedSourceResult | null)?.candidates ?? [];
+      const undecided = (candidates as StoredCandidate[]).some((c) => c._status !== "created" && c._status !== "ignored");
+      await tx.eventSource.update({ where: { id }, data: { eventId, ...(undecided ? {} : { status: EventSourceStatus.LINKED }) } });
+      return { linked: true };
+    });
   }
 
   /** The organizer chose the manual form instead (after a failure, or by choice): recorded for abandonment analysis. */

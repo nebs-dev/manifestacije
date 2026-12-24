@@ -2,7 +2,6 @@
 import React, { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { ManualSourceForm } from "./source-forms"
 import SubmitLinkPage from "../../../app/organizer/submit-link/page"
 
 const authedFetch = vi.hoisted(() => vi.fn())
@@ -45,51 +44,13 @@ async function attachPoster() {
   await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })) })
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 }
-const manualCall = () => authedFetch.mock.calls.find(([path]) => path === "/api/admin/event-sources/manual-email")!
 async function submit() {
   await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })) })
 }
 
 describe("poster submission forms", () => {
-  it("admin keeps image parsing enabled and sends the image bytes", async () => {
-    await act(async () => root.render(<ManualSourceForm />))
-    await attachPoster()
-    const ai = container.querySelector('input[type="checkbox"]') as HTMLInputElement
-    expect(ai.checked).toBe(true)
-    expect(ai.disabled).toBe(true)
-    await submit()
-    expect(authedFetch).toHaveBeenCalledWith("/api/admin/event-sources/manual-email", expect.objectContaining({ method: "POST" }))
-    // EVT-07: images travel as a list; the evidence upload result is attached when available.
-    expect(JSON.parse(manualCall()[1].body)).toMatchObject({ screenshots: [{ base64: "fixture-image", mediaType: "image/png" }], useLlm: true })
-  })
-
-  it("admin retains the poster and shows a failed provider response for retry", async () => {
-    authedFetch.mockImplementation(async (path: string) => path === "/api/admin/uploads/event-image"
-      ? { ok: false, text: async () => "" }
-      : { ok: false, text: async () => "AI parsiranje nije dostupno zbog postavki pristupa." })
-    await act(async () => root.render(<ManualSourceForm />))
-    await attachPoster(); await submit()
-    expect(container.querySelector('img[alt="Slika 1: poster.png"]')).not.toBeNull()
-    expect(toastError).toHaveBeenCalledWith("Kreiranje neuspješno", expect.objectContaining({ description: expect.stringContaining("postavki pristupa") }))
-  })
-
-  it("on an unexpected server error shows a Croatian message with the reference ID and keeps the typed text (2026-12-15 incident)", async () => {
-    authedFetch.mockImplementation(async () => new Response(
-      JSON.stringify({ statusCode: 500, message: "Dogodila se neočekivana greška. Pokušajte ponovno. Ako se ponovi, javite referentni broj: mHYPE9b0SnehYE7Y7fhULg.", requestId: "mHYPE9b0SnehYE7Y7fhULg" }),
-      { status: 500, headers: { "content-type": "application/json", "x-request-id": "mHYPE9b0SnehYE7Y7fhULg" } },
-    ))
-    await act(async () => root.render(<ManualSourceForm />))
-    const textarea = container.querySelector("textarea") as HTMLTextAreaElement
-    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
-    await act(async () => { setValue.call(textarea, "Queen & ABBA Pod Svijećama, 20. prosinca 2026. u 19:00"); textarea.dispatchEvent(new Event("input", { bubbles: true })) })
-    await submit()
-    const [title, options] = toastError.mock.calls.at(-1)!
-    expect(title).toBe("Kreiranje neuspješno")
-    expect(options.description).toContain("mHYPE9b0SnehYE7Y7fhULg")
-    expect(options.description).not.toContain("statusCode")
-    expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Queen & ABBA Pod Svijećama, 20. prosinca 2026. u 19:00")
-  })
-
+  // The admin's hand-added sources go through AI-first intake now (IntakeEntry,
+  // covered in ai-intake.test.tsx, including the 2026-12-15 error message).
   it("organizer uploads evidence and sends image bytes plus its evidence URL for review", async () => {
     await act(async () => root.render(<SubmitLinkPage />))
     await attachPoster(); await submit()

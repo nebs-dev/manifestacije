@@ -23,6 +23,9 @@ export class StartIntakeDto {
   @IsOptional() @Transform(emptyToUndefined) @IsString() @IsSafeHttpUrl() @MaxLength(2000) sourceUrl?: string;
   @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(60_000, { message: "Tekst je predug (najviše 60.000 znakova). Pošaljite ga kao PDF." }) text?: string;
   @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(500) contextHint?: string;
+  /** Admin only (ignored for an organizer): a forwarded e-mail's subject and sender, kept with the source as before. */
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(300) emailSubject?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(320) emailFrom?: string;
   @IsOptional() @Transform(parseJsonArray) @IsArray()
   @ArrayMaxSize(MAX_SCREENSHOTS_PER_REQUEST, { message: "Najviše 4 slike po zahtjevu." })
   @ValidateNested({ each: true }) @Type(() => ScreenshotInputDto)
@@ -32,6 +35,8 @@ export class StartIntakeDto {
 export class OrganizerIntakeItemDto {
   @Type(() => Number) @IsInt() @Min(0) candidateIndex!: number;
   @ValidateNested() @Type(() => OrganizerEventDto) event!: OrganizerEventDto;
+  /** The person ticked "Potvrđujem datum" for a date the source did not confirm. */
+  @IsOptional() @IsBoolean() dateConfirmed?: boolean;
 }
 
 export class OrganizerIntakeSubmitDto {
@@ -58,4 +63,29 @@ export class AdminIntakeSubmitDto {
 export class IgnoreIntakeCandidatesDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(MAX_BATCH_ITEMS) @IsInt({ each: true }) @Min(0, { each: true }) @Type(() => Number)
   candidateIndexes!: number[];
+}
+
+/**
+ * Body of `POST admin/event-sources/:id/shared-fields`: values shared by the
+ * selected candidates. Blank values change nothing; `overwrite` replaces a
+ * candidate's own different value, which is otherwise reported and kept.
+ */
+export class SharedFieldsDto {
+  @IsArray() @ArrayMinSize(1, { message: "Odaberite barem jedan događaj." }) @ArrayMaxSize(200)
+  @Type(() => Number) @IsInt({ each: true }) @Min(0, { each: true })
+  candidateIndexes!: number[];
+  @IsOptional() @IsString() @MaxLength(120) city?: string;
+  @IsOptional() @IsString() @MaxLength(200) venueName?: string;
+  @IsOptional() @IsString() @MaxLength(300) address?: string;
+  @IsOptional() @IsString() @MaxLength(80) category?: string;
+  @IsOptional() @IsBoolean() isFree?: boolean;
+  @IsOptional() @IsString() @MaxLength(200) priceText?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @IsSafeHttpUrl() @MaxLength(2000) ticketUrl?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @IsSafeHttpUrl() @MaxLength(2000) sourceUrl?: string;
+  @IsOptional() @IsBoolean() overwrite?: boolean;
+}
+
+/** The event a person completed by hand from an AI-first source. */
+export class LinkManualEventDto {
+  @Type(() => Number) @IsInt() @Min(1) eventId!: number;
 }

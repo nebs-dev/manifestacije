@@ -42,9 +42,13 @@ function candidateEventData(candidate: IntakeCandidate, view: IntakeView): Event
   }
 }
 
-/** The manual form, prefilled only with what the person themself sent (never invented). */
-function fallbackData(view: IntakeView): EventData {
-  return { description: view.text ?? undefined, sourceUrl: view.sourceUrl, imageUrl: view.images[0] ?? null }
+/**
+ * The manual form, prefilled only with what the person themself sent (never
+ * invented). The first image becomes the event image; every other one stays
+ * on offer in the form's image choice.
+ */
+export function fallbackData(view: IntakeView): EventData {
+  return { description: view.text ?? undefined, sourceUrl: view.sourceUrl, imageUrl: view.images[0] ?? view.keptImages?.find(Boolean) ?? null }
 }
 
 /**
@@ -102,8 +106,8 @@ export function OrganizerIntakeReview({ id }: { id: number }) {
   if (manual) {
     return (
       <div className="flex flex-col gap-4">
-        <SourcePreview view={view} channel="organizer" />
-        <OrganizerEventForm initial={fallbackData(view)} />
+        <SourcePreview view={view} channel="organizer" withImages={false} />
+        <OrganizerEventForm initial={fallbackData(view)} source={{ view, channel: "organizer" }} />
       </div>
     )
   }
@@ -173,7 +177,7 @@ export function OrganizerIntakeReview({ id }: { id: number }) {
           prelude: (
             <div className="flex flex-col gap-3">
               <OriginsSummary origins={candidate.origins} />
-              <SourcePreview view={view} channel="organizer" />
+              <SourcePreview view={view} channel="organizer" withImages={false} />
             </div>
           ),
           hints: formHints(candidate.origins),
@@ -181,13 +185,14 @@ export function OrganizerIntakeReview({ id }: { id: number }) {
           confirmDate: candidate.origins.confirmDate,
           doneHref: "/organizer/events",
           submit: async (body) => {
-            const outcome = await submitOrganizerIntake(id, [{ candidateIndex: candidate.index, event: body }])
+            const outcome = await submitOrganizerIntake(id, [{ candidateIndex: candidate.index, event: body, dateConfirmed: true }])
             if (!outcome.ok) return outcome
             const item = outcome.result.results[0]
             if (item?.status === "failed") return { ok: false, message: item.error ?? "Događaj nije spremljen." }
             return { ok: true, message: item?.eventStatus === "PUBLISHED" ? "Događaj je objavljen." : "Događaj je poslan na pregled." }
           },
         }}
+        source={{ view, channel: "organizer" }}
       />
     )
   }
@@ -196,6 +201,8 @@ export function OrganizerIntakeReview({ id }: { id: number }) {
     <div className="flex flex-col gap-4">
       <SourcePreview view={view} channel="organizer" />
       <BatchReview view={view} onUpdated={setView} doneHref="/organizer/events" />
+      {/* Partial extraction: an event the model missed is entered by hand from the same source; the found ones stay saved here. */}
+      <Button type="button" variant="outline" className="self-start" onClick={() => goManual("chosen")}>Nedostaje događaj? Ispuni ručno</Button>
     </div>
   )
 }

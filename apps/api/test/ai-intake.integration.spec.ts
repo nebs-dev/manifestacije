@@ -44,7 +44,9 @@ integration("AI-first event creation, in PostgreSQL", () => {
   const contacts = { syncEventSubmitter: jest.fn() };
   const admin = new AdminService(prisma as never, events, parser as never, duplicates as never, cache as never, {} as never, {} as never);
   const organizers = new OrganizerService(prisma as never, events, parser as never, duplicates as never, email as never, contacts as never, cache as never);
-  const intake = new AiIntakeService(prisma as never, parser as never, duplicates as never, events, organizers, admin, cache as never);
+  let uploadsMade = 0;
+  const uploads = { uploadEventImage: jest.fn(async (_file: { buffer: Buffer; mimetype: string }): Promise<{ imageUrl: string }> => { uploadsMade += 1; const n = uploadsMade; await new Promise((resolve) => setTimeout(resolve, 30)); return { imageUrl: `https://res.cloudinary.com/qa/kept-${n}.jpg` }; }), destroyOwnedImage: jest.fn(async (_url: string) => "deleted" as const) };
+  const intake = new AiIntakeService(prisma as never, parser as never, duplicates as never, events, organizers, admin, cache as never, uploads as never);
 
   let organizerA: { id: number; userId: number };
   let organizerB: { id: number; userId: number };
@@ -286,6 +288,73 @@ integration("AI-first event creation, in PostgreSQL", () => {
     expect(runs.map((r) => [r.status, r.errorCode])).toEqual([["failed", "interrupted"], ["succeeded", null]]);
   });
 
+  it("refuses an organizer's unconfirmed assumed date on the server, whatever the client sends", async () => {
+    const assumed = candidate("QA bez godine", { warnings: ["Godina nije navedena u izvoru; provjerite godinu."] });
+    parser.parseBatchWithLlm.mockResolvedValueOnce(parsed(assumed, candidate("QA bez godine 2", { warnings: ["Godina nije navedena u izvoru."] }), candidate("QA bez godine 3", { warnings: ["Godina nije navedena."] })));
+    const started = await intake.start(actorA(), { text: "QA program bez godine" });
+    await intake.settled(started.id);
+    const asIs = eventBody("QA bez godine", { startsAt: assumed.startsAt });
+    const outcome = await intake.submitOrganizer(actorA(), started.id, [
+      { candidateIndex: 0, event: asIs },
+      { candidateIndex: 1, event: eventBody("QA bez godine 2", { startsAt: assumed.startsAt }), dateConfirmed: true },
+      { candidateIndex: 2, event: eventBody("QA bez godine 3", { startsAt: future(40) }) },
+    ] as never);
+    expect(outcome.results.map((r) => r.status)).toEqual(["failed", "created", "created"]);
+    expect(outcome.results[0].error).toMatch(/Potvrdite datum/);
+    expect(await prisma.event.count({ where: { title: "QA bez godine" } })).toBe(0);
+  });
+
+  it("gives AI-first creation no publication rights: a profile, status or organizer sent in the body is ignored, and a resend publishes nothing twice", async () => {
+    const trusted = await makeOrganizer("QA intake bez prava", "TRUSTED");
+    const trustedActor = { channel: "organizer" as const, organizerId: trusted.id, userId: trusted.userId };
+    parser.parseBatchWithLlm.mockResolvedValue(parsed(candidate("QA tuđi profil")));
+    const untrusted = await intake.start(actorA(), { text: "QA tuđi profil" });
+    await intake.settled(untrusted.id);
+    const smuggled = { ...eventBody("QA tuđi profil"), organizerId: trusted.id, status: "PUBLISHED", publishedAt: new Date().toISOString() };
+    const result = await intake.submitOrganizer(actorA(), untrusted.id, [{ candidateIndex: 0, event: smuggled }] as never);
+    const event = await prisma.event.findUniqueOrThrow({ where: { id: result.results[0].eventId! } });
+    expect(event).toMatchObject({ organizerId: organizerA.id, status: "PENDING_REVIEW", publishedAt: null });
+
+    const own = await intake.start(trustedActor, { text: "QA pouzdani program" });
+    await intake.settled(own.id);
+    const body = [{ candidateIndex: 0, event: eventBody("QA tuđi profil pouzdani") }] as never;
+    const [first, second] = [await intake.submitOrganizer(trustedActor, own.id, body), await intake.submitOrganizer(trustedActor, own.id, body)];
+    expect([first.results[0].status, second.results[0].status]).toEqual(["created", "already"]);
+    expect(await prisma.event.count({ where: { organizerId: trusted.id, status: "PUBLISHED" } })).toBe(1);
+    parser.parseBatchWithLlm.mockReset();
+  });
+
+  it("refuses an admin bulk override that keeps an unconfirmed date as it was", async () => {
+    const assumed = candidate("QA urednik bez godine", { warnings: ["Godina nije navedena u izvoru."] });
+    parser.parseBatchWithLlm.mockResolvedValueOnce(parsed(assumed));
+    const started = await intake.start({ channel: "admin", userId: adminId }, { text: "QA urednik bez godine" });
+    await intake.settled(started.id);
+    const outcome = await intake.submitAdmin(adminId, started.id, { items: [{ candidateIndex: 0, candidate: { title: "QA urednik bez godine", startsAt: assumed.startsAt, city: "QA grad", category: "qa-koncert" } }] } as never);
+    expect(outcome.results[0]).toMatchObject({ status: "failed" });
+    expect(outcome.results[0].error).toMatch(/Datum nije potvrđen/);
+  });
+
+  it("marks a run still in flight at shutdown as interrupted, so it can be retried at once, and drops its late answer", async () => {
+    let finishLate!: (value: unknown) => void;
+    parser.parseBatchWithLlm.mockImplementationOnce(() => new Promise((resolve) => { finishLate = resolve; }));
+    const started = await intake.start(actorA(), { text: "QA prekinuti program" });
+    expect((await intake.read(actorA(), started.id)).state).toBe("processing");
+
+    await intake.interruptInFlight(0);
+    const failed = await intake.read(actorA(), started.id);
+    expect(failed.state).toBe("failed");
+    expect(failed.error).toMatch(/prekinuta/);
+    expect(await prisma.aiIntakeRun.findFirst({ where: { eventSourceId: started.id }, orderBy: { id: "desc" } })).toMatchObject({ status: "failed", errorCode: "interrupted" });
+
+    // No 30-minute wait: the retry is allowed straight away.
+    parser.parseBatchWithLlm.mockResolvedValueOnce(parsed(candidate("QA nakon prekida")));
+    await intake.retry(actorA(), started.id);
+    await intake.settled(started.id);
+    finishLate(parsed(candidate("QA kasni odgovor")));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await intake.read(actorA(), started.id)).candidates.map((c) => c.title)).toEqual(["QA nakon prekida"]);
+  });
+
   it("refuses text beyond what is read beside a PDF or image, and reads a PDF sent with images as the document itself", async () => {
     const pdf = makePdf([Array.from({ length: 12 }, (_, i) => `Predstava ${i + 1}, subota 20. prosinca 2099. u 19:30, Dvorana QA grad, ulaz slobodan`)]);
     const file = { buffer: pdf, mimetype: "application/pdf", size: pdf.length };
@@ -319,5 +388,108 @@ integration("AI-first event creation, in PostgreSQL", () => {
     expect(made.every((e) => e.organizerId === organizerB.id && e.status === "PENDING_REVIEW")).toBe(true);
     const again = await intake.submitAdmin(adminId, started.id, { items: [{ candidateIndex: 0 }], publish: true });
     expect(again.results[0]).toMatchObject({ status: "already", eventId: made.find((e) => e.title === "QA admin jedan")!.id });
+  });
+  it("applies shared values to the selected candidates only: empty fields filled, a different value kept until the editor overwrites it", async () => {
+    parser.parseBatchWithLlm.mockResolvedValue(parsed(
+      candidate("QA zajedničko jedan", { venueName: "Stara dvorana", priceText: "" }),
+      candidate("QA zajedničko dva", { venueName: "", city: "", priceText: "" }),
+      candidate("QA zajedničko tri", { venueName: "" }),
+      candidate("QA zajedničko izvan odabira", { venueName: "" }),
+    ));
+    const started = await intake.start({ channel: "admin", userId: adminId }, { text: "Admin program sa zajedničkim podacima" });
+    await intake.settled(started.id);
+    await admin.ignoreCandidates(started.id, [2]);
+
+    const out = await intake.applySharedFields(adminId, started.id, { candidateIndexes: [0, 1, 2], venueName: "QA zajednička dvorana", city: "QA grad", priceText: "5 €", isFree: false });
+    expect(out.updated).toEqual([{ candidateIndex: 0, fields: ["priceText", "isFree"] }, { candidateIndex: 1, fields: ["city", "venueName", "priceText", "isFree"] }]);
+    expect(out.conflicts).toEqual([{ candidateIndex: 0, fields: ["venueName"], title: "QA zajedničko jedan" }]);
+    expect(out.skipped).toEqual([2]);
+    const stored = () => prisma.eventSource.findUniqueOrThrow({ where: { id: started.id } }).then((s) => (s.parsedJson as { candidates: Record<string, unknown>[] }).candidates);
+    expect((await stored()).map((c) => c.venueName)).toEqual(["Stara dvorana", "QA zajednička dvorana", "", ""]);
+
+    const forced = await intake.applySharedFields(adminId, started.id, { candidateIndexes: [0], venueName: "QA zajednička dvorana", overwrite: true });
+    expect(forced.updated).toEqual([{ candidateIndex: 0, fields: ["venueName"] }]);
+    expect((await stored())[0].venueName).toBe("QA zajednička dvorana");
+    expect((await stored())[3].priceText).toBe("");
+
+    const created = await intake.submitAdmin(adminId, started.id, { items: [{ candidateIndex: 1 }], publish: false });
+    const event = await prisma.event.findUniqueOrThrow({ where: { id: created.results[0].eventId! }, include: { venue: true } });
+    expect(event).toMatchObject({ priceText: "5 €", isFree: false });
+    expect(event.venue?.name ?? (event as { venueName?: string }).venueName).toBe("QA zajednička dvorana");
+    await expect(intake.applySharedFields(adminId, started.id, { candidateIndexes: [1], venueName: "Treća" })).resolves.toMatchObject({ skipped: [1] });
+    await expect(intake.applySharedFields(adminId, started.id, { candidateIndexes: [0], venueName: " " })).rejects.toThrow(/barem jednu/);
+    await expect(intake.applySharedFields(adminId, started.id, { candidateIndexes: [9], venueName: "X" })).rejects.toThrow(/ne postoji/);
+  });
+  it("keeps a submitted image for the manual form once, whoever asks twice, and only for its own organizer", async () => {
+    parser.parseBatchWithLlm.mockRejectedValueOnce(Object.assign(new Error("down"), { getStatus: () => 503 }));
+    const poster = { base64: Buffer.from("qa-poster-bytes-1").toString("base64"), mediaType: "image/jpeg" };
+    const second = { base64: Buffer.from("qa-poster-bytes-2").toString("base64"), mediaType: "image/png" };
+    const started = await intake.start(actorA(), { screenshots: [poster, second] } as never);
+    await intake.settled(started.id);
+    const failed = await intake.read(actorA(), started.id);
+    expect(failed).toMatchObject({ state: "failed", inlineImages: 2, keptImages: [null, null] });
+
+    uploads.destroyOwnedImage.mockClear();
+    const uploadsBefore = uploads.uploadEventImage.mock.calls.length;
+    const [a, b] = await Promise.all([intake.keepImage(actorA(), started.id, 1), intake.keepImage(actorA(), started.id, 1)]);
+    expect(a.imageUrl).toBe(b.imageUrl);
+    // Two at once may both upload; the one that loses under the row lock deletes its own copy.
+    const raced = uploads.uploadEventImage.mock.calls.slice(uploadsBefore);
+    expect(raced.length).toBeGreaterThanOrEqual(1);
+    expect(raced[0]![0]).toMatchObject({ mimetype: "image/png", buffer: Buffer.from("qa-poster-bytes-2") });
+    expect(uploads.destroyOwnedImage.mock.calls.map(([url]) => url)).not.toContain(a.imageUrl);
+    expect(uploads.destroyOwnedImage).toHaveBeenCalledTimes(raced.length - 1);
+    const afterRace = uploads.uploadEventImage.mock.calls.length;
+    expect((await intake.read(actorA(), started.id)).keptImages).toEqual([null, a.imageUrl]);
+    // The inline copy stays for a retry; nothing is read twice.
+    expect((await intake.read(actorA(), started.id)).inlineImages).toBe(2);
+
+    // A retry rewrites the outcome; the hosted copy stays, and is not made again.
+    parser.parseBatchWithLlm.mockRejectedValueOnce(Object.assign(new Error("down"), { getStatus: () => 503 }));
+    await intake.retry(actorA(), started.id);
+    await intake.settled(started.id);
+    expect((await intake.read(actorA(), started.id)).keptImages).toEqual([null, a.imageUrl]);
+    await intake.keepImage(actorA(), started.id, 1);
+    expect(uploads.uploadEventImage).toHaveBeenCalledTimes(afterRace);
+
+    await expect(intake.keepImage(actorB(), started.id, 0)).rejects.toThrow(/nije pronađen/);
+    await expect(intake.keepImage(actorA(), started.id, 5)).rejects.toThrow(/nije pronađena/);
+    expect(uploads.uploadEventImage).toHaveBeenCalledTimes(afterRace);
+  });
+  it("links an event completed by hand to its source, only for the source's and the event's own organizer, once", async () => {
+    parser.parseBatchWithLlm.mockRejectedValueOnce(Object.assign(new Error("down"), { getStatus: () => 503 }));
+    const started = await intake.start(actorA(), { text: "Ručno dovršen program" } as never);
+    await intake.settled(started.id);
+    const categoryId = (await prisma.category.findUniqueOrThrow({ where: { slug: "qa-koncert" } })).id;
+    const own = await prisma.event.create({ data: { title: "QA ručno dovršen", slug: `qa-rucno-${Date.now()}`, description: "x", categoryId, startsAt: new Date(future(10)), organizerId: organizerA.id } });
+    const foreign = await prisma.event.create({ data: { title: "QA tuđi", slug: `qa-tudi-${Date.now()}`, description: "x", categoryId, startsAt: new Date(future(10)), organizerId: organizerB.id } });
+
+    await expect(intake.linkManualEvent(actorB(), started.id, foreign.id)).rejects.toThrow(/nije pronađen/);
+    await expect(intake.linkManualEvent(actorA(), started.id, foreign.id)).rejects.toThrow(/nije pronađen/);
+    expect(await intake.linkManualEvent(actorA(), started.id, own.id)).toEqual({ linked: true });
+    expect(await intake.linkManualEvent(actorA(), started.id, own.id)).toEqual({ linked: true });
+    // A source already linked to another event keeps that link.
+    const second = await prisma.event.create({ data: { title: "QA drugi", slug: `qa-drugi-${Date.now()}`, description: "x", categoryId, startsAt: new Date(future(10)), organizerId: organizerA.id } });
+    expect(await intake.linkManualEvent(actorA(), started.id, second.id)).toEqual({ linked: false });
+    expect(await prisma.eventSource.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ eventId: own.id, status: "LINKED" });
+    // An editor may link any event to a source of the admin channel.
+    const adminSource = await intake.start({ channel: "admin", userId: adminId }, { text: "Urednički ručni unos" } as never);
+    await intake.settled(adminSource.id);
+    expect(await intake.linkManualEvent({ channel: "admin", userId: adminId }, adminSource.id, foreign.id)).toEqual({ linked: true });
+  });
+
+  it("keeps an e-mail's subject and sender for the admin, as the old manual form did, and never for an organizer", async () => {
+    const admin = await intake.start({ channel: "admin", userId: adminId }, { text: "Program iz e-maila", emailSubject: "Ljetni program TZ", emailFrom: "info@tz.example" } as never);
+    await intake.settled(admin.id);
+    const stored = await prisma.eventSource.findUniqueOrThrow({ where: { id: admin.id } });
+    expect(stored).toMatchObject({ type: "EMAIL", rawEmailSubject: "Ljetni program TZ", rawEmailFrom: "info@tz.example" });
+    // The editor sent it, so it is not waiting in the unread list.
+    expect(stored.adminViewedAt).not.toBeNull();
+    expect((stored.parsedJson as { contextHint?: string }).contextHint).toBe("Ljetni program TZ");
+
+    const organizer = await intake.start(actorA(), { text: "Organizatorov program iz e-maila", emailSubject: "Podmetnuto", emailFrom: "x@example.test" } as never);
+    await intake.settled(organizer.id);
+    const own = await prisma.eventSource.findUniqueOrThrow({ where: { id: organizer.id } });
+    expect(own).toMatchObject({ type: "MANUAL", rawEmailSubject: null, rawEmailFrom: null, adminViewedAt: null });
   });
 });

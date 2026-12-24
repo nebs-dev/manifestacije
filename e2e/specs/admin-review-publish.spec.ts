@@ -15,22 +15,26 @@ test("@smoke @critical an editor parses a source, reviews the candidate and publ
   const { candidate, sourceText } = wellFormedCandidate({ title });
   await ai.willReturn([candidate]);
 
-  // The manual-entry form is the one admin path that needs no outbound fetch.
+  // Pasted text is the one admin path that needs no outbound fetch. A
+  // forwarded e-mail keeps its subject, which names the source in the list.
   await page.goto("/admin/sources");
   await expect(page.getByRole("heading", { name: "Izvori", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "+ Zalijepi tekst" }).click();
+  await page.getByLabel("Tekst objave ili programa").fill(sourceText);
+  await page.getByText("Podaci o e-mailu (neobavezno)").click();
+  await page.getByLabel("Predmet").fill(title);
+  await page.getByRole("button", { name: "Izvuci podatke" }).click();
 
-  // Scoped: /admin/sources renders two source forms, and both carry an
-  // identically labelled "AI parser (Claude)" checkbox and submit button.
-  const manual = page.locator("#admin-source-screenshot-form");
-  await manual.getByLabel(/^Tekst/).fill(sourceText);
-  await manual.getByLabel("Predmet").fill(title);
-  await manual.getByRole("checkbox", { name: /AI parser/ }).check();
-  await manual.getByRole("button", { name: "Kreiraj izvor" }).click();
+  // Read in the background; the progress page opens the review when it is done.
+  await expect(page).toHaveURL(/\/admin\/sources\/\d+$/, { timeout: 30_000 });
 
-  // The new source appears in the table; open it.
+  // The source is in the list under the e-mail's subject.
+  const sourceId = page.url().match(/sources\/(\d+)$/)![1];
+  await page.goto("/admin/sources");
   const sourceLink = page.getByRole("link", { name: title }).first();
-  await expect(sourceLink).toBeVisible({ timeout: 30_000 });
+  await expect(sourceLink).toBeVisible();
   await sourceLink.click();
+  await expect(page).toHaveURL(new RegExp(`/admin/sources/${sourceId}$`));
 
   // The review screen opens on the work: the first undecided candidate is
   // already open with its fields and its actions, beside the list of the rest

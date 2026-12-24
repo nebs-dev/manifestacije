@@ -23,18 +23,22 @@ const MAX_PDF_BYTES = 10 * 1024 * 1024
  * pasted text — in one place, sent with one action. Typing is optional; the
  * manual form stays one tap away.
  */
-export function IntakeEntry({ channel, manualHref, onStarted, uploadImage }: {
+export function IntakeEntry({ channel, manualHref, onStarted, uploadImage, withEmailDetails = false }: {
   channel: IntakeChannel
   manualHref: string
   onStarted: (id: number) => void
   /** Stores a poster copy, so a retry or the manual form can show it later. */
   uploadImage?: (file: File) => Promise<string | undefined>
+  /** Admin: a forwarded e-mail's subject and sender, kept with the source (it becomes an e-mail source). */
+  withEmailDetails?: boolean
 }) {
   const [images, setImages] = useState<ScreenshotInput[]>([])
   const [pdf, setPdf] = useState<File | null>(null)
   const [url, setUrl] = useState("")
   const [text, setText] = useState("")
   const [showText, setShowText] = useState(false)
+  const [emailSubject, setEmailSubject] = useState("")
+  const [emailFrom, setEmailFrom] = useState("")
   const [busy, setBusy] = useState(0)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -116,6 +120,7 @@ export function IntakeEntry({ channel, manualHref, onStarted, uploadImage }: {
         sourceUrl: url, text,
         screenshots: images.map(({ base64, mediaType, imageUrl }) => ({ base64, mediaType, ...(imageUrl ? { imageUrl } : {}) })),
         document: pdf,
+        ...(withEmailDetails ? { emailSubject, emailFrom } : {}),
       })
       if (!outcome.ok) {
         setError(outcome.message)
@@ -206,6 +211,22 @@ export function IntakeEntry({ channel, manualHref, onStarted, uploadImage }: {
         </div>
       ) : (
         <Button type="button" variant="link" className="self-start px-0" onClick={() => setShowText(true)}>+ Zalijepi tekst</Button>
+      )}
+
+      {withEmailDetails && (
+        <details className="rounded-lg border border-border/60 bg-muted/20 p-3 text-sm">
+          <summary className="cursor-pointer text-muted-foreground pointer-coarse:py-3">Podaci o e-mailu (neobavezno)</summary>
+          <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="intake-email-subject">Predmet</Label>
+              <Input id="intake-email-subject" value={emailSubject} onChange={(e) => setEmailSubject(e.target.value)} placeholder="npr. Ljetni program – TZ Rovinj" disabled={sending} maxLength={300} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="intake-email-from">Pošiljatelj</Label>
+              <Input id="intake-email-from" value={emailFrom} onChange={(e) => setEmailFrom(e.target.value)} placeholder="ime@organizator.hr" disabled={sending} maxLength={320} autoComplete="off" />
+            </div>
+          </div>
+        </details>
       )}
 
       {error && <p id={errorId} role="alert" className="text-sm text-destructive">{error}</p>}

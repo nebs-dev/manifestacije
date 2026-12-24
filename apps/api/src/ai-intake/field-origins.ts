@@ -100,3 +100,16 @@ export function correctedFields(ai: Comparable, final: Comparable): ReviewField[
   if (text(ai.imageUrl) !== text(final.imageUrl)) changed.push("imageUrl");
   return changed;
 }
+
+/**
+ * Whether a submitted candidate still carries a date the source did not
+ * confirm: the model assumed the year or was unsure of the date, the person
+ * did not tick the confirmation, and the date sent is the model's own. A date
+ * the person changed is their own decision and needs no tick. Checked on the
+ * server, so no client can skip it.
+ */
+export function unconfirmedDate(stored: Parameters<typeof fieldOrigins>[0], submittedStartsAt: unknown, dateConfirmed: boolean | undefined): boolean {
+  if (dateConfirmed === true || !fieldOrigins(stored).confirmDate) return false;
+  if (!submittedStartsAt) return true;
+  return instant(submittedStartsAt) === instant(stored.startsAt);
+}

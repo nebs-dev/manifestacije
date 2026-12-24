@@ -44,7 +44,12 @@ export function AdminIntakeProgress({ id }: { id: number }) {
 
   if (error) return <p role="alert" className="text-sm text-destructive">{error}</p>
   if (!view || view.state === "processing") {
-    return <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="size-4 animate-spin" aria-hidden /> Izvlačim događaje iz izvora…</p>
+    return (
+      <div className="flex flex-col gap-3">
+        <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="size-4 animate-spin" aria-hidden /> Izvlačim događaje iz izvora…</p>
+        {view && <ButtonLink href={`/admin/events/new?izvor=${id}`} variant="outline" className="self-start">Unesi ručno</ButtonLink>}
+      </div>
+    )
   }
   if (view.state === "failed") {
     return (
@@ -57,7 +62,7 @@ export function AdminIntakeProgress({ id }: { id: number }) {
         <div className="flex flex-wrap gap-3">
           <Button type="button" variant="outline" onClick={() => void retry()}><RotateCcw className="size-4" aria-hidden /> Pokušaj ponovno</Button>
           <ButtonLink href={`/admin/sources/${id}`} variant="outline">Otvori izvor</ButtonLink>
-          <ButtonLink href="/admin/events/new">Unesi ručno</ButtonLink>
+          <ButtonLink href={`/admin/events/new?izvor=${id}`}>Unesi ručno</ButtonLink>
         </div>
       </div>
     )

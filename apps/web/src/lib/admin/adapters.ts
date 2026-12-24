@@ -13,7 +13,7 @@ function inlineImageSrc(shot: InlineShot): string | undefined {
 
 export function adaptEventSource(src: BE): EventSource {
   const parsedJson = src.parsedJson as {
-    candidates?: BE[]; title?: string; sourceImageUrl?: string; sourceImageUrls?: string[]; parseError?: string
+    candidates?: BE[]; title?: string; intake?: unknown; sourceImageUrl?: string; sourceImageUrls?: string[]; parseError?: string
     pendingScreenshot?: InlineShot; pendingScreenshots?: InlineShot[]
     supplements?: { id?: string; at?: string; text?: string; imageUrls?: string[]; inlineImages?: unknown[]; inlineImageCount?: number }[]
   } | null
@@ -52,6 +52,7 @@ export function adaptEventSource(src: BE): EventSource {
     organizerName: (organizer?.name as string) ?? null,
     organizerEmail: (organizer?.email as string) ?? null,
     firstCandidateTitle,
+    fromIntake: Boolean(parsedJson?.intake),
   }
 }
 

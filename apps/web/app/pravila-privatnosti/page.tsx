@@ -16,7 +16,7 @@ export default function PravilaPrivatnostiPage() {
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
         <h1 className="font-heading text-3xl font-bold text-foreground">Politika privatnosti</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 22. prosinca 2026.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Zadnja izmjena: 24. prosinca 2026.</p>
 
         <div className="prose prose-neutral mt-10 max-w-none dark:prose-invert">
 
@@ -229,7 +229,20 @@ export default function PravilaPrivatnostiPage() {
             <li>Snimke sesija (uz privolu): do 30 dana.</li>
             <li>Tekst i rezultati automatske obrade u Langfuseu (samo ako je bilježenje sadržaja uključeno, vidi 2.e): naša ih aplikacija briše nakon 7 dana; u sigurnosnim kopijama pružatelja mogu ostati još do 30 dana.</li>
             <li>Tehnički zapisi automatske obrade u Langfuseu (bez poslanog teksta i slika): za njih zasad nije određen rok čuvanja i ne brišu se automatski.</li>
-            <li>Izvori poslani na automatsku obradu (tekst, poveznica, slike i PDF): čuvaju se uz izvor kako bi ga urednik mogao pregledati i kako bi se obrada mogla ponoviti; za njih zasad nije određen rok čuvanja; brišu se kad urednik obriše izvor, a na zahtjev i ranije (kao podaci računa, niže).</li>
+            <li>
+              Izvori poslani na automatsku obradu (tekst, poveznica, slike i PDF): čuvaju se uz izvor kako bi ga urednik
+              mogao pregledati i kako bi se obrada mogla ponoviti. Za izvore poslane kroz unos događaja uz automatsku obradu
+              (organizator ili urednik) određeni su rokovi brisanja: za unos koji nije dovršen (iz njega nije poslan nijedan
+              događaj, ni automatski ni ručno) 30 dana od zadnje aktivnosti, a za dovršeni unos 12 mjeseci od slanja.
+              Tada se brišu poslani tekst, slike i PDF, a kod nedovršenog unosa i prijedlozi događaja izdvojeni iz njega
+              (kod dovršenog unosa prijedlozi ostaju kao zapis onoga što je iz izvora pročitano). Ostaju događaji koji su
+              iz izvora nastali i njihova veza s izvorom, osnovni podaci o izvoru (vrsta, vrijeme slanja, poslana poveznica te predmet
+              i pošiljatelj proslijeđenog e-maila) i tehnički zapis obrade (bez sadržaja). Slika koju
+              koristi neki događaj ili drugi zapis se ne briše. Izvor koji je u obradi ili čeka pregled urednika ne briše
+              se. Automatsko brisanje po tim rokovima još nije uključeno. Dok se ne uključi, kao i za ostale izvore (npr. skupni
+              unos plakata u uredništvu), za koje rok zasad nije određen, izvori se brišu kad urednik obriše izvor, a na
+              zahtjev i ranije (kao podaci računa, niže).
+            </li>
             <li>Ostali zapisi radnji i grešaka u alatima za dijagnostiku: do 12 mjeseci.</li>
             <li>Podaci računa organizatora: čuvaju se dok je račun aktivan. Na zahtjev brišemo račun i sve vezane osobne podatke u roku od 30 dana.</li>
             <li>Objavljeni događaji mogu ostati vidljivi kao arhiva kulturnih zbivanja i nakon brisanja računa, ali bez osobnih podataka autora.</li>

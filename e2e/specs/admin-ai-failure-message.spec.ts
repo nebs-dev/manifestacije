@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test, unique } from "../support/fixtures";
 import { futureDate, localIso } from "../support/dates";
 
@@ -7,16 +8,18 @@ import { futureDate, localIso } from "../support/dates";
  * description closed a Croatian „ with an unescaped ASCII quote, and the
  * editor saw {"statusCode":500,"message":"Internal server error"}.
  *
+ * The admin's hand-added sources now go through AI-first intake: the source
+ * is stored before the model runs, and a failure is shown on its progress
+ * page with the way on (retry, or the manual form started from what was sent).
+ *
  * Only the model is stubbed (support/anthropic-stub.mjs).
  */
 
-async function pasteAndSubmit(page: import("@playwright/test").Page, text: string) {
+async function pasteAndSend(page: Page, text: string) {
   await page.goto("/admin/sources");
-  // The page has two source forms; this is the screenshot/text one.
-  const form = page.locator("#admin-source-screenshot-form");
-  await form.getByLabel(/^Tekst/).fill(text);
-  await form.getByLabel("AI parser (Claude)").check();
-  await form.getByRole("button", { name: "Kreiraj izvor" }).click();
+  await page.getByRole("button", { name: "+ Zalijepi tekst" }).click();
+  await page.getByLabel("Tekst objave ili programa").fill(text);
+  await page.getByRole("button", { name: "Izvuci podatke" }).click();
 }
 
 test("@critical a model reply that closes „ with a bare quote still creates the source", async ({ adminPage: page, ai }) => {
@@ -39,25 +42,25 @@ test("@critical a model reply that closes „ with a bare quote still creates th
     "```",
   ].join("\n"));
 
-  await pasteAndSubmit(page, `${title}, Osijek, ${date.croatian} u 19:00`);
+  await pasteAndSend(page, `${title}, Osijek, ${date.croatian} u 19:00`);
 
-  await expect(page.getByText("Izvor kreiran")).toBeVisible();
+  await expect(page).toHaveURL(/\/admin\/sources\/\d+$/);
+  await expect(page.getByLabel("Naslov")).toHaveValue(title);
 });
 
-test("@critical an unreadable model reply shows a Croatian message with a reference ID and keeps the pasted text", async ({ adminPage: page, ai }) => {
+test("@critical an unreadable model reply keeps the source, says so in Croatian, and the manual form starts from the pasted text", async ({ adminPage: page, ai }) => {
   const text = `${unique("E2E nečitljivo")} — program za vikend`;
   await ai.willReturnProse();
 
-  const response = page.waitForResponse((res) => res.url().endsWith("/api/admin/event-sources/manual-email"));
-  await pasteAndSubmit(page, text);
-  const failed = await response;
-  const requestId = failed.headers()["x-request-id"];
+  await pasteAndSend(page, text);
 
-  expect(failed.status()).toBe(502);
-  expect(requestId).toMatch(/^[A-Za-z0-9._:-]{6,128}$/);
-  await expect(page.getByText("Kreiranje neuspješno")).toBeVisible();
-  await expect(page.getByText(`Referentni broj: ${requestId}`)).toBeVisible();
-  await expect(page.getByText("AI nije vratio čitljiv rezultat", { exact: false })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin\/events\/new\/ai\/\d+$/);
+  await expect(page.getByRole("alert").filter({ hasText: "Izvor je spremljen" })).toBeVisible();
   await expect(page.getByText("statusCode")).toHaveCount(0);
-  await expect(page.locator("#admin-source-screenshot-form").getByLabel(/^Tekst/)).toHaveValue(text);
+  await expect(page.getByRole("button", { name: "Pokušaj ponovno" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Unesi ručno" }).click();
+  await expect(page).toHaveURL(/\/admin\/events\/new\?izvor=\d+$/);
+  await expect(page.getByRole("region", { name: "Izvor" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Opis" })).toHaveValue(text);
 });

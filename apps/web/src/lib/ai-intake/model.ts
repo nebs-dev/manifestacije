@@ -61,6 +61,8 @@ export type IntakeView = {
   text: string | null
   images: string[]
   inlineImages: number
+  /** The hosted copy of each inline image, once one was kept for the manual form. */
+  keptImages?: (string | null)[]
   document: { pageCount: number; sizeBytes: number; readMode: "text" | "document" } | null
   createdAt: string
   candidates: IntakeCandidate[]
@@ -159,19 +161,39 @@ export function editBody(edit: CandidateEdit) {
 /** Fields that can be set once for many events. Only the ones the person filled are applied. */
 export type SharedFields = Partial<Pick<CandidateEdit, "cityName" | "venueName" | "address" | "categoryId" | "isFree" | "priceText" | "ticketUrl" | "imageUrl">>
 
+const PLACE_FIELDS: (keyof SharedFields)[] = ["cityName", "venueName", "address"]
+const blank = (value: unknown) => value === undefined || value === null || (typeof value === "string" && value.trim() === "")
+const sameValue = (a: unknown, b: unknown) =>
+  typeof a === "string" && typeof b === "string" ? a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase() : a === b
+
 /**
  * Applies the shared fields to the selected candidates only, by an explicit
  * action; candidates not selected are returned unchanged. An empty shared
- * field changes nothing (it never clears what a candidate has).
+ * field changes nothing (it never clears what a candidate has). A candidate
+ * with a different value of its own keeps it and is reported in `conflicts`;
+ * only `overwrite`, the person's second explicit choice, replaces it. A price
+ * left as "not stated" (null) is a value, like free or paid.
  */
-export function applySharedFields(edits: Record<number, CandidateEdit>, selected: Set<number>, shared: SharedFields): Record<number, CandidateEdit> {
-  const filled = Object.fromEntries(Object.entries(shared).filter(([, value]) => value !== undefined && value !== "")) as SharedFields
+export function applySharedFields(edits: Record<number, CandidateEdit>, selected: Set<number>, shared: SharedFields, overwrite = false): { edits: Record<number, CandidateEdit>; conflicts: { index: number; fields: (keyof SharedFields)[] }[] } {
+  const filled = Object.entries(shared).filter(([key, value]) => value !== undefined && (key === "isFree" || value !== "")) as [keyof SharedFields, unknown][]
   const next: Record<number, CandidateEdit> = {}
+  const conflicts: { index: number; fields: (keyof SharedFields)[] }[] = []
   for (const [key, edit] of Object.entries(edits)) {
     const index = Number(key)
-    next[index] = selected.has(index) ? { ...edit, ...filled } : edit
+    if (!selected.has(index)) { next[index] = edit; continue }
+    const changed: Partial<CandidateEdit> = {}
+    const kept: (keyof SharedFields)[] = []
+    for (const [field, value] of filled) {
+      const current = edit[field]
+      if (sameValue(current, value)) continue
+      if (!overwrite && !blank(current)) { kept.push(field); continue }
+      Object.assign(changed, { [field]: value })
+    }
+    if (kept.length) conflicts.push({ index, fields: kept })
+    const movedPlace = PLACE_FIELDS.some((field) => field in changed)
+    next[index] = Object.keys(changed).length ? { ...edit, ...changed, ...(movedPlace ? { lat: undefined, lng: undefined } : {}) } : edit
   }
-  return next
+  return { edits: next, conflicts }
 }
 
 /**

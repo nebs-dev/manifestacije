@@ -6,6 +6,7 @@ import { Check, Loader2, Plus, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { SourceSharedFields } from "@/components/admin/source-shared-fields"
 import { authedFetch } from "@/lib/admin/api"
 import { createEventsFromSource } from "@/lib/ai-intake/api"
 import type { ItemResult } from "@/lib/ai-intake/model"
@@ -178,6 +179,10 @@ export function CandidateRail({
           />
           Odaberi sve neobrađene
         </label>
+      )}
+
+      {selected.size > 0 && (
+        <SourceSharedFields sourceId={sourceId} selected={[...selected].sort((a, b) => a - b)} beforeApply={beforeBulk} onApplied={onBulkDone} />
       )}
 
       {selected.size > 0 && (

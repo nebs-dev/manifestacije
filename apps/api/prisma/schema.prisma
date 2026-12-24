@@ -723,3 +723,25 @@ model LangfuseContentTrace {
   deleteSentAt DateTime?
   @@index([createdAt])
 }
+
+/// One pass of the source cleanup (see src/source-cleanup): counts and
+/// reasons only, never content. `dryRun` passes change nothing else.
+model SourceCleanupRun {
+  id         Int       @id @default(autoincrement())
+  /// "dry_run" | "apply"
+  mode       String
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  scanned    Int       @default(0)
+  eligible   Int       @default(0)
+  cleaned    Int       @default(0)
+  errors     Int       @default(0)
+  /// { reason: count } for sources left alone.
+  skipped    Json
+  /// { pdfs, inlineImages, hostedImagesDeleted, hostedImagesKept, texts, candidates }
+  removed    Json
+  /// Ids of the sources cleaned (or, in a dry run, that would be).
+  sourceIds  Int[]
+
+  @@index([startedAt])
+}

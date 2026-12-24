@@ -139,7 +139,7 @@ export function SourceReview({
             <EmptyState title="Nema kandidata" description="Ovaj izvor nije dao nijednog kandidata." />
           ) : active ? (
             <ParsedCandidateCard
-              key={active.id}
+              key={cardKey(active)}
               candidate={active}
               alwaysOpen
               onUpdate={onReparse}
@@ -162,6 +162,16 @@ export function SourceReview({
       <SourceTools source={source} onReparse={onReparse} />
     </div>
   )
+}
+
+/**
+ * The open card keeps its own copy of the candidate's fields; shared values
+ * written to the stored candidate (the rail's "Zajednički podaci") must reach
+ * it, so its key changes with them and the card starts again from the new
+ * values. Edits in progress are never lost this way: the rail asks first.
+ */
+function cardKey(candidate: ParsedCandidate) {
+  return [candidate.id, candidate.city, candidate.venueName, candidate.address, candidate.category, candidate.isFree, candidate.priceText, candidate.ticketUrl, candidate.sourceUrl].join("|")
 }
 
 /** One line of source context, in place of three stacked cards. */
@@ -202,7 +212,11 @@ function SourceStrip({
       </span>
       {source.from && <span className="truncate text-sm text-muted-foreground">{source.from}</span>}
       <span className="text-sm text-muted-foreground">{formatDateTime(source.createdAt)}</span>
-      <Button variant="outline" size="sm" className="ml-auto" onClick={handleReparse} disabled={reparsing}>
+      {/* An AI-first submission keeps what was sent; the manual form starts from it (partial or failed extraction). */}
+      {source.fromIntake && (
+        <ButtonLink variant="outline" size="sm" className="ml-auto" href={`/admin/events/new?izvor=${source.id}`}>Unesi ručno iz izvora</ButtonLink>
+      )}
+      <Button variant="outline" size="sm" className={source.fromIntake ? "" : "ml-auto"} onClick={handleReparse} disabled={reparsing}>
         {reparsing ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <RefreshCw data-icon="inline-start" />}
         {reparsing ? "Reparsiranje…" : "Ponovno parsiraj"}
       </Button>

@@ -10,10 +10,10 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { PricingSelect } from "@/components/pricing-select"
 import { EventScheduleEditor } from "@/components/event-schedule-editor"
+import { fieldList, SharedFieldsForm } from "@/components/ai-intake/shared-fields-form"
 import { API_URL } from "@/lib/api"
 import { ignoreIntakeCandidates, submitOrganizerIntake } from "@/lib/ai-intake/api"
 import { trackEvent } from "@/lib/analytics"
-import { PRICING_OPTIONS, pricingState, pricingValue } from "@/lib/pricing"
 import {
   applySharedFields, editBody, editProblems, failedIndexes, FIELD_LABELS, formatWhen, initialEdit, initialSelection,
   type CandidateEdit, type Category, type IntakeCandidate, type IntakeView, type SharedFields, type SubmitResult,
@@ -114,6 +114,7 @@ export function BatchReview({ view, onUpdated, doneHref }: { view: IntakeView; o
   const [selected, setSelected] = useState<Set<number>>(() => initialSelection(view.candidates))
   const [open, setOpen] = useState<Set<number>>(new Set())
   const [shared, setShared] = useState<SharedFields>({})
+  const [sharedConflicts, setSharedConflicts] = useState<{ index: number; fields: (keyof SharedFields)[] }[]>([])
   const [sending, setSending] = useState(false)
   const [result, setResult] = useState<SubmitResult | null>(null)
   const sendingRef = useRef(false)
@@ -152,9 +153,12 @@ export function BatchReview({ view, onUpdated, doneHref }: { view: IntakeView; o
     onUpdated(next)
   }
 
-  function applyShared() {
-    setEdits((current) => applySharedFields(current, selected, shared))
-    toast.success(`Zajednički podaci primijenjeni na ${selected.size} ${selected.size === 1 ? "događaj" : "događaja"}.`)
+  function applyShared(targets: Set<number>, overwrite: boolean) {
+    const { edits: next, conflicts } = applySharedFields(edits, targets, shared, overwrite)
+    setEdits(next)
+    setSharedConflicts(conflicts)
+    const changed = [...targets].filter((index) => next[index] !== edits[index]).length
+    toast.success(`Zajednički podaci primijenjeni na ${changed} ${changed === 1 ? "događaj" : "događaja"}.${conflicts.length ? ` ${conflicts.length} ima drugačije vrijednosti.` : ""}`)
   }
 
   async function send(indexes: number[]) {
@@ -169,7 +173,7 @@ export function BatchReview({ view, onUpdated, doneHref }: { view: IntakeView; o
     sendingRef.current = true
     setSending(true)
     try {
-      const outcome = await submitOrganizerIntake(view.id, indexes.map((index) => ({ candidateIndex: index, event: editBody(edits[index]) })))
+      const outcome = await submitOrganizerIntake(view.id, indexes.map((index) => ({ candidateIndex: index, event: editBody(edits[index]), dateConfirmed: edits[index].dateConfirmed })))
       if (!outcome.ok) { toast.error("Slanje nije uspjelo", { description: outcome.message }); return }
       // A retry only sends the failed ones; earlier results for the others stay.
       setResult((previous) => {
@@ -219,29 +223,19 @@ export function BatchReview({ view, onUpdated, doneHref }: { view: IntakeView; o
         <details className="rounded-xl border border-border p-3">
           <summary className="cursor-pointer text-sm font-medium">Zajednički podaci za odabrane</summary>
           <p className="mt-1 text-xs text-muted-foreground">Ispunite samo ono što je isto za sve odabrane događaje. Prazna polja ništa ne mijenjaju.</p>
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1"><Label htmlFor="shared-city">Grad</Label><Input id="shared-city" value={shared.cityName ?? ""} onChange={(e) => setShared({ ...shared, cityName: e.target.value })} /></div>
-            <div className="flex flex-col gap-1"><Label htmlFor="shared-venue">Mjesto / dvorana</Label><Input id="shared-venue" value={shared.venueName ?? ""} onChange={(e) => setShared({ ...shared, venueName: e.target.value })} /></div>
-            <div className="flex flex-col gap-1"><Label htmlFor="shared-address">Adresa</Label><Input id="shared-address" value={shared.address ?? ""} onChange={(e) => setShared({ ...shared, address: e.target.value })} /></div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="shared-category">Kategorija</Label>
-              <select id="shared-category" className={selectClass} value={shared.categoryId ?? ""} onChange={(e) => setShared({ ...shared, categoryId: e.target.value ? Number(e.target.value) : undefined })}>
-                <option value="">Bez promjene</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+          <div className="mt-3"><SharedFieldsForm idPrefix="shared" value={shared} onChange={setShared} categories={categories} /></div>
+          <Button type="button" className="mt-3" variant="secondary" disabled={!selected.size} onClick={() => applyShared(selected, false)}>Primijeni na odabrane ({selected.size})</Button>
+          {sharedConflicts.length > 0 && (
+            <div role="status" className="mt-3 flex flex-col gap-2 rounded-md bg-amber-50 p-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+              <p>Nije promijenjeno jer već imaju drugačiju vrijednost:</p>
+              <ul className="list-disc pl-5 text-xs">
+                {sharedConflicts.map((c) => <li key={c.index}>{edits[c.index]?.title || "Bez naziva"}: {fieldList(c.fields)}</li>)}
+              </ul>
+              <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => applyShared(new Set(sharedConflicts.map((c) => c.index)), true)}>
+                Zamijeni i kod njih ({sharedConflicts.length})
+              </Button>
             </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="shared-pricing">Način naplate</Label>
-              <select id="shared-pricing" className={selectClass} value={shared.isFree === undefined ? "" : pricingState(shared.isFree)}
-                onChange={(e) => setShared({ ...shared, isFree: e.target.value === "" ? undefined : pricingValue(e.target.value) })}>
-                <option value="">Bez promjene</option>
-                {PRICING_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1"><Label htmlFor="shared-price">Cijena</Label><Input id="shared-price" value={shared.priceText ?? ""} onChange={(e) => setShared({ ...shared, priceText: e.target.value })} /></div>
-            <div className="flex flex-col gap-1 sm:col-span-2"><Label htmlFor="shared-ticket">Link za ulaznice</Label><Input id="shared-ticket" inputMode="url" value={shared.ticketUrl ?? ""} onChange={(e) => setShared({ ...shared, ticketUrl: e.target.value })} /></div>
-          </div>
-          <Button type="button" className="mt-3" variant="secondary" disabled={!selected.size} onClick={applyShared}>Primijeni na odabrane ({selected.size})</Button>
+          )}
         </details>
       )}
 

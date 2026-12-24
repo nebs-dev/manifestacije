@@ -39,23 +39,35 @@ describe("initialEdit", () => {
 })
 
 describe("applySharedFields", () => {
-  const a = initialEdit(candidate({ index: 0 }), view, categories)
+  const a = initialEdit(candidate({ index: 0, venueName: "", lat: 45.5, lng: 18.7 }), view, categories)
   const b = initialEdit(candidate({ index: 1, city: "Vukovar", venueName: "Dom" }), view, categories)
-  it("changes the selected candidates only", () => {
-    const next = applySharedFields({ 0: a, 1: b }, new Set([0]), { venueName: "Tvrđa", isFree: true })
-    expect(next[0].venueName).toBe("Tvrđa")
-    expect(next[0].isFree).toBe(true)
-    expect(next[1]).toBe(b)
+  it("changes the selected candidates only, and drops coordinates of a place it changed", () => {
+    const { edits, conflicts } = applySharedFields({ 0: a, 1: b }, new Set([0]), { venueName: "Tvrđa", isFree: true })
+    expect(edits[0].venueName).toBe("Tvrđa")
+    expect(edits[0].isFree).toBe(true)
+    expect(edits[0].lat).toBeUndefined()
+    expect(edits[1]).toBe(b)
+    expect(conflicts).toEqual([])
   })
   it("never clears a value with an empty shared field", () => {
-    const next = applySharedFields({ 0: a, 1: b }, new Set([0, 1]), { cityName: "", venueName: undefined, priceText: "5 EUR" })
-    expect(next[1].cityName).toBe("Vukovar")
-    expect(next[1].venueName).toBe("Dom")
-    expect(next[1].priceText).toBe("5 EUR")
+    const { edits } = applySharedFields({ 0: a, 1: b }, new Set([0, 1]), { cityName: "", venueName: undefined, priceText: "5 EUR" })
+    expect(edits[1].cityName).toBe("Vukovar")
+    expect(edits[1].venueName).toBe("Dom")
+    expect(edits[1].priceText).toBe("5 EUR")
   })
-  it("can set the price to explicitly not stated (null is a value, not empty)", () => {
+  it("keeps a candidate's own different value and reports it, until the person asks to replace it", () => {
+    const kept = applySharedFields({ 0: a, 1: b }, new Set([0, 1]), { venueName: "Tvrđa", cityName: "vukovar" })
+    expect(kept.edits[1].venueName).toBe("Dom")
+    expect(kept.edits[0].venueName).toBe("Tvrđa")
+    expect(kept.conflicts).toEqual([{ index: 0, fields: ["cityName"] }, { index: 1, fields: ["venueName"] }])
+    const replaced = applySharedFields(kept.edits, new Set([1]), { venueName: "Tvrđa" }, true)
+    expect(replaced.edits[1].venueName).toBe("Tvrđa")
+    expect(replaced.conflicts).toEqual([])
+  })
+  it("treats price not stated (null) as a value: it fills an unknown price and conflicts with a known one", () => {
     const paid: CandidateEdit = { ...a, isFree: false }
-    expect(applySharedFields({ 0: paid }, new Set([0]), { isFree: null })[0].isFree).toBeNull()
+    expect(applySharedFields({ 0: paid }, new Set([0]), { isFree: null }).conflicts).toEqual([{ index: 0, fields: ["isFree"] }])
+    expect(applySharedFields({ 0: paid }, new Set([0]), { isFree: null }, true).edits[0].isFree).toBeNull()
   })
 })
 
