@@ -112,16 +112,16 @@ describe("content quality view", () => {
   it("an archived event also leaves the notes list and every count, as a fresh report would", async () => {
     api.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
     vi.stubGlobal("confirm", vi.fn().mockReturnValue(true))
-    const noted = { ...report, events: [...report.events, summary(1791, "Koncert – Kune", { issues: [{ code: "missing_price", severity: "suggested", group: "info", message: "Nije navedeno." }] })] }
+    const noted = { ...report, counts: { ...report.counts, missing_price: 3 }, events: [...report.events, summary(1791, "Koncert – Kune", { issues: [{ code: "missing_price", severity: "suggested", group: "info", message: "Nije navedeno." }] })] }
     const notes = () => [...container.querySelectorAll('li[aria-labelledby] a')].map((a) => a.getAttribute("href"))
     const chip = (name: RegExp) => [...container.querySelectorAll("button")].find((b) => name.test(b.textContent ?? ""))?.textContent
     await act(async () => root.render(<ContentQualityView report={noted} />))
     expect(notes()).toContain("/admin/events/1791")
-    const before = chip(/^Nema cijene/)
+    expect(chip(/^Nema cijene/)).toMatch(/\D3\D*$/)
     await act(async () => button(/Arhiviraj #1791 kao višak/).click())
     expect(notes()).toEqual(["/admin/events/1743", "/admin/events/1500", "/admin/events/1501"])
     expect(container.textContent).toContain("3 s nekom napomenom")
-    expect(chip(/^Nema cijene/)).not.toBe(before)
+    expect(chip(/^Nema cijene/)).toMatch(/\D2\D*$/)
   })
 
   it("filters to findings whose information is already in the description", async () => {

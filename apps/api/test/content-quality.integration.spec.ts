@@ -98,6 +98,48 @@ integration("duplicate decisions from the content-quality screen, in PostgreSQL"
     expect(await statusOf(b)).toBe("ARCHIVED");
   });
 
+  it("the matcher still refreshes the reason of a pair nobody has decided", async () => {
+    const pairKey = { eventAId: Math.min(a, b), eventBId: Math.max(a, b) };
+    await prisma.event.updateMany({ where: { id: { in: [a, b] } }, data: { title: "QA kvaliteta isti naslov" } });
+    await prisma.eventDuplicateCandidate.create({ data: { ...pairKey, score: 0.1, reason: "Staro" } });
+    await queue.detectForEvent(a);
+    expect(await prisma.eventDuplicateCandidate.findUniqueOrThrow({ where: { eventAId_eventBId: pairKey } })).toMatchObject({ status: "OPEN", reason: expect.stringContaining("Podudaranje naslova") });
+    // Rescoring never reopens a pair judged different, and a new pair starts open.
+    await prisma.eventDuplicateCandidate.update({ where: { eventAId_eventBId: pairKey }, data: { status: "DISMISSED", score: 0.1 } });
+    await prisma.event.update({ where: { id: c }, data: { title: "QA kvaliteta isti naslov" } });
+    await queue.detectForEvent(a);
+    const dismissed = await prisma.eventDuplicateCandidate.findUniqueOrThrow({ where: { eventAId_eventBId: pairKey } });
+    expect(dismissed.status).toBe("DISMISSED");
+    expect(dismissed.score).toBeGreaterThan(0.5);
+    expect(await pairStatus(a, c)).toBe("OPEN");
+    expect(Math.abs(Date.now() - dismissed.updatedAt.getTime())).toBeLessThan(60_000);
+  });
+
+  it("records which event was archived and which kept, also for a pair the matcher already proposed and after the survivor changed", async () => {
+    const pairKey = { eventAId: Math.min(a, b), eventBId: Math.max(a, b) };
+    await prisma.event.updateMany({ where: { id: { in: [a, b] } }, data: { title: "QA kvaliteta isti naslov", publishedAt: new Date() } });
+    await prisma.eventDuplicateCandidate.create({ data: { ...pairKey, score: 0.9, reason: "Sličan naslov" } });
+    const reason = async () => (await prisma.eventDuplicateCandidate.findUniqueOrThrow({ where: { eventAId_eventBId: pairKey } })).reason;
+    await service.archiveDuplicate({ keepId: a, archiveId: b }, 1);
+    expect(await reason()).toContain(`arhiviran #${b}, zadržan #${a}`);
+    // An edit of the kept event runs the matcher again; it does not rewrite a decided pair.
+    await queue.detectForEvent(a);
+    expect(await reason()).toContain(`arhiviran #${b}, zadržan #${a}`);
+    // Restored in the editor, then the other one is chosen as the surplus.
+    await prisma.event.update({ where: { id: b }, data: { status: "PUBLISHED" } });
+    await service.archiveDuplicate({ keepId: b, archiveId: a }, 1);
+    expect(await reason()).toContain(`arhiviran #${a}, zadržan #${b}`);
+  });
+
+  it("a queue merge archives nothing, so the refusal of a later dismissal does not claim it did", async () => {
+    const row = await prisma.eventDuplicateCandidate.create({ data: { eventAId: Math.min(a, b), eventBId: Math.max(a, b), score: 0.9, reason: "QA" } });
+    await queue.merge(row.id);
+    const message = await queue.dismiss(row.id).then(() => "", (error: Error) => error.message);
+    expect(message).toMatch(/već/);
+    expect(message).not.toMatch(/arhiviran/);
+    expect([await statusOf(a), await statusOf(b)]).toEqual(["PUBLISHED", "PUBLISHED"]);
+  });
+
   it("a decision from the duplicate queue waits for an archive under way and never overwrites it", async () => {
     const row = await prisma.eventDuplicateCandidate.create({ data: { eventAId: Math.min(a, b), eventBId: Math.max(a, b), score: 0.9, reason: "QA" } });
     hold = gate();

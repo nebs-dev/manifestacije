@@ -125,7 +125,7 @@ export class ContentQualityService {
       }
       // On its own connection: this transaction holds only the advisory locks, never the event's row.
       await this.admin.setEventStatus(archiveId, EventStatus.ARCHIVED, userId);
-      if (existing?.status !== DuplicateStatus.MERGED) await this.record(tx, low, high, DuplicateStatus.MERGED, `Duplikat: arhiviran #${archiveId}, zadržan #${keepId} (Kvaliteta sadržaja)`);
+      await this.record(tx, low, high, DuplicateStatus.MERGED, `Duplikat: arhiviran #${archiveId}, zadržan #${keepId} (Kvaliteta sadržaja)`);
       return { eventAId: low, eventBId: high, status: DuplicateStatus.MERGED, archivedId: archiveId };
     }, { timeout: 20_000 });
   }
@@ -147,10 +147,11 @@ export class ContentQualityService {
     return { low, high };
   }
 
+  /** An archive's reason names the event archived and the one kept, so it replaces the matcher's on an existing row; a dismissal leaves that one in place. */
   private record(tx: Prisma.TransactionClient, low: number, high: number, status: DuplicateStatus, reason: string) {
     return tx.eventDuplicateCandidate.upsert({
       where: { eventAId_eventBId: { eventAId: low, eventBId: high } },
-      update: { status },
+      update: status === DuplicateStatus.MERGED ? { status, reason } : { status },
       create: { eventAId: low, eventBId: high, score: 0, reason, status },
     });
   }

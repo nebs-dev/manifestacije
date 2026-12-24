@@ -1,6 +1,6 @@
 import { DuplicateInput, duplicateSlots, matchDuplicate, publicDuplicate, titleSimilarity } from "./duplicate-matching";
 import { ConflictException, Injectable } from "@nestjs/common";
-import { DuplicateStatus } from "@prisma/client";
+import { DuplicateStatus, Prisma } from "@prisma/client";
 import { lockDuplicateDecision } from "./decision-lock";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -49,11 +49,19 @@ export class DuplicatesService {
     const event = await this.prisma.event.findUnique({ where: { id: eventId }, include: { venue: true, city: true, occurrences: true } });
     if (!event || event.status === "REJECTED") return [];
     const matches = await this.candidates({ ...event, cityName: event.city?.name || event.cityName, venueName: event.venue?.name }, eventId);
-    return Promise.all(matches.map(({ event: other, score, reasons }) => {
-      const eventAId = Math.min(event.id, other.id), eventBId = Math.max(event.id, other.id), reason = reasons.join(" · ");
-      return this.prisma.eventDuplicateCandidate.upsert({ where: { eventAId_eventBId: { eventAId, eventBId } },
-        update: { score, reason }, create: { eventAId, eventBId, score, reason } });
-    }));
+    if (!matches.length) return [];
+    const rows = matches.map(({ event: other, score, reasons }) => ({ eventAId: Math.min(event.id, other.id), eventBId: Math.max(event.id, other.id), score, reason: reasons.join(" · ") }));
+    // One statement for all pairs. A decision is never changed here, and a
+    // merged pair keeps its reason: it records which event was archived and
+    // which one stayed.
+    return this.prisma.$queryRaw<{ id: number }[]>`
+      INSERT INTO "EventDuplicateCandidate" AS pair ("eventAId", "eventBId", "score", "reason", "updatedAt")
+      VALUES ${Prisma.join(rows.map((row) => Prisma.sql`(${row.eventAId}, ${row.eventBId}, ${row.score}, ${row.reason}, now() AT TIME ZONE 'UTC')`))}
+      ON CONFLICT ("eventAId", "eventBId") DO UPDATE SET
+        "score" = EXCLUDED."score",
+        "reason" = CASE WHEN pair."status" = 'MERGED' THEN pair."reason" ELSE EXCLUDED."reason" END,
+        "updatedAt" = EXCLUDED."updatedAt"
+      RETURNING pair."id"`;
   }
 
   list() {
@@ -81,7 +89,7 @@ export class DuplicatesService {
       if (current.status === status) return current;
       if (current.status !== DuplicateStatus.OPEN) {
         throw new ConflictException(current.status === DuplicateStatus.MERGED
-          ? "Ovaj par je već riješen kao duplikat (jedan je događaj arhiviran). Osvježite stranicu."
+          ? "Ovaj par je već riješen kao duplikat. Osvježite stranicu."
           : "Ovaj par je već označen kao „nisu duplikati”. Osvježite stranicu.");
       }
       return tx.eventDuplicateCandidate.update({ where: { id }, data: { status } });

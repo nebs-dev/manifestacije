@@ -244,7 +244,7 @@ describe("content quality: the admin endpoint", () => {
     await expect(service.archiveDuplicate({ keepId: 1338, archiveId: 1791 }, 7)).resolves.toEqual({ eventAId: 1338, eventBId: 1791, status: "MERGED", archivedId: 1791 });
     // Through the editor's own status change, so the public pages are revalidated as for any archive.
     expect(setStatus).toHaveBeenCalledWith(1791, "ARCHIVED", 7);
-    expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { eventAId_eventBId: { eventAId: 1338, eventBId: 1791 } }, update: { status: "MERGED" } }));
+    expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { eventAId_eventBId: { eventAId: 1338, eventBId: 1791 } }, update: { status: "MERGED", reason: "Duplikat: arhiviran #1791, zadržan #1338 (Kvaliteta sadržaja)" } }));
     expect(prisma.event.delete).not.toHaveBeenCalled();
   });
 
@@ -256,13 +256,14 @@ describe("content quality: the admin endpoint", () => {
     expect(setStatus).not.toHaveBeenCalled();
   });
 
-  it("archives again without a second record when the pair is already merged (a repeated click)", async () => {
+  it("archives again on the same record when the pair is already merged, keeping its reason current", async () => {
     const prisma = prismaWith([]);
     prisma.eventDuplicateCandidate.findUnique.mockResolvedValue({ status: "MERGED" });
     const setStatus = jest.fn().mockResolvedValue({ id: 1791, status: "ARCHIVED" });
     await expect(new ContentQualityService(prisma as never, { setEventStatus: setStatus } as never).archiveDuplicate({ keepId: 1338, archiveId: 1791 }, 7)).resolves.toMatchObject({ status: "MERGED", archivedId: 1791 });
     expect(setStatus).toHaveBeenCalledWith(1791, "ARCHIVED", 7);
-    expect(prisma.eventDuplicateCandidate.upsert).not.toHaveBeenCalled();
+    expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { eventAId_eventBId: { eventAId: 1338, eventBId: 1791 } }, update: { status: "MERGED", reason: expect.stringContaining("arhiviran #1791, zadržan #1338") } }));
   });
 
   it("refuses to archive an event as a duplicate of itself", async () => {
