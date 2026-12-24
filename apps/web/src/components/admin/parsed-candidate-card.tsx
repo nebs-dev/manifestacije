@@ -241,6 +241,8 @@ export function ParsedCandidateCard({
       else if (field in form) (next as Record<string, unknown>)[field] = String(proposal[field] ?? "")
     }
     setForm((current) => ({ ...current, ...next }))
+    // A point belongs to the place it was found for.
+    if ("city" in next || "address" in next || "venueName" in next) setLocation(null)
     if (selected.some((field) => field === "startsAt" || field === "endsAt" || field === "isAllDay" || field === "occurrences")) {
       setScheduleRows(scheduleRowsFromEvent({
         startsAt: selected.includes("startsAt") ? proposal.startsAt ?? candidate.startsAt : candidate.startsAt,
@@ -282,9 +284,9 @@ export function ParsedCandidateCard({
   function pickVenue(venue: VenueSuggestion) {
     setDirty(true)
     setForm((current) => ({ ...current, venueName: venue.name, address: venue.address || current.address, city: venue.cityName || current.city }))
-    if (venue.lat !== null && venue.lng !== null) {
-      setLocation({ address: venue.address || venue.name, lat: venue.lat, lng: venue.lng, cityName: venue.cityName })
-    }
+    setLocation(venue.lat !== null && venue.lng !== null
+      ? { address: venue.address || venue.name, lat: venue.lat, lng: venue.lng, cityName: venue.cityName }
+      : null)
   }
 
   function toggleCategory(id: number) {

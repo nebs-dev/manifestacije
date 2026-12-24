@@ -340,6 +340,14 @@ integration("automatic placing, in PostgreSQL", () => {
     expect(await prisma.locationResolution.findFirstOrThrow()).toMatchObject({ placeId: "id-new" });
   });
 
+  it("does not follow a place that Google now puts in another town", async () => {
+    const event = await admin.createEvent(dto({ address: "Gajeva 28" }), adminId);
+    await locations.idle();
+    geocoder.locate.mockResolvedValue({ lat: 43.5, lng: 16.4 });
+    await locations.refreshExpiring(new Date(Date.now() + 26 * 86_400_000));
+    expect(await pointOf(event.id)).toEqual([45.01, 16.01]);
+  });
+
   describe("backfill", () => {
     const old = (slug: string, over: object) => prisma.event.create({ data: { title: slug, slug: `qa-${slug}`, description: "Opis", categoryId, startsAt: new Date(future(5)), cityId, cityName: TOWN, status: "PUBLISHED", ...over } });
 
@@ -376,6 +384,18 @@ integration("automatic placing, in PostgreSQL", () => {
       await locations.retryDue();
       expect(await pointOf(a.id)).toBeNull();
       expect(await pointOf(b.id)).toEqual([45.4, 16.4]);
+    });
+
+    it("taking back also withdraws an answer that was held back from its event", async () => {
+      const event = await old("h", { address: "Gajeva 28", organizerId: organizer.id });
+      const plan = await backfill.plan();
+      const revision = await prisma.eventRevision.create({ data: { eventId: event.id, organizerId: organizer.id, original: {}, proposed: {}, baseUpdatedAt: new Date(), baseFingerprint: "x" } });
+      const run = await backfill.apply(plan);
+      expect(run).toMatchObject({ applied: [], skipped: [event.id] });
+      await backfill.rollback(run.jobId);
+      await prisma.eventRevision.delete({ where: { id: revision.id } });
+      await locations.retryDue();
+      expect(await pointOf(event.id)).toBeNull();
     });
 
     it("leaves an event edited after the plan alone", async () => {

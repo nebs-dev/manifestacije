@@ -95,6 +95,25 @@ describe("candidate review", () => {
     await press("Kreiraj događaj")
     expect(sent()).toMatchObject({ address: "Županijska 9", lat: null, lng: null })
   })
+  it("drops the place found when a suggested city is accepted", async () => {
+    await render(card({ _proposal: { city: "Đakovo" } }))
+    if (!container.textContent!.includes("Kreiraj događaj")) await open()
+    expect(container.textContent).toContain("Pronađeno automatski")
+    await act(async () => [...container.querySelectorAll("button")].find((b) => /Primijeni/.test(b.textContent ?? ""))!.click())
+    expect(container.textContent).not.toContain("Pronađeno automatski")
+    await press("Kreiraj događaj")
+    expect(sent()).toMatchObject({ city: "Đakovo", lat: null, lng: null })
+  })
+  it("drops the place found when a venue without a point is chosen", async () => {
+    admin.mockImplementation(async (path: string) => response(path.includes("/venues/search") ? [{ id: 4, name: "Exit", address: "Županijska 9", cityName: "Osijek", cityId: 1, lat: null, lng: null, label: "Exit" }] : path.endsWith("/check") ? { hiddenMatch: false, matches: [] } : []))
+    await render(card())
+    await open()
+    const venue = container.querySelector<HTMLInputElement>('[role="combobox"]')!
+    await type(venue, "Exi")
+    await vi.waitFor(() => expect(container.querySelector('[role="option"]')).not.toBeNull())
+    await act(async () => container.querySelector<HTMLElement>('[role="option"]')!.click())
+    expect(container.textContent).not.toContain("Pronađeno automatski")
+  })
   it("says why a place was not found, until the place is corrected", async () => {
     await render(card({ lat: undefined, lng: undefined, locationNote: "Više mjesta odgovara ovom nazivu." }))
     await open()

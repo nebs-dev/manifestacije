@@ -341,10 +341,10 @@ export class LocationsService {
           continue;
         }
         let placeId = row.placeId;
+        const town = await this.prisma.city.findFirst({ where: { name: { equals: row.cityName, mode: "insensitive" } }, select: { lat: true, lng: true } });
         let fresh = await this.geocoder.locate(row.placeId!);
-        if (!fresh) {
-          // Google no longer knows the place by this id: asked for again by name.
-          const town = await this.prisma.city.findFirst({ where: { name: { equals: row.cityName, mode: "insensitive" } }, select: { lat: true, lng: true } });
+        if (!fresh || farFromTown(fresh, town)) {
+          // Google no longer knows the place by this id, or knows another by it: asked for again by name.
           const match = await this.ask(row, town);
           if (match.status !== "RESOLVED") {
             // Its events keep the last known point; a new one at this place waits for a person.

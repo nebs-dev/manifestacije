@@ -125,6 +125,9 @@ describe("editing an event", () => {
       expect(await update({ venueName: "Exit" })).toMatchObject({ venueId: 4, address: "Županijska 9", ...POINT });
       expect(db.venue.upsert).not.toHaveBeenCalled();
     });
+    it("known, with the old point removed: still its address with its point", async () => {
+      expect(await fixture({ event: at, venue: exit }).update({ venueName: "Exit", lat: null, lng: null })).toMatchObject({ address: "Županijska 9", ...POINT });
+    });
     it("an address sent unchanged stays the event's own, and is not written to the venue", async () => {
       const { update, db } = fixture({ event: at, venue: exit });
       expect(await update({ venueName: "Exit", address: "Kapucinska 41" })).toMatchObject({ venueId: 4, address: "Kapucinska 41" });
@@ -148,6 +151,6 @@ describe("editing an event", () => {
   it("removes a cleared point and looks the place up again", async () => {
     const { update, locations } = fixture();
     expect(await update({ address: "", lat: null, lng: null })).toMatchObject({ lat: null, lng: null });
-    expect(locations.settleSoon).not.toHaveBeenCalledWith(8);
+    expect(locations.settleSoon).toHaveBeenCalledWith(7);
   });
 });

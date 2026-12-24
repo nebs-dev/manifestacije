@@ -103,6 +103,16 @@ describe("near misses", () => {
     expect(venue("Sportska dvorana", "Osijek", hall).status).toBe("RESOLVED");
     expect(venue("Sportska dvorana", "Osijek", hall, osijek({ name: "Dvorana Gradski vrt", at: [45.54, 18.7] }))).toEqual({ status: "AMBIGUOUS", reason: "several_places" });
   });
+  it("a numbered hall is not the other one", () => {
+    expect(venue("Dvorana 1", "Osijek", osijek({ name: "Dvorana 2" })).status).not.toBe("RESOLVED");
+    expect(venue("Dvorana 1", "Osijek", osijek({ name: "Dvorana 1" })).status).toBe("RESOLVED");
+  });
+  it.each([["9A", "9B", "AMBIGUOUS"], ["9a", "9 A", "RESOLVED"], ["9A", "9", "RESOLVED"], ["9", "9A", "RESOLVED"]])("house number %s, found %s: %s", (asked, number, status) => {
+    expect(street(`Županijska ${asked}`, "Osijek", osijek({ route: "Županijska ulica", number })).status).toBe(status);
+  });
+  it("takes the exact house number when its neighbour is found too", () => {
+    expect(street("Županijska 9", "Osijek", osijek({ route: "Županijska ulica", number: "9A", at: [45.551, 18.69] }), osijek({ route: "Županijska ulica", number: "9" }))).toMatchObject({ point: { lat: 45.55, lng: 18.69 } });
+  });
   it("a venue found on another street than the one stated is left to a person", () => {
     const place = { venueName: "Restoran Mlin", address: "Županijska 9", cityName: "Osijek" };
     const byVenue = lookupQueries(place).find((query) => query.kind === "venue")!;
@@ -122,7 +132,7 @@ describe("what is asked", () => {
     expect(isLocatable({ venueName: "Dvorana", cityName: "Osijek" })).toBe(true);
   });
   it("reads streets and house numbers", () => {
-    expect(streetOf("Kneza Trpimira 2/A")).toEqual({ street: "Kneza Trpimira", number: "2" });
+    expect(streetOf("Kneza Trpimira 2/A")).toEqual({ street: "Kneza Trpimira", number: "2a" });
     expect(streetOf("Trg 30. svibnja")).toEqual({ street: "Trg 30. svibnja" });
     expect(streetOf("Matica umirovljenika")).toBeNull();
   });

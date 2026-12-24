@@ -41,7 +41,7 @@ const GENERIC = new Set([...KINDS, ...("zupna zupne zupni ured sveti sveta sveto
 
 function words(value: string, town: string): string[] {
   const ofTown = new Set(town.split(" "));
-  return normalizeText(value).split(" ").filter((word) => word.length > 1 && !ofTown.has(word));
+  return normalizeText(value).split(" ").filter((word) => (word.length > 1 || /\d/.test(word)) && !ofTown.has(word));
 }
 
 /** Equal up to a Croatian case ending: "gradske" and "gradska", "uprave" and "uprava". */
@@ -69,7 +69,8 @@ function sameVenue(asked: string, found: string | undefined, town: string): bool
   if (!found) return false;
   const { shared, ofAsked, ofFound, onlyAsked, onlyFound } = overlap(words(asked, town), words(found, town));
   if (!shared.length) return false;
-  if (onlyAsked.some((word) => KIND.has(word)) && onlyFound.some((word) => KIND.has(word))) return false;
+  // "Dvorana 1" and "Dvorana 2", "Osnovna škola X" and "Srednja škola X".
+  for (const tells of [(word: string) => /^\d+$/.test(word), (word: string) => KIND.has(word)]) if (onlyAsked.some(tells) && onlyFound.some(tells)) return false;
   if (ofAsked === 1 && ofFound === 1) return true;
   // Kind words alone ("Župna crkva", "Klizalište") never identify a place.
   if (!shared.some((word) => !GENERIC.has(word))) return false;
@@ -97,6 +98,16 @@ function sameStreet(asked: string, found: string | undefined): boolean {
   const { ofAsked, ofFound, onlyAsked, onlyFound } = overlap(a, b);
   if ([...onlyAsked, ...onlyFound].some((word) => /^\d+$/.test(word))) return false;
   return (ofAsked === 1 && ofFound >= 0.5) || (ofFound === 1 && ofAsked >= 0.6) || possessiveOf(a, b) || possessiveOf(b, a);
+}
+
+const houseNumber = (value: string | undefined): [string, string] => {
+  const [, digits = "", letter = ""] = /^(\d+)\s*[/-]?\s*([a-z]?)\b/i.exec(value ?? "") ?? [];
+  return [digits, letter.toLowerCase()];
+};
+/** 9 and 9A may be one entrance; 9A and 9B are two. */
+function sameHouse(asked: string | undefined, found: string | undefined): boolean {
+  const [[number, letter], [otherNumber, otherLetter]] = [houseNumber(asked), houseNumber(found)];
+  return number !== "" && number === otherNumber && (!letter || !otherLetter || letter === otherLetter);
 }
 
 const inTown = (place: ProviderPlace, town: string) =>
@@ -137,7 +148,8 @@ export function matchPlaces(query: LookupQuery, cityName: string, answers: Provi
     street: place.route ? [place.route, place.streetNumber].filter(Boolean).join(" ") : undefined,
   });
   if (street?.number) {
-    const exact = here.filter((place) => /^\d+/.exec(place.streetNumber ?? "")?.[0] === street.number);
+    const same = here.filter((place) => houseNumber(place.streetNumber).join("") === street.number);
+    const exact = same.length ? same : here.filter((place) => sameHouse(street.number, place.streetNumber));
     if (!exact.length) return { status: "AMBIGUOUS", reason: "no_house_number" };
     return spread(exact) <= SAME_SPOT_KM ? found(exact[0]) : { status: "AMBIGUOUS", reason: "several_places" };
   }

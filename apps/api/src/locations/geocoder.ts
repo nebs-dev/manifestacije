@@ -31,6 +31,8 @@ const DAILY_CAP = 300;
 /** After a refusal (quota, key) nothing is asked for this long: every caller would get the same answer. */
 const PAUSE_MS = 10 * 60_000;
 const MAX_CONCURRENT = 4;
+/** The public OpenStreetMap service allows one request a second. */
+const NOMINATIM_INTERVAL_MS = 1000;
 
 type GoogleComponent = { longText?: string; shortText?: string; types?: string[] };
 export type GooglePlace = {
@@ -67,18 +69,18 @@ export function fromGoogle(place: GooglePlace): ProviderPlace | null {
   };
 }
 
-type NominatimRow = { lat: string; lon: string; name?: string; class?: string; type?: string; boundingbox?: string[]; address?: Record<string, string> };
+type NominatimRow = { lat: string; lon: string; name?: string; category?: string; type?: string; boundingbox?: string[]; address?: Record<string, string> };
 
 export function fromNominatim(row: NominatimRow): ProviderPlace | null {
   const point = validPoint(Number.parseFloat(row.lat), Number.parseFloat(row.lon));
   if (!point) return null;
   const a = row.address ?? {};
-  const settlement = row.class === "place" || row.class === "boundary";
+  const settlement = row.category === "place" || row.category === "boundary";
   const box = row.boundingbox?.map(Number);
   return {
     name: row.name,
     point,
-    types: settlement ? ["political"] : row.class === "highway" ? ["route"] : [row.type ?? "establishment"],
+    types: settlement ? ["political"] : row.category === "highway" ? ["route"] : [row.type ?? "establishment"],
     country: a.country_code?.toUpperCase(),
     towns: [a.city, a.town, a.village, a.suburb, a.hamlet, a.city || a.town || a.village ? undefined : a.municipality].filter((town): town is string => Boolean(town)),
     route: a.road ?? a.pedestrian ?? a.square,
@@ -97,6 +99,7 @@ export class Geocoder {
   private active = 0;
   private readonly waiting: (() => void)[] = [];
   private pausedUntil = 0;
+  private nominatimFreeAt = 0;
   private day = "";
   private usedToday = 0;
   /** Requests sent by this process, for reports and the backfill's budget. */
@@ -143,6 +146,13 @@ export class Geocoder {
     if (this.usedToday >= DAILY_CAP) throw new GeocoderError("daily_cap");
     this.usedToday += 1;
     return this.slot(async () => {
+      if (this.provider === "nominatim") {
+        const wait = this.nominatimFreeAt - Date.now();
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        this.nominatimFreeAt = Date.now() + NOMINATIM_INTERVAL_MS;
+      }
+      // Refused while this one waited for its turn.
+      if (Date.now() < this.pausedUntil) throw new GeocoderError("rate_limited");
       this.requests += 1;
       let response: Response;
       try {

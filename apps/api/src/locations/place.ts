@@ -42,14 +42,15 @@ export function cleanAddress(place: Place): string {
 }
 
 const STREET_WORD = /(^| )(ulica|ul|trg|cesta|avenija|setaliste|obala|korzo|odvojak|prilaz|naselje|put|bb)( |$)/;
-const HOUSE_NUMBER = /(?:^|\s)(\d{1,4})\s*[/-]?\s*[a-z]?\s*$/i;
+const HOUSE_NUMBER = /(?:^|\s)(\d{1,4})\s*[/-]?\s*([a-z])?\s*$/i;
 
 /** The part of an address that names a street, with its house number when it has one. */
 export function streetOf(address: string): { street: string; number?: string } | null {
   const parts = address.split(",").map((part) => part.trim()).filter(Boolean);
   const numbered = parts.find((part) => HOUSE_NUMBER.test(part) && /[a-zčćžšđ]{3}/i.test(part));
   if (numbered) {
-    const number = HOUSE_NUMBER.exec(numbered)![1];
+    const [, digits, letter = ""] = HOUSE_NUMBER.exec(numbered)!;
+    const number = digits + letter.toLowerCase();
     return { street: numbered.replace(HOUSE_NUMBER, "").trim(), number };
   }
   const named = parts.find((part) => STREET_WORD.test(normalizeText(part)));

@@ -37,8 +37,9 @@ async function main() {
   try {
     const command = process.argv[2];
     if (command === "plan") {
+      const out = required("out");
       const plan = await backfill.plan();
-      writeFileSync(required("out"), JSON.stringify(plan));
+      writeFileSync(out, JSON.stringify(plan));
       for (const { place, eventIds, result } of plan.entries) {
         const detail = result.status === "RESOLVED" ? `${result.point.lat},${result.point.lng}` : result.reason;
         console.log([result.status, detail, [place.venueName, place.address, place.cityName].filter(Boolean).join(" / "), eventIds.join(",")].join("\t"));

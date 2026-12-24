@@ -112,10 +112,12 @@ export class LocationsBackfill {
     const job = await this.prisma.ingestionJob.findUniqueOrThrow({ where: { id: jobId } });
     const applied = (job.result as { applied?: AppliedEvent[] } | null)?.applied;
     if (job.type !== "GEOCODE" || !applied) throw new Error(`Job ${jobId} is not a location backfill`);
+    // Every answer the plan gave, also one held back from its events: the scheduled pass would apply it later.
+    const keys = (job.payload as unknown as Plan).entries.filter((entry) => entry.result.status === "RESOLVED").map((entry) => entry.key);
     const cleared: number[] = [];
     await this.prisma.$transaction(async (tx) => {
       // First, so that the scheduled pass does not put them straight back.
-      await tx.locationResolution.updateMany({ where: { key: { in: [...new Set(applied.map((event) => event.key))] } }, data: { status: "AMBIGUOUS", reason: "rolled_back", lat: null, lng: null, placeId: null } });
+      await tx.locationResolution.updateMany({ where: { key: { in: keys } }, data: { status: "AMBIGUOUS", reason: "rolled_back", lat: null, lng: null, placeId: null } });
       for (const { id, after } of applied) {
         const event = await tx.event.findUnique({ where: { id }, select: { lat: true, lng: true } });
         if (!event || !samePoint(validPoint(event.lat, event.lng), after)) continue;

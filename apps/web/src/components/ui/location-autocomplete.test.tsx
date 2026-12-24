@@ -68,7 +68,7 @@ describe("LocationAutocomplete", () => {
   it("reports typed text, keeps it in the field and shows a stored address that has no point", async () => {
     function Form() {
       const [text, setText] = React.useState("Kapucinska 41")
-      return <LocationAutocomplete value={null} onChange={() => undefined} text={text} onTextChange={setText} />
+      return <><LocationAutocomplete value={null} onChange={() => undefined} text={text} onTextChange={setText} /><output>{text}</output></>
     }
     await act(async () => root.render(<Form />))
     const input = container.querySelector("input")!
@@ -78,5 +78,6 @@ describe("LocationAutocomplete", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }))
     })
     expect(input.value).toBe("Županijska 9")
+    expect(container.querySelector("output")!.textContent).toBe("Županijska 9")
   })
 })

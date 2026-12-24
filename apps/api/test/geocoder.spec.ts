@@ -1,5 +1,5 @@
 import { GEO_LOOKUP_TIMEOUT_MS } from "../src/common/croatia-geo";
-import { Geocoder } from "../src/locations/geocoder";
+import { fromNominatim, Geocoder } from "../src/locations/geocoder";
 
 /** The provider client: what it sends, how long it waits and when it stops asking. `fetch` is always a mock. */
 describe("geocoder", () => {
@@ -27,10 +27,37 @@ describe("geocoder", () => {
 
   it("falls back to OpenStreetMap, within Croatia, without a key", async () => {
     delete process.env.GOOGLE_PLACES_API_KEY;
-    const fetchMock = reply(200, [{ lat: "45.55", lon: "18.69", name: "Tvrđa", class: "tourism", type: "attraction", address: { city: "Osijek", country_code: "hr", road: "Trg" } }]);
+    const fetchMock = reply(200, [{ lat: "45.55", lon: "18.69", name: "Tvrđa", category: "tourism", type: "attraction", address: { city: "Osijek", country_code: "hr", road: "Trg" } }]);
     global.fetch = fetchMock as never;
     expect(await new Geocoder().search("Tvrđa, Osijek")).toEqual([expect.objectContaining({ name: "Tvrđa", country: "HR", towns: ["Osijek"] })]);
     expect(String(fetchMock.mock.calls[0][0])).toContain("countrycodes=hr");
+  });
+
+  it("recognises a street in an OpenStreetMap answer", () => {
+    expect(fromNominatim({ lat: "45.55", lon: "18.69", name: "Trg", category: "highway", type: "residential" })?.types).toEqual(["route"]);
+    expect(fromNominatim({ lat: "45.55", lon: "18.69", name: "Osijek", category: "boundary", type: "administrative" })?.types).toEqual(["political"]);
+  });
+
+  it("asks OpenStreetMap at most once a second", async () => {
+    delete process.env.GOOGLE_PLACES_API_KEY;
+    jest.useFakeTimers();
+    const at: number[] = [];
+    global.fetch = jest.fn(async () => { at.push(Date.now()); return new Response("[]", { status: 200 }); }) as never;
+    const geocoder = new Geocoder();
+    const all = Promise.all([geocoder.search("a"), geocoder.search("b"), geocoder.search("c")]);
+    await jest.advanceTimersByTimeAsync(3000);
+    await all;
+    expect(at[1] - at[0]).toBeGreaterThanOrEqual(1000);
+    expect(at[2] - at[1]).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("sends nothing that was already waiting when the provider refused", async () => {
+    const fetchMock = jest.fn(async () => { await new Promise((resolve) => setImmediate(resolve)); return new Response("{}", { status: 429 }); });
+    global.fetch = fetchMock as never;
+    const geocoder = new Geocoder();
+    const results = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => geocoder.search(String(i))));
+    expect(results.every((r) => r.status === "rejected")).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it("gives up on an answer that does not come", async () => {

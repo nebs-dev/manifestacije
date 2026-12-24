@@ -175,7 +175,7 @@ export class EventsService {
       city: city ?? currentCity, cityName: dto.cityName || current.cityName,
       // Coordinates equal to the stored ones say nothing new: a form sends them with every save.
       confirmed: supplied && !samePoint(supplied, currentPoint) ? supplied : null,
-      before: supplied === null ? undefined : { place: placeOf({ ...current, city: currentCity }), point: currentPoint },
+      before: { place: placeOf({ ...current, city: currentCity }), point: supplied === null ? null : currentPoint },
     });
     if ("venueName" in dto) {
       if (!dto.venueName) data.venueId = null;
