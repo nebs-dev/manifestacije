@@ -60,6 +60,20 @@ describe("PostHog privacy: what leaves the browser", () => {
     expect(JSON.stringify(sent)).not.toMatch(/ana@example|token=|q=koncert/)
   })
 
+  // The SDK reads a search engine's `q` out of the referrer into its own
+  // keyword properties: search text that never passes through a URL key.
+  it("drops the search keyword the SDK reads out of a referrer", () => {
+    const sent = beforeSend(event("$pageview", {
+      $current_url: "https://manifestacije.hr/eventi",
+      ph_keyword: "koncert osijek ana",
+      $session_entry_ph_keyword: "koncert osijek ana",
+      utm_source: "newsletter",
+    }, { $set: { ph_keyword: "koncert osijek ana" }, $set_once: { $initial_ph_keyword: "koncert osijek ana", $initial_utm_source: "newsletter" } }))
+    expect(JSON.stringify(sent)).not.toMatch(/koncert/)
+    expect(sent?.properties.utm_source).toBe("newsletter")
+    expect(sent?.$set_once).toEqual({ $initial_utm_source: "newsletter" })
+  })
+
   // A message can quote whatever the code was handed — a title being saved,
   // a value typed into a form — and no pattern tells a title from other text.
   // The type and the frames say where it broke; the message is withheld.

@@ -13,10 +13,10 @@ import { PublicAnalytics } from "./public-analytics"
 const fetchMock = vi.hoisted(() => vi.fn())
 const adminFetch = vi.hoisted(() => vi.fn())
 const nav = vi.hoisted(() => ({ push: vi.fn(), path: "/reset-password" }))
-vi.mock("next/navigation", () => ({ useRouter: () => nav, usePathname: () => nav.path }))
+vi.mock("next/navigation", () => ({ useRouter: () => nav, usePathname: () => nav.path, useSearchParams: () => new URLSearchParams() }))
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...props}>{children}</a> }))
 vi.mock("@/lib/admin/api", () => ({ authedFetch: adminFetch, clearToken: vi.fn() }))
-vi.mock("@next/third-parties/google", () => ({ GoogleAnalytics: () => <div data-analytics /> }))
+vi.mock("next/script", () => ({ default: () => <div data-analytics /> }))
 
 let container: HTMLDivElement, root: Root
 beforeEach(() => {

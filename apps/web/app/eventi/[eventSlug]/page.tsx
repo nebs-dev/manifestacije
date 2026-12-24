@@ -148,7 +148,7 @@ export default async function EventDetailPage({
       <main>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLdString(jsonLd) }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLdString(breadcrumbJsonLd) }} />
-        <EventDetailTracking slug={event.slug} title={event.title} />
+        <EventDetailTracking slug={event.slug} title={event.title} dimensions={{ event_city: citySlug ?? "", event_region: event.region ?? "", event_category: event.category ?? "" }} />
         <section className="bg-ink text-ink-foreground">
           <div className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 sm:py-8 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-rows-[1fr_auto] lg:gap-x-10 lg:gap-y-6 lg:px-8 lg:py-10">
             <div className="order-1 flex min-w-0 flex-col justify-end lg:col-start-2 lg:row-start-1 lg:pt-4">

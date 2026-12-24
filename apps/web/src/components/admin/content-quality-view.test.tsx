@@ -79,6 +79,51 @@ describe("content quality view", () => {
     expect(container.querySelector('article[aria-label^="Mogući duplikat"]')).toBeNull()
   })
 
+  it("archives the chosen surplus event of a pair only after confirmation, keeping the other", async () => {
+    api.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal("confirm", confirm)
+    await act(async () => root.render(<ContentQualityView report={report} />))
+    await act(async () => button(/Arhiviraj #1791 kao višak/).click())
+    expect(api).not.toHaveBeenCalled()
+    await act(async () => button(/Arhiviraj #1791 kao višak/).click())
+    expect(api.mock.calls[0][0]).toBe("/api/admin/content-quality/duplicates/archive")
+    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ keepId: 1338, archiveId: 1791 })
+    expect(container.querySelector('article[aria-label^="Mogući duplikat"]')).toBeNull()
+  })
+
+  it("archiving an event hides every comparison that contains it; a dismissal hides only its own pair", async () => {
+    api.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+    vi.stubGlobal("confirm", vi.fn().mockReturnValue(true))
+    const chain = { ...report, duplicates: [
+      { score: 1, reasons: ["Podudaranje mjesta"], a: summary(1791, "Koncert – Kune"), b: summary(1338, "Kune") },
+      { score: 0.9, reasons: ["Podudaranje mjesta"], a: summary(1338, "Kune"), b: summary(1200, "Kune uživo") },
+      { score: 0.8, reasons: ["Podudaranje mjesta"], a: summary(1791, "Koncert – Kune"), b: summary(1100, "Kune u parku") },
+    ] }
+    const cards = () => [...container.querySelectorAll('article[aria-label^="Mogući duplikat"]')].map((card) => card.getAttribute("aria-label"))
+    await act(async () => root.render(<ContentQualityView report={chain} />))
+    // Keep #1791, archive #1338: the (#1338, #1200) card would offer to keep an archived event.
+    await act(async () => button(/Arhiviraj #1338 kao višak/).click())
+    expect(cards()).toEqual(["Mogući duplikat: #1791 i #1100"])
+    await act(async () => button(/^Nisu duplikati$/).click())
+    expect(cards()).toEqual([])
+  })
+
+  it("an archived event also leaves the notes list and every count, as a fresh report would", async () => {
+    api.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+    vi.stubGlobal("confirm", vi.fn().mockReturnValue(true))
+    const noted = { ...report, counts: { ...report.counts, missing_price: 3 }, events: [...report.events, summary(1791, "Koncert – Kune", { issues: [{ code: "missing_price", severity: "suggested", group: "info", message: "Nije navedeno." }] })] }
+    const notes = () => [...container.querySelectorAll('li[aria-labelledby] a')].map((a) => a.getAttribute("href"))
+    const chip = (name: RegExp) => [...container.querySelectorAll("button")].find((b) => name.test(b.textContent ?? ""))?.textContent
+    await act(async () => root.render(<ContentQualityView report={noted} />))
+    expect(notes()).toContain("/admin/events/1791")
+    expect(chip(/^Nema cijene/)).toMatch(/\D3\D*$/)
+    await act(async () => button(/Arhiviraj #1791 kao višak/).click())
+    expect(notes()).toEqual(["/admin/events/1743", "/admin/events/1500", "/admin/events/1501"])
+    expect(container.textContent).toContain("3 s nekom napomenom")
+    expect(chip(/^Nema cijene/)).toMatch(/\D2\D*$/)
+  })
+
   it("filters to findings whose information is already in the description", async () => {
     await act(async () => root.render(<ContentQualityView report={report} />))
     await act(async () => button(/Podatak postoji, nije upisan/).click())

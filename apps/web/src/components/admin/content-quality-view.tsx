@@ -41,7 +41,7 @@ function price(event: QualityEventSummary): string {
   return "—"
 }
 
-function ComparisonColumn({ event, label }: { event: QualityEventSummary; label: string }) {
+function ComparisonColumn({ event, label, onArchive, busy }: { event: QualityEventSummary; label: string; onArchive: () => void; busy: boolean }) {
   const rows: [string, string][] = [
     ["Početak", zagrebWhen(event.startsAt, event.isAllDay)],
     ["Završetak", zagrebWhen(event.endsAt, event.isAllDay)],
@@ -69,32 +69,43 @@ function ComparisonColumn({ event, label }: { event: QualityEventSummary; label:
           </div>
         ))}
       </dl>
-      <ButtonLink href={event.href} size="sm" variant="outline" className="self-start">
-        Uredi #{event.id}
-      </ButtonLink>
+      <div className="flex flex-wrap gap-2">
+        <ButtonLink href={event.href} size="sm" variant="outline">
+          Uredi #{event.id}
+        </ButtonLink>
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onArchive}>
+          Arhiviraj #{event.id} kao višak
+        </Button>
+      </div>
     </section>
   )
 }
 
-function DuplicatePairCard({ pair, onDismissed }: { pair: DuplicatePairRow; onDismissed: () => void }) {
+/** `archivedId` is the event an archive took off the public pages; a dismissal passes none. */
+function DuplicatePairCard({ pair, onResolved }: { pair: DuplicatePairRow; onResolved: (archivedId?: number) => void }) {
   const [busy, setBusy] = useState(false)
-  async function dismiss() {
+  async function post(path: string, body: object, success: string, description: string, archivedId?: number) {
     setBusy(true)
     try {
-      const res = await authedFetch("/api/admin/content-quality/duplicates/dismiss", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventAId: pair.a.id, eventBId: pair.b.id }),
-      })
+      const res = await authedFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       if (!res.ok) {
         toast.error("Odluka nije spremljena.", { description: await apiErrorText(res) })
         return
       }
-      toast.success("Označeno: nisu duplikati", { description: `#${pair.a.id} i #${pair.b.id}` })
-      onDismissed()
+      toast.success(success, { description })
+      onResolved(archivedId)
+    } catch {
+      toast.error("Greška pri spajanju na server")
     } finally {
       setBusy(false)
     }
+  }
+  const dismiss = () => post("/api/admin/content-quality/duplicates/dismiss", { eventAId: pair.a.id, eventBId: pair.b.id }, "Označeno: nisu duplikati", `#${pair.a.id} i #${pair.b.id}`)
+  // An explicit operator decision, confirmed: the surplus event is archived
+  // (never deleted, so it can be restored in the editor), the other is kept.
+  const archive = (surplus: QualityEventSummary, kept: QualityEventSummary) => {
+    if (!window.confirm(`Arhivirati #${surplus.id} „${surplus.title}” kao duplikat i zadržati #${kept.id}? Arhivirani događaj nestaje s javnih stranica; vratiti ga možete u uređivaču.`)) return
+    void post("/api/admin/content-quality/duplicates/archive", { keepId: kept.id, archiveId: surplus.id }, `Arhiviran #${surplus.id}`, `Zadržan #${kept.id}`, surplus.id)
   }
   return (
     <article aria-label={`Mogući duplikat: #${pair.a.id} i #${pair.b.id}`} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
@@ -105,15 +116,15 @@ function DuplicatePairCard({ pair, onDismissed }: { pair: DuplicatePairRow; onDi
         ))}
       </div>
       <div className="flex flex-col gap-3 md:flex-row">
-        <ComparisonColumn event={pair.a} label="Prvi" />
-        <ComparisonColumn event={pair.b} label="Drugi" />
+        <ComparisonColumn event={pair.a} label="Prvi" busy={busy} onArchive={() => archive(pair.a, pair.b)} />
+        <ComparisonColumn event={pair.b} label="Drugi" busy={busy} onArchive={() => archive(pair.b, pair.a)} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={dismiss}>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void dismiss()}>
           Nisu duplikati
         </Button>
         <p className="text-xs text-muted-foreground">
-          Ništa se ne spaja ni ne briše automatski: ako je riječ o istom događaju, uredite ili arhivirajte višak u uređivaču.
+          Ništa se ne spaja ni ne briše automatski: odlučujete vi. Arhiviranje viška traži potvrdu, a arhivirani događaj možete vratiti u uređivaču.
         </p>
       </div>
     </article>
@@ -155,22 +166,39 @@ function EventIssuesRow({ event }: { event: QualityEventRow }) {
 export function ContentQualityView({ report }: { report: ContentQualityReport }) {
   const [filter, setFilter] = useState<QualityFilter>(DEFAULT_FILTER)
   const [hiddenPairs, setHiddenPairs] = useState<Set<string>>(new Set())
+  // An archived event leaves every comparison it is in: another card would
+  // otherwise offer to keep it, or show it as still public.
+  const [archived, setArchived] = useState<Set<number>>(new Set())
+  const openPairs = useMemo(
+    () => report.duplicates.filter((pair) => !hiddenPairs.has(`${pair.a.id}:${pair.b.id}`) && !archived.has(pair.a.id) && !archived.has(pair.b.id)),
+    [report.duplicates, hiddenPairs, archived],
+  )
   const set = (patch: Partial<QualityFilter>) => setFilter((current) => ({ ...current, ...patch }))
 
   const duplicates = useMemo(
-    () => filterDuplicates(report.duplicates, filter).filter((pair) => !hiddenPairs.has(`${pair.a.id}:${pair.b.id}`)),
-    [report.duplicates, filter, hiddenPairs],
+    () => filterDuplicates(openPairs, filter),
+    [openPairs, filter],
   )
-  const events = useMemo(() => filterEvents(report.events, filter), [report.events, filter])
+  // An archived event leaves the notes list and every count too, as it would on a fresh report.
+  const liveEvents = useMemo(() => report.events.filter((event) => !archived.has(event.id)), [report.events, archived])
+  const counts = useMemo(() => {
+    const next = { ...report.counts }
+    for (const event of report.events) {
+      if (!archived.has(event.id)) continue
+      for (const issue of event.issues) next[issue.code] = Math.max(0, (next[issue.code] ?? 0) - 1)
+    }
+    return next
+  }, [report.counts, report.events, archived])
+  const events = useMemo(() => filterEvents(liveEvents, filter), [liveEvents, filter])
 
-  const groupCount = (group: IssueGroup) => report.events.filter((event) => event.issues.some((issue) => issue.group === group)).length
-  const codes = Object.keys(ISSUE_LABELS).filter((code) => (report.counts[code] ?? 0) > 0)
-  const openDuplicates = report.duplicates.length - hiddenPairs.size
+  const groupCount = (group: IssueGroup) => liveEvents.filter((event) => event.issues.some((issue) => issue.group === group)).length
+  const codes = Object.keys(ISSUE_LABELS).filter((code) => (counts[code] ?? 0) > 0)
+  const openDuplicates = openPairs.length
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        {report.total} nadolazećih objavljenih ili poslanih događaja, {report.events.length} s nekom napomenom. Samo za pregled:
+        {Math.max(0, report.total - archived.size)} nadolazećih objavljenih ili poslanih događaja, {liveEvents.length} s nekom napomenom. Samo za pregled:
         ništa se ne mijenja automatski, a nedostatak neobaveznog podatka ne sprječava objavu.
         {report.truncated ? " Prikazano je prvih 1000 događaja." : ""}
       </p>
@@ -190,7 +218,7 @@ export function ContentQualityView({ report }: { report: ContentQualityReport })
         <div className="flex flex-wrap gap-2">
           {codes.map((code) => (
             <FilterChip key={code} active={filter.view === `code:${code}`} onClick={() => set({ view: `code:${code}` })}>
-              {ISSUE_LABELS[code]} ({report.counts[code]})
+              {ISSUE_LABELS[code]} ({counts[code]})
             </FilterChip>
           ))}
         </div>
@@ -217,7 +245,10 @@ export function ContentQualityView({ report }: { report: ContentQualityReport })
             <DuplicatePairCard
               key={`${pair.a.id}:${pair.b.id}`}
               pair={pair}
-              onDismissed={() => setHiddenPairs((current) => new Set(current).add(`${pair.a.id}:${pair.b.id}`))}
+              onResolved={(archivedId) => {
+                setHiddenPairs((current) => new Set(current).add(`${pair.a.id}:${pair.b.id}`))
+                if (archivedId) setArchived((current) => new Set(current).add(archivedId))
+              }}
             />
           ))}
         </section>

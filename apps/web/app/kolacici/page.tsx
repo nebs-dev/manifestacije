@@ -64,7 +64,9 @@ export default function KolaciciPage() {
           <p>
             Uključuju se tek kada ih odobrite. Služe nam da vidimo kako se stranica koristi i gdje
             nastaju greške, osobito u alatima za urednike i organizatore. Podaci se šalju preko naše
-            domene i pohranjuju u EU (PostHog). Iz adresa stranica koje šaljemo PostHogu uklanjamo parametre upita, a
+            domene i pohranjuju u EU (PostHog). Iz adresa stranica koje šaljemo PostHogu uklanjamo parametre upita; u adresi koju šaljemo
+            Google Analyticsu ostaju samo filtri popisa odabrani s ponuđenog popisa i oznake kampanje
+            (tekst pretrage i upisani grad uklanjamo), a
             stranice za promjenu lozinke i preuzimanje profila ne šalju ništa.
           </p>
           <table>
