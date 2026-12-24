@@ -121,11 +121,16 @@ describe("disclosure and no mutations", () => {
     expect(await service.check({ title: "Koncert" })).toEqual({ matches: [], hiddenMatch: false });
     expect(prisma.event.findMany).not.toHaveBeenCalled();
   });
-  it("retains existing duplicate-review decisions when rescoring a pair", async () => {
-    const upsert = jest.fn().mockResolvedValue({ status: "DISMISSED" });
-    await new DuplicatesService({ event: { findUnique: async () => event(), findMany: async () => [event({ id: 8 })] }, eventDuplicateCandidate: { upsert } } as never).detectForEvent(7);
-    expect(upsert.mock.calls[0][0].update).not.toHaveProperty("status");
-    expect(upsert.mock.calls[0][0].create.reason).toContain("Podudaranje naslova");
+  it("records every matched pair in one statement, lower id first, and none when nothing matches", async () => {
+    // What the statement does to decided pairs is checked on PostgreSQL (content-quality.integration.spec.ts).
+    const $queryRaw = jest.fn().mockResolvedValue([]);
+    const detect = (found: unknown[]) => new DuplicatesService({ event: { findUnique: async () => event(), findMany: async () => found }, $queryRaw } as never).detectForEvent(7);
+    await detect([event({ id: 8 }), event({ id: 3 })]);
+    expect($queryRaw).toHaveBeenCalledTimes(1);
+    const values = $queryRaw.mock.calls[0][1].values;
+    expect(values).toEqual([3, 7, expect.any(Number), expect.stringContaining("Podudaranje naslova"), 7, 8, expect.any(Number), expect.stringContaining("Podudaranje naslova")]);
+    await expect(detect([])).resolves.toEqual([]);
+    expect($queryRaw).toHaveBeenCalledTimes(1);
   });
   it("retains source metadata and reviewed content/status/indexes during reparse", () => {
     const created = { title: "Đurđevačka večer", startsAt: "2026-07-10T18:00:00Z", _status: "created", _eventId: 7, custom: "reviewed" };

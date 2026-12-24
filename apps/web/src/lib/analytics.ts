@@ -1,4 +1,5 @@
-import { sendGAEvent } from "@next/third-parties/google"
+import { gtag } from "@/lib/google-tag"
+import { analyticsPageLocation } from "@/lib/analytics-location"
 import { captureAnalytics } from "@/lib/posthog/client"
 import { getConsent } from "@/lib/consent"
 
@@ -28,9 +29,10 @@ export type SearchQueryLength = "0" | "1-2" | "3-5" | "6-10" | "11+"
 // Keeping them here (instead of inline calls scattered through components)
 // means every call site sends the same param shape, so reports can rely on a
 // fixed schema. No event parameter carries what a visitor typed: search text
-// is reduced to a length bucket (searchResultsParams). Google Analytics still
-// receives each page's own address, /eventi?q=… included; redacting q there is
-// a GA4 setting (docs/analytics/tracking-plan.md).
+// is reduced to a length bucket (searchResultsParams), and the page address
+// Google Analytics receives keeps only allowlisted parameters
+// (lib/analytics-location.ts, lib/google-tag.ts), so /eventi?q=… is reported
+// as /eventi.
 type AnalyticsEvent =
   | { name: "home_search"; params: { has_text: boolean; has_city: boolean } }
   | { name: "filter_change"; params: { source_page: string; filter: string; action: "apply" | "remove" } }
@@ -65,6 +67,80 @@ const GOOGLE_ONLY = new Set<AnalyticsEvent["name"]>(["submit_event_completed"])
 type Params = Record<string, string | number | boolean>
 
 /**
+ * Where on the site a visitor found an event, in a handful of fixed values:
+ * the page type they clicked it on, or how they arrived when the event page is
+ * where the visit began. Derived from our own route names only.
+ */
+export type DiscoveryContext =
+  | "home" | "search" | "listing" | "calendar" | "map" | "city" | "region" | "category"
+  | "related" | "event_page" | "organizer_page" | "other_page" | "external" | "direct"
+
+/** Low-cardinality facts about the event an event-page action concerns. */
+export type EventDimensions = { event_city: string; event_region: string; event_category: string }
+
+/** The page type a pathname belongs to (`hasSearch`: the listing carried a search). */
+export function discoveryContextForPath(pathname: string, hasSearch = false): DiscoveryContext {
+  if (pathname === "/") return "home"
+  if (pathname === "/eventi") return hasSearch ? "search" : "listing"
+  if (/^\/(danas|ovaj-vikend|kamo-za-vikend|prosli-dogadaji)(\/|$)/.test(pathname)) return "listing"
+  if (/^\/kalendar(\/|$)/.test(pathname)) return "calendar"
+  if (/^\/mapa(\/|$)/.test(pathname)) return "map"
+  if (/^\/gradovi\//.test(pathname)) return "city"
+  if (/^\/regije\//.test(pathname)) return "region"
+  if (/^\/kategorije\//.test(pathname)) return "category"
+  if (/^\/organizatori\//.test(pathname)) return "organizer_page"
+  if (/^\/eventi\/[^/]+/.test(pathname)) return "event_page"
+  return "other_page"
+}
+
+/** The context of the click that is taking the visitor to an event page, until that page reports its view. */
+let pendingEventNavigation: { slug: string; context: DiscoveryContext } | null = null
+/** The event page now open, so its actions carry the same dimensions as its view. */
+let currentEvent: { slug: string; params: EventDimensions & { discovery_context: DiscoveryContext } } | null = null
+
+/** Called when a visitor clicks a link to an event page (PrefetchEventLink). */
+export function noteEventNavigation(href: string, related: boolean): void {
+  if (typeof window === "undefined") return
+  const slug = /^\/eventi\/([^/?#]+)/.exec(href.replace(/^https?:\/\/[^/]+/, ""))?.[1]
+  if (!slug) return
+  const context = related ? "related" : discoveryContextForPath(window.location.pathname, new URLSearchParams(window.location.search).has("q"))
+  pendingEventNavigation = { slug: decodeURIComponent(slug), context }
+}
+
+/** How the visit reached this event page, when no click on our site was seen. */
+function arrivalContext(referrer: string, origin: string): DiscoveryContext {
+  if (!referrer) return "direct"
+  try {
+    const url = new URL(referrer)
+    if (url.origin !== origin) return "external"
+    return discoveryContextForPath(url.pathname, url.searchParams.has("q"))
+  } catch {
+    return "direct"
+  }
+}
+
+/** Called by EventDetailTracking before the page view of an event is sent. */
+export function setCurrentEvent(slug: string, dimensions: EventDimensions): void {
+  if (typeof window === "undefined") return
+  const context = pendingEventNavigation?.slug === slug
+    ? pendingEventNavigation.context
+    : arrivalContext(document.referrer, window.location.origin)
+  pendingEventNavigation = null
+  currentEvent = { slug, params: { ...dimensions, discovery_context: context } }
+}
+
+export function resetEventContextForTests(): void {
+  pendingEventNavigation = null
+  currentEvent = null
+}
+
+/** Event-page actions that get the event's dimensions. */
+const EVENT_SCOPED = new Set<AnalyticsEvent["name"]>([
+  "view_event_detail", "click_ticket_or_source", "click_map_or_directions", "share_event",
+  "calendar_clicked", "calendar_provider_selected",
+])
+
+/**
  * The Google tag mounts a render after the page itself on a fresh load (the
  * consent store reads as "undecided" while the page hydrates), so a page's
  * own tracking, which runs as it mounts, would reach a tag that is not there
@@ -79,9 +155,15 @@ let googleAbsent = false
 const heldForGoogle: [string, Params][] = []
 const MAX_HELD = 20
 
-function sendToGoogle(name: string, params: Params) {
+function sendToGoogle(name: string, eventParams: Params) {
+  // The cleaned address of the page the event happened on, taken now: after
+  // a client-side navigation the page's own events run before the new page
+  // view is sent, and the tag would otherwise report the previous page.
+  const params = typeof window !== "undefined" && window.location?.href
+    ? { ...eventParams, page_location: analyticsPageLocation(window.location.href) }
+    : eventParams
   if (googleReady) {
-    sendGAEvent("event", name, params)
+    gtag("event", name, params)
     return
   }
   if (googleAbsent) return
@@ -108,7 +190,7 @@ export function markGoogleAnalyticsReady(): void {
   if (getConsent()?.analytics !== true) return
   for (const [name, params] of held) {
     try {
-      sendGAEvent("event", name, params)
+      gtag("event", name, params)
     } catch { /* never blocks the page */ }
   }
 }
@@ -126,13 +208,14 @@ export function withoutQuery(url: string): string {
 
 /**
  * Both tools are no-ops until the visitor accepts analytics: the Google tag
- * is not mounted (sendGAEvent then does nothing) and PostHog is not started
+ * is not mounted and nothing is queued for it and PostHog is not started
  * (lib/posthog/client.ts).
  */
 export function trackEvent(event: AnalyticsEvent): void {
   if (typeof window === "undefined") return
   const params: Params = { ...event.params }
   if (typeof params.url === "string") params.url = withoutQuery(params.url)
+  if (EVENT_SCOPED.has(event.name) && currentEvent && params.event_slug === currentEvent.slug) Object.assign(params, currentEvent.params)
   try {
     sendToGoogle(event.name, params)
   } catch {

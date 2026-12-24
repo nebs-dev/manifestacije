@@ -184,15 +184,21 @@ describe("content quality: the admin endpoint", () => {
   });
 
   function prismaWith(rows: QualityEvent[], dismissed: { eventAId: number; eventBId: number }[] = []) {
-    return {
-      event: { findMany: jest.fn().mockResolvedValue(rows), count: jest.fn().mockResolvedValue(2), update: jest.fn(), delete: jest.fn() },
+    const prisma = {
+      event: { findMany: jest.fn().mockResolvedValue(rows), count: jest.fn().mockResolvedValue(2), findUniqueOrThrow: jest.fn().mockResolvedValue({ status: "PUBLISHED" }), update: jest.fn(), delete: jest.fn() },
       eventDuplicateCandidate: { findMany: jest.fn().mockResolvedValue(dismissed), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}) },
+      // Decisions run in a transaction on the same client; the race itself is
+      // proven in PostgreSQL (content-quality.integration.spec.ts).
+      $executeRaw: jest.fn(),
+      $transaction: jest.fn(),
     };
+    prisma.$transaction.mockImplementation((work: (tx: typeof prisma) => unknown) => work(prisma));
+    return prisma;
   }
 
   it("reads upcoming published and waiting events in one query and reports only those with findings", async () => {
     const prisma = prismaWith([event({ id: 1 }), event({ id: 2, title: "Utorак, božićni koncert", slug: "utorak-bozicni-koncert" })]);
-    const report = await new ContentQualityService(prisma as never).report(new Date("2026-12-22T12:00:00Z"));
+    const report = await new ContentQualityService(prisma as never, {} as never).report(new Date("2026-12-22T12:00:00Z"));
     expect(prisma.event.findMany).toHaveBeenCalledTimes(1);
     const where = prisma.event.findMany.mock.calls[0][0].where;
     expect(where.status).toEqual({ in: ["PUBLISHED", "PENDING_REVIEW"] });
@@ -204,19 +210,19 @@ describe("content quality: the admin endpoint", () => {
 
   it("leaves out pairs already decided in the duplicate queue, merged or dismissed", async () => {
     const prisma = prismaWith([]);
-    await new ContentQualityService(prisma as never).report();
+    await new ContentQualityService(prisma as never, {} as never).report();
     expect(prisma.eventDuplicateCandidate.findMany.mock.calls[0][0].where).toEqual({ status: { in: ["DISMISSED", "MERGED"] } });
   });
 
   it("leaves out a pair already dismissed in the duplicate queue", async () => {
     const rows = [event({ id: 1791, title: "Koncert – Kune", slug: "koncert-kune" }), event({ id: 1338, title: "Kune", slug: "kune" })];
-    expect((await new ContentQualityService(prismaWith(rows) as never).report()).duplicates.map((pair) => [pair.a.id, pair.b.id])).toEqual([[1791, 1338]]);
-    expect((await new ContentQualityService(prismaWith(rows, [{ eventAId: 1338, eventBId: 1791 }]) as never).report()).duplicates).toEqual([]);
+    expect((await new ContentQualityService(prismaWith(rows) as never, {} as never).report()).duplicates.map((pair) => [pair.a.id, pair.b.id])).toEqual([[1791, 1338]]);
+    expect((await new ContentQualityService(prismaWith(rows, [{ eventAId: 1338, eventBId: 1791 }]) as never, {} as never).report()).duplicates).toEqual([]);
   });
 
   it("records 'not a duplicate' in the duplicate queue, in a stable order, and never touches either event", async () => {
     const prisma = prismaWith([]);
-    await expect(new ContentQualityService(prisma as never).dismissPair(1791, 1338)).resolves.toEqual({ eventAId: 1338, eventBId: 1791, status: "DISMISSED" });
+    await expect(new ContentQualityService(prisma as never, {} as never).dismissPair(1791, 1338)).resolves.toEqual({ eventAId: 1338, eventBId: 1791, status: "DISMISSED" });
     expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { eventAId_eventBId: { eventAId: 1338, eventBId: 1791 } }, update: { status: "DISMISSED" } }));
     expect(prisma.event.update).not.toHaveBeenCalled();
     expect(prisma.event.delete).not.toHaveBeenCalled();
@@ -226,16 +232,51 @@ describe("content quality: the admin endpoint", () => {
     const prisma = prismaWith([]);
     prisma.eventDuplicateCandidate.findUnique.mockResolvedValue({ status: "MERGED" });
     (prisma.eventDuplicateCandidate as Record<string, jest.Mock>).update = jest.fn();
-    await expect(new ContentQualityService(prisma as never).dismissPair(1791, 1338)).resolves.toEqual({ eventAId: 1338, eventBId: 1791, status: "MERGED" });
+    await expect(new ContentQualityService(prisma as never, {} as never).dismissPair(1791, 1338)).resolves.toEqual({ eventAId: 1338, eventBId: 1791, status: "MERGED" });
     expect(prisma.eventDuplicateCandidate.upsert).not.toHaveBeenCalled();
     expect((prisma.eventDuplicateCandidate as Record<string, jest.Mock>).update).not.toHaveBeenCalled();
   });
 
+  it("archives the surplus event of a confirmed duplicate pair, keeps the other, and records the pair as merged", async () => {
+    const prisma = prismaWith([]);
+    const setStatus = jest.fn().mockResolvedValue({ id: 1791, status: "ARCHIVED" });
+    const service = new ContentQualityService(prisma as never, { setEventStatus: setStatus } as never);
+    await expect(service.archiveDuplicate({ keepId: 1338, archiveId: 1791 }, 7)).resolves.toEqual({ eventAId: 1338, eventBId: 1791, status: "MERGED", archivedId: 1791 });
+    // Through the editor's own status change, so the public pages are revalidated as for any archive.
+    expect(setStatus).toHaveBeenCalledWith(1791, "ARCHIVED", 7);
+    expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { eventAId_eventBId: { eventAId: 1338, eventBId: 1791 } }, update: { status: "MERGED", reason: "Duplikat: arhiviran #1791, zadržan #1338 (Kvaliteta sadržaja)" } }));
+    expect(prisma.event.delete).not.toHaveBeenCalled();
+  });
+
+  it("archives nothing when the pair was already judged different", async () => {
+    const prisma = prismaWith([]);
+    prisma.eventDuplicateCandidate.findUnique.mockResolvedValue({ status: "DISMISSED" });
+    const setStatus = jest.fn();
+    await expect(new ContentQualityService(prisma as never, { setEventStatus: setStatus } as never).archiveDuplicate({ keepId: 1338, archiveId: 1791 }, 7)).rejects.toThrow("nisu duplikati");
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
+  it("archives again on the same record when the pair is already merged, keeping its reason current", async () => {
+    const prisma = prismaWith([]);
+    prisma.eventDuplicateCandidate.findUnique.mockResolvedValue({ status: "MERGED" });
+    const setStatus = jest.fn().mockResolvedValue({ id: 1791, status: "ARCHIVED" });
+    await expect(new ContentQualityService(prisma as never, { setEventStatus: setStatus } as never).archiveDuplicate({ keepId: 1338, archiveId: 1791 }, 7)).resolves.toMatchObject({ status: "MERGED", archivedId: 1791 });
+    expect(setStatus).toHaveBeenCalledWith(1791, "ARCHIVED", 7);
+    expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.eventDuplicateCandidate.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { eventAId_eventBId: { eventAId: 1338, eventBId: 1791 } }, update: { status: "MERGED", reason: expect.stringContaining("arhiviran #1791, zadržan #1338") } }));
+  });
+
+  it("refuses to archive an event as a duplicate of itself", async () => {
+    const setStatus = jest.fn();
+    await expect(new ContentQualityService(prismaWith([]) as never, { setEventStatus: setStatus } as never).archiveDuplicate({ keepId: 5, archiveId: 5 }, 7)).rejects.toThrow("samog sebe");
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
   it("refuses a pair of one event, or of an event that does not exist", async () => {
     const prisma = prismaWith([]);
-    await expect(new ContentQualityService(prisma as never).dismissPair(5, 5)).rejects.toThrow("samog sebe");
+    await expect(new ContentQualityService(prisma as never, {} as never).dismissPair(5, 5)).rejects.toThrow("samog sebe");
     prisma.event.count.mockResolvedValue(1);
-    await expect(new ContentQualityService(prisma as never).dismissPair(5, 6)).rejects.toThrow("nije pronađen");
+    await expect(new ContentQualityService(prisma as never, {} as never).dismissPair(5, 6)).rejects.toThrow("nije pronađen");
     expect(prisma.eventDuplicateCandidate.upsert).not.toHaveBeenCalled();
   });
 });

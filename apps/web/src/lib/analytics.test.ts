@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@next/third-parties/google", () => ({ sendGAEvent: vi.fn() }))
+vi.mock("@/lib/google-tag", () => ({ gtag: vi.fn() }))
 vi.mock("@/lib/posthog/client", () => ({ captureAnalytics: vi.fn() }))
 const consent = vi.hoisted(() => ({ analytics: true }))
 vi.mock("@/lib/consent", () => ({ getConsent: () => ({ analytics: consent.analytics, replay: false, decidedAt: "2026-12-22T10:00:00.000Z", version: 1 }) }))
 
-import { sendGAEvent } from "@next/third-parties/google"
+import { gtag } from "@/lib/google-tag"
 import { captureAnalytics } from "@/lib/posthog/client"
-import { analyticsSourcePage, markGoogleAnalyticsAbsent, markGoogleAnalyticsReady, resetGoogleAnalyticsForTests, searchResultsParams, trackDiscoveryNavigation, trackEvent } from "./analytics"
+import { analyticsSourcePage, discoveryContextForPath, markGoogleAnalyticsAbsent, markGoogleAnalyticsReady, noteEventNavigation, resetEventContextForTests, resetGoogleAnalyticsForTests, searchResultsParams, setCurrentEvent, trackDiscoveryNavigation, trackEvent } from "./analytics"
 
-const send = vi.mocked(sendGAEvent)
+const send = vi.mocked(gtag)
 const capture = vi.mocked(captureAnalytics)
 
 describe("discovery analytics", () => {
@@ -158,5 +158,57 @@ describe("events tracked before the Google tag has mounted", () => {
     markGoogleAnalyticsAbsent()
     trackEvent({ name: "organizer_registered", params: {} })
     expect(send.mock.calls.map((call) => call[1])).toEqual(["organizer_registered"])
+  })
+})
+
+describe("event dimensions and discovery context", () => {
+  const dims = { event_city: "dakovo", event_region: "slavonija", event_category: "glazba" }
+  beforeEach(() => {
+    vi.stubGlobal("window", { location: { pathname: "/eventi", search: "?q=Ivana%20Horvat", origin: "https://manifestacije.hr", href: "https://manifestacije.hr/eventi?q=Ivana%20Horvat&kategorija=glazba" } })
+    vi.stubGlobal("document", { referrer: "" })
+    send.mockReset()
+    capture.mockReset()
+    resetEventContextForTests()
+    markGoogleAnalyticsReady()
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("adds the event's city, region, category and where it was clicked to the view and to later actions on the page", () => {
+    noteEventNavigation("/eventi/kune-koncert", false)
+    setCurrentEvent("kune-koncert", dims)
+    trackEvent({ name: "view_event_detail", params: { event_slug: "kune-koncert", event_title: "Kune" } })
+    trackEvent({ name: "share_event", params: { event_slug: "kune-koncert", event_title: "Kune", method: "copy_link" } })
+    for (const call of [capture.mock.calls[0][1], capture.mock.calls[1][1]]) {
+      expect(call).toMatchObject({ ...dims, discovery_context: "search" })
+    }
+    // Never the search text: neither in the parameters nor in the reported address.
+    expect(JSON.stringify(send.mock.calls)).not.toMatch(/Ivana|Horvat/)
+    expect(send.mock.calls[0][2]).toMatchObject({ page_location: "https://manifestacije.hr/eventi?kategorija=glazba" })
+  })
+
+  it("marks a related-event click as related and an arrival from another site as external", () => {
+    noteEventNavigation("/eventi/a", true)
+    setCurrentEvent("a", dims)
+    trackEvent({ name: "view_event_detail", params: { event_slug: "a", event_title: "A" } })
+    expect(capture.mock.calls[0][1]).toMatchObject({ discovery_context: "related" })
+
+    vi.stubGlobal("document", { referrer: "https://www.google.com/search?q=koncert" })
+    setCurrentEvent("b", dims)
+    trackEvent({ name: "view_event_detail", params: { event_slug: "b", event_title: "B" } })
+    expect(capture.mock.calls[1][1]).toMatchObject({ discovery_context: "external" })
+  })
+
+  it("does not put one event's dimensions on another event's action", () => {
+    setCurrentEvent("a", dims)
+    trackEvent({ name: "share_event", params: { event_slug: "other", event_title: "O", method: "copy_link" } })
+    expect(capture.mock.calls[0][1]).not.toHaveProperty("event_city")
+  })
+
+  it.each([
+    ["/", false, "home"], ["/eventi", true, "search"], ["/eventi", false, "listing"], ["/kalendar", false, "calendar"],
+    ["/mapa", false, "map"], ["/gradovi/osijek", false, "city"], ["/kategorije/glazba", false, "category"],
+    ["/eventi/neki-dogadaj", false, "event_page"], ["/pravila-privatnosti", false, "other_page"],
+  ] as const)("classifies %s (search: %s) as %s", (path, search, context) => {
+    expect(discoveryContextForPath(path, search)).toBe(context)
   })
 })

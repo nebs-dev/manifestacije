@@ -1,6 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { DuplicateStatus, EventStatus } from "@prisma/client";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { lockDuplicateDecision } from "../duplicates/decision-lock";
+import { DuplicateStatus, EventStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { AdminService } from "../admin/admin.service";
 import { assessEvent, findDuplicatePairs, pairKey, type IssueCode, type QualityEvent } from "./content-quality";
 
 /** Upcoming events reviewed at once; far above today's ~150, and a guard on the page's cost. */
@@ -34,7 +36,7 @@ function summary(event: QualityEvent) {
 
 @Injectable()
 export class ContentQualityService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly admin: AdminService) {}
 
   /**
    * Published and waiting events that have not ended (one query with its
@@ -85,19 +87,72 @@ export class ContentQualityService {
    * proposing the pair. Neither event is touched.
    */
   async dismissPair(eventAId: number, eventBId: number) {
+    const { low, high } = await this.pair(eventAId, eventBId);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockEvents(tx, low, high);
+      const existing = await this.decision(tx, low, high);
+      // A decision already taken (here, in another tab, or in the duplicate queue) stands.
+      if (existing && existing.status !== DuplicateStatus.OPEN) return { eventAId: low, eventBId: high, status: existing.status };
+      await this.record(tx, low, high, DuplicateStatus.DISMISSED, "Nije duplikat (Kvaliteta sadržaja)");
+      return { eventAId: low, eventBId: high, status: DuplicateStatus.DISMISSED };
+    });
+  }
+
+  /**
+   * An operator's verdict that two events are the same one: the surplus event
+   * is archived — never deleted, so it can be restored from the editor — and
+   * the pair is recorded as merged. The archive goes through the editor's own
+   * status change, which revalidates the public pages. Nothing happens
+   * without this explicit request; a pair already judged different is
+   * refused rather than overruled from here, and so is keeping an event that
+   * is itself archived (a stale screen, or another tab that chose the other
+   * survivor), which would leave neither public.
+   *
+   * Decisions on the same events are serialized: a dismissal or a second
+   * archive arriving meanwhile waits, then sees this one.
+   */
+  async archiveDuplicate({ keepId, archiveId }: { keepId: number; archiveId: number }, userId?: number) {
+    const { low, high } = await this.pair(keepId, archiveId);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockEvents(tx, low, high);
+      const existing = await this.decision(tx, low, high);
+      if (existing?.status === DuplicateStatus.DISMISSED) {
+        throw new ConflictException("Ovaj par je već označen kao „nisu duplikati”. Višak arhivirajte u uređivaču ako ste se predomislili.");
+      }
+      const kept = await tx.event.findUniqueOrThrow({ where: { id: keepId }, select: { status: true } });
+      if (kept.status === EventStatus.ARCHIVED) {
+        throw new ConflictException(`Događaj #${keepId} koji zadržavate već je arhiviran. Osvježite stranicu i provjerite koji događaj ostaje.`);
+      }
+      // On its own connection: this transaction holds only the advisory locks, never the event's row.
+      await this.admin.setEventStatus(archiveId, EventStatus.ARCHIVED, userId);
+      await this.record(tx, low, high, DuplicateStatus.MERGED, `Duplikat: arhiviran #${archiveId}, zadržan #${keepId} (Kvaliteta sadržaja)`);
+      return { eventAId: low, eventBId: high, status: DuplicateStatus.MERGED, archivedId: archiveId };
+    }, { timeout: 20_000 });
+  }
+
+  /** One lock per event, taken in id order, so decisions on pairs that share an event never interleave. */
+  private lockEvents(tx: Prisma.TransactionClient, low: number, high: number) {
+    return lockDuplicateDecision(tx, low, high);
+  }
+
+  private decision(tx: Prisma.TransactionClient, low: number, high: number) {
+    return tx.eventDuplicateCandidate.findUnique({ where: { eventAId_eventBId: { eventAId: low, eventBId: high } }, select: { status: true } });
+  }
+
+  private async pair(eventAId: number, eventBId: number) {
     if (eventAId === eventBId) throw new BadRequestException("Događaj ne može biti duplikat samog sebe.");
     const [low, high] = eventAId < eventBId ? [eventAId, eventBId] : [eventBId, eventAId];
     const found = await this.prisma.event.count({ where: { id: { in: [low, high] } } });
     if (found !== 2) throw new NotFoundException("Događaj nije pronađen.");
-    const key = { eventAId_eventBId: { eventAId: low, eventBId: high } };
-    // A decision already taken in the duplicate queue (/admin/duplicates) stands.
-    const existing = await this.prisma.eventDuplicateCandidate.findUnique({ where: key, select: { status: true } });
-    if (existing && existing.status !== DuplicateStatus.OPEN) return { eventAId: low, eventBId: high, status: existing.status };
-    await this.prisma.eventDuplicateCandidate.upsert({
-      where: key,
-      update: { status: DuplicateStatus.DISMISSED },
-      create: { eventAId: low, eventBId: high, score: 0, reason: "Nije duplikat (Kvaliteta sadržaja)", status: DuplicateStatus.DISMISSED },
+    return { low, high };
+  }
+
+  /** An archive's reason names the event archived and the one kept, so it replaces the matcher's on an existing row; a dismissal leaves that one in place. */
+  private record(tx: Prisma.TransactionClient, low: number, high: number, status: DuplicateStatus, reason: string) {
+    return tx.eventDuplicateCandidate.upsert({
+      where: { eventAId_eventBId: { eventAId: low, eventBId: high } },
+      update: status === DuplicateStatus.MERGED ? { status, reason } : { status },
+      create: { eventAId: low, eventBId: high, score: 0, reason, status },
     });
-    return { eventAId: low, eventBId: high, status: DuplicateStatus.DISMISSED };
   }
 }
