@@ -64,4 +64,19 @@ describe("LocationAutocomplete", () => {
     await key("Escape")
     expect(input.getAttribute("aria-expanded")).toBe("false")
   })
+
+  it("reports typed text, keeps it in the field and shows a stored address that has no point", async () => {
+    function Form() {
+      const [text, setText] = React.useState("Kapucinska 41")
+      return <LocationAutocomplete value={null} onChange={() => undefined} text={text} onTextChange={setText} />
+    }
+    await act(async () => root.render(<Form />))
+    const input = container.querySelector("input")!
+    expect(input.value).toBe("Kapucinska 41")
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Županijska 9")
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(input.value).toBe("Županijska 9")
+  })
 })

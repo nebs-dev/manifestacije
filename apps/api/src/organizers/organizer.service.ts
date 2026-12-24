@@ -1,3 +1,4 @@
+import { LocationsService } from "../locations/locations.service";
 import { RevalidateService } from "../admin/revalidate.service";
 import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { EventRevisionsService } from "../event-revisions/event-revisions.service";
@@ -30,7 +31,8 @@ export class OrganizerService {
     private readonly email: EmailService,
     private readonly contacts: ResendContactsService,
     private readonly revalidate: RevalidateService,
-    @Optional() private readonly revisions?: EventRevisionsService
+    @Optional() private readonly revisions?: EventRevisionsService,
+    @Optional() private readonly locations?: LocationsService,
   ) {}
 
   profile(organizerId: number) {
@@ -289,6 +291,7 @@ export class OrganizerService {
           : await this.parser.parseBatch({ rawText, rawHtml, sourceUrl }));
       result = dropPastCandidates(result);
       result = await flagAlreadyImported(this.prisma, this.duplicates, result);
+      result = (await this.locations?.placeCandidates(result)) ?? result;
 
       if (fetchWarnings.length) {
         result.candidates.forEach((c) => c.warnings.push(...fetchWarnings));

@@ -5,7 +5,7 @@ import { OrganizerService } from "../src/organizers/organizer.service";
 
 function fixture(status: EventStatus = EventStatus.PUBLISHED) {
   const current = { id: 1, title: "Event", slug: "event", status, publishedAt: status === EventStatus.PUBLISHED ? new Date() : null,
-    cityId: 1, cityName: "Osijek", regionId: 1, startsAt: new Date("2099-09-05T12:00:00Z"), endsAt: null, occurrences: [],
+    cityId: 1, cityName: "Osijek", city: { id: 1, name: "Osijek", lat: null, lng: null }, regionId: 1, startsAt: new Date("2099-09-05T12:00:00Z"), endsAt: null, occurrences: [],
     createdAt: new Date("2026-11-01T00:00:00Z"), createdByUserId: 7 };
   const prisma: any = {
     event: {
@@ -78,7 +78,7 @@ describe("public event mutation invalidation", () => {
   });
   it("draft edit to a shared public venue invalidates", async () => {
     const { admin, cache, prisma } = fixture(EventStatus.DRAFT);
-    prisma.venue = { upsert: jest.fn().mockResolvedValue({ id: 2 }) };
+    prisma.venue = { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({ id: 2 }) };
     prisma.event.count.mockResolvedValue(1);
     await admin.updateEvent(1, { venueName: "Shared venue" } as never);
     expect(cache.revalidate).toHaveBeenCalledWith("events");

@@ -211,7 +211,7 @@ export type IdentityStamp = { _discoveryKey?: string; _discoveryHash: string };
  *
  * This is the fix for the defect that shipped in PR #4. Identity used to be
  * computed at the end of `processListingPage`, after `enrichThinCandidates`,
- * `verifyImages` and `fillMissingAddresses`. Those three stages fetch over the
+ * `verifyImages` and `placeCandidates` (`fillMissingAddresses` at the time). Those three stages fetch over the
  * network, are capped, and merge whatever they get back into the candidate
  * (`candidate.startsAt || detail.startsAt`, `detail.venueName || …`,
  * `sourceUrl: match`). Two production checks of one unchanged page therefore

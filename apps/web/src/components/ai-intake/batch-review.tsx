@@ -14,7 +14,7 @@ import { fieldList, SharedFieldsForm } from "@/components/ai-intake/shared-field
 import { API_URL } from "@/lib/api"
 import { ignoreIntakeCandidates, submitOrganizerIntake } from "@/lib/ai-intake/api"
 import { trackEvent } from "@/lib/analytics"
-import {
+import { placeMessage,
   applySharedFields, editBody, editProblems, failedIndexes, FIELD_LABELS, formatWhen, initialEdit, initialSelection,
   type CandidateEdit, type Category, type IntakeCandidate, type IntakeView, type SharedFields, type SubmitResult,
 } from "@/lib/ai-intake/model"
@@ -63,7 +63,7 @@ function CandidateEditor({ index, edit, onChange, categories }: { index: number;
       </div>
       <div className="flex flex-col gap-1">
         <Label htmlFor={id("venue")}>Mjesto / dvorana</Label>
-        <Input id={id("venue")} value={edit.venueName} onChange={(e) => set({ venueName: e.target.value })} />
+        <Input id={id("venue")} value={edit.venueName} onChange={(e) => set({ venueName: e.target.value, ...(edit.address.trim() ? {} : { lat: undefined, lng: undefined }) })} />
       </div>
       <div className="flex flex-col gap-1">
         <Label htmlFor={id("city")}>Grad</Label>
@@ -268,6 +268,7 @@ export function BatchReview({ view, onUpdated, doneHref }: { view: IntakeView; o
                     {edit.scheduleRows.length > 1 ? ` · ${edit.scheduleRows.length} termina` : ""}
                     {[edit.venueName, edit.cityName].filter(Boolean).length ? ` · ${[edit.venueName, edit.cityName].filter(Boolean).join(", ")}` : ""}
                   </p>
+                  {placeMessage(candidate, edit) && <p className="text-xs text-muted-foreground">{placeMessage(candidate, edit)}</p>}
                   {stillMissing(candidate, edit).length > 0 && (
                     <p className="text-xs text-muted-foreground">Nije pronađeno: {stillMissing(candidate, edit).map((f) => FIELD_LABELS[f]).join(", ")}</p>
                   )}

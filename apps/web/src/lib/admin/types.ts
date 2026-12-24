@@ -82,6 +82,11 @@ export interface ParsedCandidate {
   missingFields: string[]
   warnings: string[]
   sourceUrl: string
+  /** Where the API placed it when it was read, if it could. */
+  lat?: number | null
+  lng?: number | null
+  /** Why it could not be placed without a person. */
+  locationNote?: string | null
   _status?: "pending" | "created" | "ignored"
   _eventId?: number
   /** A published event that looks like this candidate. Advisory only — the

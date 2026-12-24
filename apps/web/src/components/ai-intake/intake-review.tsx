@@ -33,6 +33,7 @@ function candidateEventData(candidate: IntakeCandidate, view: IntakeView): Event
     address: candidate.address || null,
     lat: candidate.lat ?? null,
     lng: candidate.lng ?? null,
+    locationNote: candidate.locationNote ?? null,
     // Unknown stays unknown.
     isFree: candidate.isFree,
     priceText: candidate.priceText || null,

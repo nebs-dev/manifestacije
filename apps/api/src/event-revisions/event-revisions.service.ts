@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { EventsService } from "../events/events.service";
 import { EventContentDto } from "../events/event.dto";
 import { OrganizerEventDto, pickOrganizerEventInput } from "../organizers/organizer.dto";
+import { candidatePlace, placeMoved } from "../locations/place";
 import { RevalidateService } from "../admin/revalidate.service";
 import { EmailService } from "../email/email.service";
 import { contentChanges, eventContent, eventFingerprint, revisionEventInclude, stableJson } from "./revision-content";
@@ -65,6 +66,10 @@ export class EventRevisionsService {
         const city = await tx.city.findUnique({ where: { id: picked.cityId } });
         if (!city) throw new BadRequestException("Nepoznat grad.");
         merged.cityName = city.name;
+      }
+      // The point of an earlier proposal does not follow the event to another place.
+      if (picked.lat === undefined && picked.lng === undefined && placeMoved(candidatePlace({ ...previous, city: previous.cityName }), candidatePlace({ ...merged, city: merged.cityName }))) {
+        Object.assign(merged, { lat: original.lat, lng: original.lng });
       }
       await this.events.previewRevisionLocation(merged, original, tx);
       for (const row of merged.occurrences?.length ? merged.occurrences : [merged]) {

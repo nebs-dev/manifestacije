@@ -1,8 +1,11 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { lockDuplicateDecision } from "../duplicates/decision-lock";
 import { DuplicateStatus, EventStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AdminService } from "../admin/admin.service";
+import { locationState } from "../locations/location-messages";
+import { LocationsService, placeOf } from "../locations/locations.service";
+import { isLocatable } from "../locations/place";
 import { assessEvent, findDuplicatePairs, pairKey, type IssueCode, type QualityEvent } from "./content-quality";
 
 /** Upcoming events reviewed at once; far above today's ~150, and a guard on the page's cost. */
@@ -11,8 +14,8 @@ const MAX_EVENTS = 1000;
 const qualitySelect = {
   id: true, title: true, slug: true, status: true, description: true, startsAt: true, endsAt: true, isAllDay: true,
   isFree: true, priceText: true, ticketUrl: true, sourceUrl: true, imageUrl: true, address: true, lat: true, lng: true,
-  sourceType: true, cityId: true, cityName: true, organizerId: true, publishedAt: true, createdAt: true,
-  city: { select: { name: true, slug: true } },
+  sourceType: true, cityId: true, cityName: true, venueId: true, organizerId: true, publishedAt: true, createdAt: true,
+  city: { select: { name: true, slug: true, lat: true, lng: true } },
   venue: { select: { name: true, address: true, lat: true, lng: true } },
   organizer: { select: { name: true, websiteUrl: true } },
   category: { select: { slug: true, name: true } },
@@ -36,7 +39,7 @@ function summary(event: QualityEvent) {
 
 @Injectable()
 export class ContentQualityService {
-  constructor(private readonly prisma: PrismaService, private readonly admin: AdminService) {}
+  constructor(private readonly prisma: PrismaService, private readonly admin: AdminService, @Optional() private readonly locations?: LocationsService) {}
 
   /**
    * Published and waiting events that have not ended (one query with its
@@ -62,11 +65,12 @@ export class ContentQualityService {
       this.prisma.eventDuplicateCandidate.findMany({ where: { status: { in: [DuplicateStatus.DISMISSED, DuplicateStatus.MERGED] } }, select: { eventAId: true, eventBId: true } }),
     ]);
     const events: QualityEvent[] = rows;
+    const states = await this.locations?.statesOf(rows);
     const decidedKeys = new Set(decided.map((row) => pairKey(row.eventAId, row.eventBId)));
     const duplicates = findDuplicatePairs(events, decidedKeys);
     const counts: Partial<Record<IssueCode | "duplicate", number>> = { duplicate: duplicates.length };
     const assessed = events.map((event) => {
-      const issues = assessEvent(event);
+      const issues = assessEvent(event, states && locationState(states.get(event.id), isLocatable(placeOf(event))));
       for (const issue of issues) counts[issue.code] = (counts[issue.code] ?? 0) + 1;
       return { ...summary(event), issues };
     });

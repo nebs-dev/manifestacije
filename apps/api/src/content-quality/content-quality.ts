@@ -1,6 +1,8 @@
 import { explicitlyDatedDays, sourceDates } from "../ai-parser/date-evidence";
 import { matchDuplicate, normalizeDuplicateText, titleMatch, type DuplicateRecord } from "../duplicates/duplicate-matching";
 import { zagrebDateKey } from "../common/zagreb-time";
+import type { LocationState } from "../locations/location-messages";
+import { farFromTown, validPoint } from "../locations/place";
 
 /**
  * Content quality of upcoming events, for the operators' review list
@@ -37,7 +39,7 @@ export type QualityEvent = {
   organizerId: number | null;
   publishedAt: Date | null;
   createdAt: Date;
-  city: { name: string; slug: string } | null;
+  city: { name: string; slug: string; lat?: number | null; lng?: number | null } | null;
   venue: { name: string; address: string | null; lat: number | null; lng: number | null } | null;
   organizer: { name: string; websiteUrl: string | null } | null;
   category: { slug: string; name: string } | null;
@@ -54,6 +56,9 @@ export type IssueCode =
   | "midnight_start"
   | "missing_venue"
   | "missing_coordinates"
+  | "location_ambiguous"
+  | "location_pending"
+  | "wrong_town_point"
   | "missing_city"
   | "placeholder_slug"
   | "mixed_script"
@@ -147,7 +152,7 @@ function dateIssues(event: QualityEvent): QualityIssue[] {
   return issues;
 }
 
-function locationIssues(event: QualityEvent): QualityIssue[] {
+function locationIssues(event: QualityEvent, location?: LocationState): QualityIssue[] {
   const issues: QualityIssue[] = [];
   const cityName = event.city?.name || event.cityName || "";
   if (!cityName) issues.push({ code: "missing_city", severity: "important", group: "location", message: "Nema grada: događaj se ne vidi na stranici grada." });
@@ -163,15 +168,18 @@ function locationIssues(event: QualityEvent): QualityIssue[] {
       ...(inText ? { evidence: "in_text" as const } : {}),
     });
   }
-  if (event.lat == null && event.venue?.lat == null) {
+  const point = validPoint(event.lat, event.lng);
+  if (point && farFromTown(point, event.city ? { lat: event.city.lat ?? null, lng: event.city.lng ?? null } : null)) {
+    issues.push({ code: "wrong_town_point", severity: "important", group: "location",
+      message: `Koordinate su daleko od grada ${cityName}. Provjerite adresu i odaberite točno mjesto.` });
+  }
+  if (!point && event.venue?.lat == null) {
     const known = !onlyTown || Boolean(event.venue?.name);
-    issues.push({
-      code: "missing_coordinates",
-      severity: "important",
-      group: "location",
-      message: known ? "Adresa je upisana, ali nije smještena na kartu: događaj se ne vidi na /mapa." : "Nema koordinata: događaj se ne vidi na /mapa.",
-      ...(known ? { evidence: "address_known" as const } : {}),
-    });
+    const base = { group: "location" as const, ...(known ? { evidence: "address_known" as const } : {}) };
+    // The system is still at it: shown, but nobody's task.
+    if (location?.automatic) issues.push({ ...base, code: "location_pending", severity: "suggested", message: location.message });
+    else if (location?.status === "ambiguous") issues.push({ ...base, code: "location_ambiguous", severity: "important", message: location.message });
+    else issues.push({ ...base, code: "missing_coordinates", severity: "important", message: location?.message ?? "Nema točnog mjesta na karti." });
   }
   return issues;
 }
@@ -229,8 +237,9 @@ function infoIssues(event: QualityEvent): QualityIssue[] {
   return issues;
 }
 
-export function assessEvent(event: QualityEvent): QualityIssue[] {
-  return [...dateIssues(event), ...locationIssues(event), ...identityIssues(event), ...infoIssues(event)];
+/** `location` is what the resolver has on record for an event without coordinates. */
+export function assessEvent(event: QualityEvent, location?: LocationState): QualityIssue[] {
+  return [...dateIssues(event), ...locationIssues(event, location), ...identityIssues(event), ...infoIssues(event)];
 }
 
 export type DuplicatePair = { a: QualityEvent; b: QualityEvent; score: number; reasons: string[] };

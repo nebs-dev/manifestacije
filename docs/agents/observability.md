@@ -176,7 +176,9 @@ AI-first creation (`apps/api/src/ai-intake/ai-intake.service.ts`) adds
 `ai_intake_limit_reached` (counts and codes only, no content); the controller's
 `@TrackWorkflow` adds the matching `*_requested` events. The source cleanup
 (`apps/api/src/source-cleanup/`) sends `source_cleanup_run` with counts only
-and records each pass in `SourceCleanupRun`. Its model
+and records each pass in `SourceCleanupRun`. Each place looked up for the map
+(`apps/api/src/locations/locations.service.ts`) sends `location_resolved` with
+its status, reason, provider and attempt, never the place. AI-first model
 calls are Langfuse traces named `organizer.ai_intake` / `admin.ai_intake`. Each
 processing is also a row in `AiIntakeRun` (status, error code, duration, model
 calls, cost), which is what the per-organizer daily limit counts.

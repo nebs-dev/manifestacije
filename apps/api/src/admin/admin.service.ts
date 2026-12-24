@@ -1,4 +1,6 @@
 import { candidateNeedsReview } from "../ai-parser/date-evidence";
+import { currentEventsWhere, LocationsService } from "../locations/locations.service";
+import { candidatePlace, pointAfterEdit, validPoint } from "../locations/place";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { DuplicateStatus, EventStatus, EventSourceStatus, EventSourceType, OrganizerStatus, Prisma } from "@prisma/client";
 import * as bcrypt from "bcryptjs";
@@ -96,6 +98,7 @@ export class AdminService {
     private readonly email: EmailService,
     private readonly uploads: UploadsService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly locations?: LocationsService,
   ) {}
 
   async pendingCounts(userId: number) {
@@ -140,6 +143,7 @@ export class AdminService {
         publishedByUserId: status === EventStatus.PUBLISHED ? userId : undefined },
     });
     if (publicChange || (status === EventStatus.PUBLISHED && result.count > 0)) await this.revalidate.revalidate("events");
+    if (status === EventStatus.PUBLISHED) this.locations?.settleSoon(...eventIds);
 
     for (const eventId of changedIds) {
       await this.notifyOrganizerOfStatusChange(eventId, status as typeof EventStatus.PUBLISHED | typeof EventStatus.REJECTED);
@@ -348,9 +352,10 @@ export class AdminService {
           ticketUrl: safeHttpUrlOrUndefined(event.ticketUrl, { allowContactLinks: true }),
           sourceUrl: safeHttpUrlOrUndefined(event.sourceUrl),
           venueName: event.venue?.name,
-          address: event.venue?.address ?? event.address ?? undefined,
-          lat: event.venue?.lat ?? event.lat ?? undefined,
-          lng: event.venue?.lng ?? event.lng ?? undefined,
+          // The event's own place, as one: never one row's address with the other's point.
+          address: event.address ?? event.venue?.address ?? undefined,
+          lat: event.lat ?? undefined,
+          lng: event.lng ?? undefined,
           imageUrl: safeHttpUrlOrUndefined(event.imageUrl),
         },
         { organizerId: event.organizerId, status: event.status, sourceType: event.sourceType, createdByUserId },
@@ -390,6 +395,7 @@ export class AdminService {
       publishedAt: status === EventStatus.PUBLISHED ? new Date() : undefined,
       publishedByUserId: status === EventStatus.PUBLISHED ? userId : undefined } });
     if (hasPublicEventOutput(current) || hasPublicEventOutput(result)) await this.revalidate.revalidate("events");
+    if (status === EventStatus.PUBLISHED) this.locations?.settleSoon(id);
 
     // Only notify on an actual transition — repeated approve/publish clicks on an
     // already-published event (or repeated reject) must not send duplicate emails.
@@ -491,6 +497,7 @@ export class AdminService {
       });
     }
 
+    if (duplicated.lat == null) this.locations?.settleSoon(duplicated.id);
     return duplicated;
   }
 
@@ -784,9 +791,10 @@ export class AdminService {
     // A rule parser cannot read image bytes, regardless of the UI toggle.
     const screenshots = (dto.screenshots ?? []).map(({ base64, mediaType }) => ({ base64, mediaType }));
     const sourceImageUrls = (dto.screenshots ?? []).map(shot => shot.imageUrl).filter((url): url is string => Boolean(url));
-    const parsed = (dto.useLlm || dto.screenshotBase64 || screenshots.length)
+    const read = (dto.useLlm || dto.screenshotBase64 || screenshots.length)
       ? await this.parser.parseBatchWithLlm({ rawText: dto.rawText, sourceUrl: dto.sourceUrl, screenshotBase64: dto.screenshotBase64, screenshotMediaType: dto.screenshotMediaType, screenshots, contextHint: dto.contextHint, telemetry: { operation: "admin.manual_source", contentOrigin: "request_input" } })
       : await this.parser.parseBatch({ rawText: dto.rawText, sourceUrl: dto.sourceUrl });
+    const parsed = (await this.locations?.placeCandidates(read)) ?? read;
     // Screenshots stay attached for review and later re-parsing (EVT-07): by
     // URL when uploaded, otherwise inline.
     const unstored = (dto.screenshots ?? []).filter(shot => !shot.imageUrl).map(({ base64, mediaType }) => ({ base64, mediaType }));
@@ -850,6 +858,7 @@ export class AdminService {
         : await this.parser.parseBatch({ rawText: subPageRawText, rawHtml: effectiveHtml, sourceUrl: dto.sourceUrl }));
     result = dropPastCandidates(result);
     result = await flagAlreadyImported(this.prisma, this.duplicates, result);
+    result = (await this.locations?.placeCandidates(result)) ?? result;
 
     if (fetchWarnings.length) {
       result.candidates.forEach((c) => c.warnings.push(...fetchWarnings));
@@ -894,6 +903,7 @@ export class AdminService {
     }
     result = dropPastCandidates(result);
     result = await flagAlreadyImported(this.prisma, this.duplicates, result);
+    result = (await this.locations?.placeCandidates(result)) ?? result;
     return this.prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
       const current = await tx.eventSource.findUniqueOrThrow({ where: { id } });
@@ -1079,6 +1089,7 @@ export class AdminService {
       return this.importCandidate(tx, id, candidateIndex, candidateOverride, publish, createdByUserId, organizerId);
     }, { timeout: 60000 });
     // External side effects follow commit; retries cannot recreate this candidate.
+    this.locations?.settleSoon(result.event.id);
     if (result.feedback) afterCommitTelemetry(() => sendExtractionFeedback({ ...result.feedback!, ids: { eventSourceId: id, candidateIndex, eventId: result.event.id } }));
     for (const tag of ["events", "taxonomy"] as const) { try { await this.revalidate.revalidate(tag); } catch { /* already committed */ } }
     try { await this.duplicates.detectForEvent(result.event.id); } catch { /* advisory */ }
@@ -1113,6 +1124,8 @@ export class AdminService {
     }
 
     candidate = { ...originalCandidate, ...this.cleanCandidateOverride(candidateOverride) };
+    // Coordinates found for the place as parsed do not follow the candidate to another one.
+    const point = pointAfterEdit(candidatePlace(originalCandidate), candidatePlace(candidate), validPoint(originalCandidate.lat, originalCandidate.lng), validPoint(candidate.lat, candidate.lng));
 
     const city = candidate.city ? await this.findOrCreateCity(candidate.city, candidate.county, candidate.region, db) : null;
     const categoryIds = candidateOverride?.categoryIds?.length ? candidateOverride.categoryIds : undefined;
@@ -1154,8 +1167,8 @@ export class AdminService {
           : safeHttpUrlOrUndefined(candidate.sourceUrl) || safeHttpUrlOrUndefined(source.sourceUrl),
         venueName: candidate.venueName || undefined,
         address: candidate.address || undefined,
-        lat: candidate.lat ?? undefined,
-        lng: candidate.lng ?? undefined,
+        lat: point?.lat,
+        lng: point?.lng,
         imageUrl: imageUrl || undefined,
       },
       { organizerId, status: publish ? EventStatus.PUBLISHED : EventStatus.PENDING_REVIEW, sourceType: "URL_SUBMISSION", createdByUserId }, db
@@ -1652,8 +1665,11 @@ export class AdminService {
       };
       const kept = await tx.venue.update({ where: { id: targetId }, data: filled });
       await tx.venue.delete({ where: { id: sourceId } });
-      return { movedEvents: moved.count, venue: kept, removedVenueId: sourceId };
-    }).then(async (result) => {
+      const unplaced = await tx.event.findMany({ where: { venueId: targetId, lat: null, ...currentEventsWhere() }, select: { id: true } });
+      return { unplaced, result: { movedEvents: moved.count, venue: kept, removedVenueId: sourceId } };
+    }).then(async ({ unplaced, result }) => {
+      // Under its new name or address the place may be one that can be found.
+      if (unplaced.length) this.locations?.settleSoon(...unplaced.map((event) => event.id));
       // Published pages render the venue's name, address and map pin, so a
       // merge changes public output even though it touches no event field
       // the editor can see.

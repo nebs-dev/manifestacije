@@ -126,6 +126,9 @@ export function EventEditForm({
       ? { address: event.address ?? event.venue ?? event.city ?? "", lat: event.lat, lng: event.lng, cityName: event.city ?? undefined }
       : null
   )
+  // The address when no point is chosen for it: stored but not on the map
+  // yet, or typed. Sent without coordinates, and the API looks them up.
+  const [addressText, setAddressText] = useState(location ? "" : event.address ?? "")
   const [locationChanged, setLocationChanged] = useState(false)
   const [allCategories, setAllCategories] = useState<{ id: number; name: string; slug: string }[]>([])
   const [organizers, setOrganizers] = useState<AdminOrganizer[]>([])
@@ -133,7 +136,7 @@ export function EventEditForm({
   const [saving, setSaving] = useState(false)
   const { errors, show, clear } = useFieldErrors()
   const submitting = useRef(false)
-  const tracked = { form, scheduleRows, image, selectedCategoryIds, location }
+  const tracked = { form, scheduleRows, image, selectedCategoryIds, location, addressText }
   const { dirty, markClean } = useDirtyTracker(tracked)
   const { release } = useUnsavedChangesGuard(dirty)
   const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
@@ -218,9 +221,10 @@ export function EventEditForm({
           ticketUrl: form.ticketUrl || null,
           sourceUrl: form.sourceUrl || null,
           venueName: form.venueName || undefined,
-          address: location?.address || undefined,
-          lat: location?.lat,
-          lng: location?.lng,
+          address: location?.address || addressText.trim() || (locationChanged ? "" : undefined),
+          // null, not undefined: a point removed or typed over must not survive the save.
+          lat: location?.lat ?? (locationChanged ? null : undefined),
+          lng: location?.lng ?? (locationChanged ? null : undefined),
           imageUrl: image.imageUrl || null,
           organizerId: form.organizerId ? Number(form.organizerId) : null,
           status: toApiEventStatus(options?.status ?? form.status),
@@ -382,7 +386,7 @@ export function EventEditForm({
       <EventSupplementPanel
         eventId={String(event.id)}
         current={{ title: form.title, description: form.description, venueName: form.venueName, isFree: form.isFree, priceText: form.priceText, ticketUrl: form.ticketUrl,
-          startsAt: event.startsAt, endsAt: event.endsAt, isAllDay: event.allDay, address: location?.address ?? event.address ?? "", city: location?.cityName ?? event.city ?? "" }}
+          startsAt: event.startsAt, endsAt: event.endsAt, isAllDay: event.allDay, address: location?.address ?? addressText, city: location?.cityName ?? event.city ?? "" }}
         onApply={(fields, proposal) => {
           setForm((prev) => ({
             ...prev,
@@ -533,6 +537,7 @@ export function EventEditForm({
                       // one only the name is reused and the map stays as it was.
                       if (venue.lat !== null && venue.lng !== null) {
                         setLocation({ address: venue.address || venue.name, lat: venue.lat, lng: venue.lng, cityName: venue.cityName })
+                        setAddressText("")
                         setLocationChanged(true)
                       }
                     }}
@@ -541,14 +546,23 @@ export function EventEditForm({
                 </Field>
                 <Field data-invalid={Boolean(errors[ID.location])}>
                   <FieldLabel htmlFor={ID.location}>Precizna lokacija (koordinate)</FieldLabel>
-                  <FieldDescription id="location-hint">Ulica i broj za Google Maps.</FieldDescription>
+                  <FieldDescription id="location-hint">
+                    {location ? "Ulica i broj za Google Maps." : "Upišite ulicu i broj. Mjesto na karti sustav će pronaći sam nakon spremanja; možete ga i odabrati s popisa."}
+                  </FieldDescription>
                   <LocationAutocomplete
                     id={ID.location}
                     aria-describedby={errors[ID.location] ? `location-hint ${errorIdFor(ID.location)}` : "location-hint"}
                     aria-invalid={errors[ID.location] ? true : undefined}
                     value={location}
+                    text={addressText}
                     onChange={(value) => {
                       setLocation(value)
+                      setAddressText("")
+                      setLocationChanged(true)
+                    }}
+                    onTextChange={(text) => {
+                      setLocation(null)
+                      setAddressText(text)
                       setLocationChanged(true)
                     }}
                     localSuggest={async (q) => {

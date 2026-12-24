@@ -1,6 +1,6 @@
 import { candidateNeedsReview } from "../ai-parser/date-evidence";
 import { createHash } from "node:crypto";
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { Cron, CronExpression } from "@nestjs/schedule";
 import { DiscoveredEvent, DiscoveredItemStatus, EventSourceType, MonitoredSourceCheckStatus, MonitoredSourceType } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -8,7 +8,7 @@ import { AiEventParserService, ListingParseStats, ParsedEventCandidate, ParsedSo
 import { DuplicatesService } from "../duplicates/duplicates.service";
 import { dropPastCandidates, flagAlreadyImported } from "../ai-parser/candidate-filters";
 import { imageIsReachable, politeFetch } from "./source-fetch";
-import { lookupVenueGeo } from "../common/croatia-geo";
+import { LocationsService } from "../locations/locations.service";
 import { zagrebDateKey } from "../common/zagreb-time";
 import { normalizeUrl } from "./url-normalize";
 import { decideDiscovery, discoveryScope, discoveryTitleKey, stampCandidates } from "./discovery-identity";
@@ -63,9 +63,6 @@ const MAX_ENRICH_FETCHES = 20;
 // Caps AJAX-paginated listing fetches per check — same politeness reasoning
 // as the other MAX_* caps, applied to a source's own "page=N" pagination.
 const MAX_AJAX_PAGES = 5;
-// Caps geocoder lookups per check. Distinct venues per listing are far fewer
-// than candidates (the same hall hosts many events), so this is generous.
-const MAX_GEOCODE_LOOKUPS = 25;
 // How long a source may go without a full parse while its fingerprint keeps
 // matching. The fingerprint reads the listing only, so a change made on a
 // linked detail page is invisible to it; this bounds how long such a change
@@ -90,6 +87,7 @@ export class MonitoredSourcesService {
     private readonly prisma: PrismaService,
     private readonly parser: AiEventParserService,
     private readonly duplicates: DuplicatesService,
+    @Optional() private readonly locations?: LocationsService,
   ) {}
 
   list() {
@@ -466,8 +464,8 @@ export class MonitoredSourcesService {
     parsed = dropPastCandidates(parsed);
     parsed = this.stripGenericImages(parsed);
     parsed = await this.verifyImages(parsed, source.url);
-    parsed = await this.fillMissingAddresses(parsed);
     parsed = await flagAlreadyImported(this.prisma, this.duplicates, parsed);
+    parsed = (await this.locations?.placeCandidates(parsed, { fillAddress: true })) ?? parsed;
 
     // Everything the page offered is now parsed. Which of it an editor has
     // not already seen is a separate question, and the one that decides how
@@ -779,7 +777,7 @@ export class MonitoredSourcesService {
       ...extracted,
       candidates: stampCandidates(extracted.candidates, extracted.sourceUrl || source.url),
     };
-    const parsed = await flagAlreadyImported(
+    const flagged = await flagAlreadyImported(
       this.prisma,
       this.duplicates,
       await this.verifyImages(
@@ -789,6 +787,7 @@ export class MonitoredSourcesService {
         source.url,
       ),
     );
+    const parsed = (await this.locations?.placeCandidates(flagged, { fillAddress: true })) ?? flagged;
     // If this page was already linked to a published Event, carry the eventId
     // forward so the admin review screen can flag it as a possible update
     // instead of an unrelated new candidate (design doc §12).
@@ -1076,39 +1075,6 @@ export class MonitoredSourcesService {
    * pages are really showing), and only then give up and clear the field —
    * "Nema slike" is honest, a broken box is not.
    */
-  /**
-   * Resolves a street address for candidates that only name their venue.
-   *
-   * The geocoder has to find the venue anyway to place a map pin, so the
-   * address comes for free — and doing it here rather than at approval means
-   * the admin reviews a filled-in form instead of an empty Adresa field they
-   * have to look up by hand. Coordinates are kept too, so approval doesn't
-   * repeat the lookup.
-   */
-  private async fillMissingAddresses(parsed: ParsedSourceResult): Promise<ParsedSourceResult> {
-    const resolved = new Map<string, { lat: number; lng: number; formattedAddress?: string } | null>();
-    const candidates = [...parsed.candidates];
-    let lookups = 0;
-
-    for (let i = 0; i < candidates.length; i++) {
-      const candidate = candidates[i];
-      if (candidate.address || !candidate.venueName || !candidate.city) continue;
-
-      const key = `${candidate.venueName}|${candidate.city}`.toLowerCase();
-      if (!resolved.has(key)) {
-        if (lookups >= MAX_GEOCODE_LOOKUPS) break;
-        lookups++;
-        resolved.set(key, await lookupVenueGeo({ venueName: candidate.venueName, cityName: candidate.city }, null).catch(() => null));
-      }
-
-      const hit = resolved.get(key);
-      if (!hit?.formattedAddress) continue;
-      candidates[i] = { ...candidate, address: hit.formattedAddress, lat: candidate.lat ?? hit.lat, lng: candidate.lng ?? hit.lng };
-    }
-
-    return { ...parsed, candidates };
-  }
-
   private async verifyImages(parsed: ParsedSourceResult, sourceUrl: string): Promise<ParsedSourceResult> {
     const checked = new Map<string, string>();
     const candidates = [...parsed.candidates];

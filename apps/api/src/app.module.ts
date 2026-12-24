@@ -19,6 +19,8 @@ import { AiEventParserService } from "./ai-parser/ai-event-parser.service";
 import { AdminDuplicateCheckController, OrganizerDuplicateCheckController } from "./duplicates/duplicates.controller";
 import { DuplicatesService } from "./duplicates/duplicates.service";
 import { EventsService } from "./events/events.service";
+import { Geocoder } from "./locations/geocoder";
+import { LocationsService } from "./locations/locations.service";
 import { EventRevisionsService } from "./event-revisions/event-revisions.service";
 import { AdminEventRevisionsController, OrganizerEventRevisionsController } from "./event-revisions/event-revisions.controller";
 import { UploadsService } from "./admin/uploads.service";
@@ -100,6 +102,13 @@ export class HealthController {
         monitoredSources.nextCheckAt = row?.nextCheckAt ? new Date(row.nextCheckAt).toISOString() : null;
       } catch { /* Diagnostic only; never fails the health check. */ }
     }
+    let locationsWaiting: number | null = null;
+    if (db === "ok") {
+      try {
+        const [row] = await this.prisma.$queryRaw<{ waiting: number }[]>`SELECT COUNT(*)::int AS waiting FROM "LocationResolution" WHERE "status" IN ('PENDING', 'PROVIDER_ERROR')`;
+        locationsWaiting = row?.waiting ?? null;
+      } catch { /* Diagnostic only; never fails the health check. */ }
+    }
     return {
       emailTracking,
       notifications,
@@ -110,6 +119,8 @@ export class HealthController {
       timestamp: new Date().toISOString(),
       env: process.env.NODE_ENV ?? "development",
       scheduler: { monitoredSources },
+      // Which provider finds places on the map, and how many wait for it.
+      locations: { provider: process.env.GOOGLE_PLACES_API_KEY ? "google" : "nominatim", waiting: locationsWaiting },
       // Whether monitoring is configured and started, readable without
       // access to the variables. States only: never a DSN, key or host.
       // "on" is not proof of delivery; only an event arriving in Sentry,
@@ -153,6 +164,8 @@ export class HealthController {
     UploadsService,
     AiEventParserService,
     DuplicatesService,
+    Geocoder,
+    LocationsService,
     EventsService,
     EventPreviewService,
     EventRevisionsService,

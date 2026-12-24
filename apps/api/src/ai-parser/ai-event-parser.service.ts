@@ -38,6 +38,8 @@ export type ParsedEventCandidate = {
   address: string;
   lat?: number;
   lng?: number;
+  /** Why the place could not be found without a person (locations/location-messages.ts). */
+  locationNote?: string;
   city: string;
   county: string;
   region: string;

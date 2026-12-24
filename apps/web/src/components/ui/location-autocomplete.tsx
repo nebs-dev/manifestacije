@@ -48,6 +48,8 @@ function label(r: NomResult): string {
 export function LocationAutocomplete({
   value,
   onChange,
+  text = "",
+  onTextChange,
   disabled,
   placeholder = "Pretraži lokaciju…",
   className,
@@ -65,12 +67,16 @@ export function LocationAutocomplete({
   "aria-label"?: string
   value?: LocationValue | null
   onChange: (v: LocationValue | null) => void
+  /** An address without a chosen point: typed, or stored and not on the map yet. */
+  text?: string
+  /** Reports typing. The caller saves it as the address and drops the point chosen before; the API then finds the new one. */
+  onTextChange?: (text: string) => void
   disabled?: boolean
   placeholder?: string
   className?: string
   localSuggest?: (q: string) => Promise<SavedVenue[]>
 }) {
-  const [query, setQuery] = useState(value?.address ?? "")
+  const [query, setQuery] = useState(value?.address ?? text)
   const [results, setResults] = useState<NomResult[]>([])
   const [saved, setSaved] = useState<SavedVenue[]>([])
   const [open, setOpen] = useState(false)
@@ -81,11 +87,12 @@ export function LocationAutocomplete({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
-    setQuery(value?.address ? compactLocationLabel(value.address) : "")
-  }, [value?.address, value?.cityName])
+    setQuery(value?.address ? compactLocationLabel(value.address) : text)
+  }, [value?.address, value?.cityName, text])
 
   function handleChange(q: string) {
     setQuery(q)
+    onTextChange?.(q)
     setOpen(false)
     if (timerRef.current) clearTimeout(timerRef.current)
     if (q.length < 3) { setResults([]); setSaved([]); return }
