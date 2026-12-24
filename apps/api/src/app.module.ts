@@ -41,6 +41,10 @@ import { DEV_JWT_SECRET, jwtSecret as readJwtSecret } from "./auth/jwt-secret";
 import { APP_INTERCEPTOR } from "@nestjs/core";
 import { AdminContentQualityController } from "./content-quality/content-quality.controller";
 import { ContentQualityService } from "./content-quality/content-quality.service";
+import { AiIntakeService } from "./ai-intake/ai-intake.service";
+import { SourceCleanupService } from "./source-cleanup/source-cleanup.service";
+import { AdminSourceCleanupController } from "./source-cleanup/source-cleanup.controller";
+import { AdminAiIntakeController, AdminSourceBatchController, OrganizerAiIntakeController } from "./ai-intake/ai-intake.controller";
 
 const jwtSecret = readJwtSecret();
 if (process.env.NODE_ENV === "production" && jwtSecret === DEV_JWT_SECRET) {
@@ -135,7 +139,7 @@ export class HealthController {
       signOptions: { expiresIn: "7d" }
     })
   ],
-  controllers: [EmailTrackingController, NotificationsController, AdminDuplicateCheckController, OrganizerDuplicateCheckController, HealthController, AuthController, PublicFeedController, OrganizerController, AdminController, OrganizerClaimController, ResendWebhookController, MonitoredSourcesController, AdminEventRevisionsController, OrganizerEventRevisionsController, AdminContentQualityController],
+  controllers: [EmailTrackingController, NotificationsController, AdminDuplicateCheckController, OrganizerDuplicateCheckController, HealthController, AuthController, PublicFeedController, OrganizerController, AdminController, OrganizerClaimController, ResendWebhookController, MonitoredSourcesController, AdminEventRevisionsController, OrganizerEventRevisionsController, AdminContentQualityController, OrganizerAiIntakeController, AdminAiIntakeController, AdminSourceBatchController, AdminSourceCleanupController],
   providers: [
     // Editor workflow events (@TrackWorkflow) to PostHog; a no-op without a key.
     { provide: APP_INTERCEPTOR, useClass: WorkflowEventsInterceptor },
@@ -158,7 +162,9 @@ export class HealthController {
     OrganizerClaimService,
     MonitoredSourcesService,
     LangfuseContentRetentionService,
-    ContentQualityService
+    ContentQualityService,
+    AiIntakeService,
+    SourceCleanupService
   ]
 })
 export class AppModule {}

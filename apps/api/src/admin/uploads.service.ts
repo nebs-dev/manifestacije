@@ -120,6 +120,53 @@ export class UploadsService {
     }
   }
 
+  /** Whether Cloudinary credentials are set, so an image of ours can be deleted. */
+  canDestroyImages(): boolean {
+    try { this.cloudinaryCredentials(); return true; } catch { return false; }
+  }
+
+  /**
+   * The public id of an image this app uploaded (our cloud, our event-image
+   * folder), or null for any other address: only those may ever be deleted.
+   */
+  ownedPublicId(imageUrl: string): string | null {
+    let cloudName: string;
+    try { cloudName = this.cloudinaryCredentials().cloudName; } catch { return null; }
+    const folder = (process.env.CLOUDINARY_UPLOAD_FOLDER || "manifestacije/events").replace(/\/+$/, "");
+    let url: URL;
+    try { url = new URL(imageUrl); } catch { return null; }
+    if (url.protocol !== "https:" || url.hostname !== "res.cloudinary.com" || url.search || url.hash) return null;
+    const match = url.pathname.match(/^\/([^/]+)\/image\/upload\/(?:v\d+\/)?(.+)\.[A-Za-z0-9]+$/);
+    if (!match || match[1] !== cloudName) return null;
+    const publicId = decodeURIComponent(match[2]);
+    if (!publicId.startsWith(`${folder}/`) || publicId.includes("..")) return null;
+    return publicId;
+  }
+
+  /**
+   * Deletes an image this app uploaded. "deleted" also when Cloudinary no
+   * longer has it; "not_ours" for any address `ownedPublicId` refuses.
+   */
+  async destroyOwnedImage(imageUrl: string): Promise<"deleted" | "not_ours" | "failed"> {
+    const publicId = this.ownedPublicId(imageUrl);
+    if (!publicId) return "not_ours";
+    try {
+      const { cloudName, apiKey, apiSecret } = this.cloudinaryCredentials();
+      const timestamp = Math.floor(Date.now() / 1000).toString();
+      const form = new FormData();
+      form.append("public_id", publicId);
+      form.append("timestamp", timestamp);
+      form.append("api_key", apiKey);
+      form.append("signature", this.sign({ public_id: publicId, timestamp }, apiSecret));
+      const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/destroy`, { method: "POST", body: form, signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) return "failed";
+      const data = await response.json() as { result?: string };
+      return data.result === "ok" || data.result === "not found" ? "deleted" : "failed";
+    } catch {
+      return "failed";
+    }
+  }
+
   private cloudinaryCredentials() {
     // Support both CLOUDINARY_URL=cloudinary://KEY:SECRET@CLOUD and three separate vars
     const url = process.env.CLOUDINARY_URL;

@@ -53,6 +53,21 @@ export function localIso(date: FixtureDate, time: string): string {
 }
 
 /**
+ * The same wall-clock time with Zagreb's offset for that day, for the API.
+ * A time without an offset is read in the API process's own zone: Zagreb on
+ * a developer's machine, UTC in CI, so an event made from it sat an hour
+ * later in CI than the same time read from a source (which the parser takes
+ * as Zagreb), and the two no longer matched as duplicates. The admin form
+ * sends an offset too. Fixture times stay clear of the 02:00–03:00 DST edge.
+ */
+export function zagrebIso(date: FixtureDate, time: string): string {
+  const noon = new Date(Date.UTC(date.year, date.month - 1, date.day, 12));
+  const zagrebHour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zagreb", hour: "2-digit", hourCycle: "h23" }).format(noon));
+  const offset = zagrebHour - 12;
+  return `${localIso(date, time)}+${String(offset).padStart(2, "0")}:00`;
+}
+
+/**
  * The Zagreb calendar day of an instant the API returned.
  *
  * The API stores UTC, so an all-day event on 14 December comes back as

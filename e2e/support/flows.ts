@@ -47,3 +47,36 @@ export async function pickLocation(page: Page, query: string, option: RegExp): P
   // result — always last — is the one to click.
   await page.getByRole("option", { name: option }).last().click();
 }
+
+/**
+ * Intercepts the geocoder. /api/geocode is a Next route whose only job is to
+ * forward to Google Places or, with no key, to OpenStreetMap Nominatim — so
+ * this stubs an external provider at the one seam it can be reached from, not
+ * one of our own application APIs. Hitting the live service from a test suite
+ * would be slow, rate-limited and, for Nominatim, against its usage policy.
+ */
+export async function stubGeocoder(page: Page) {
+  await page.route("**/api/geocode**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      // Nominatim's shape, which is what the route returns for either provider.
+      body: JSON.stringify([
+        {
+          place_id: "e2e-1",
+          lat: "45.5607",
+          lon: "18.6758",
+          display_name: "Trg Ante Starčevića 1, Osijek, Osječko-baranjska, Hrvatska",
+          address: {
+            road: "Trg Ante Starčevića",
+            house_number: "1",
+            city: "Osijek",
+            county: "Osječko-baranjska",
+            state: "Osječko-baranjska",
+            regionSlug: "slavonija-i-baranja",
+          },
+        },
+      ]),
+    });
+  });
+}

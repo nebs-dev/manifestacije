@@ -24,7 +24,10 @@ function answerNext(page: Page, accept: boolean): Promise<Dialog> {
 test("@critical an organizer's Back button asks before dropping a typed event, and keeps it when declined", async ({ organizerPage: page }) => {
   await page.goto("/organizer/events");
   await page.getByRole("link", { name: "Dodaj događaj" }).first().click();
+  // A new event starts at the AI-first entry; the manual form is one tap on.
   await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await page.getByRole("link", { name: "Ispuni ručno" }).click();
+  await expect(page).toHaveURL(/\/organizer\/events\/new\/rucno$/);
   const title = page.locator("#event-form").getByLabel("Naziv događaja");
   await title.fill("Nespremljeni koncert");
 
@@ -32,22 +35,22 @@ test("@critical an organizer's Back button asks before dropping a typed event, a
   let asked = answerNext(page, false);
   await page.goBack({ waitUntil: "commit" });
   expect((await asked).message()).toContain("nespremljene izmjene");
-  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await expect(page).toHaveURL(/\/organizer\/events\/new\/rucno$/);
   await expect(title).toHaveValue("Nespremljeni koncert");
 
-  // Back again, confirmed: the list, after exactly one prompt.
+  // Back again, confirmed: the page before the form (the AI-first entry), after exactly one prompt.
   let prompts = 0;
   page.on("dialog", () => { prompts++; });
   asked = answerNext(page, true);
   await page.goBack({ waitUntil: "commit" });
   await asked;
-  await expect(page).toHaveURL(/\/organizer\/events$/);
-  await expect(page.getByRole("heading", { name: "Događaji", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await expect(page.getByRole("button", { name: "Fotografiraj plakat" })).toBeVisible();
   expect(prompts).toBe(1);
 });
 
 test("@critical an in-app link asks while dirty; after confirming, Back returns to the form in one step", async ({ organizerPage: page }) => {
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   const title = page.locator("#event-form").getByLabel("Naziv događaja");
   await expect(title).toBeVisible();
   await title.fill("Još jedan koncert");
@@ -56,7 +59,7 @@ test("@critical an in-app link asks while dirty; after confirming, Back returns 
   let asked = answerNext(page, false);
   await nav.click();
   await asked;
-  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await expect(page).toHaveURL(/\/organizer\/events\/new\/rucno$/);
   await expect(title).toHaveValue("Još jedan koncert");
 
   asked = answerNext(page, true);
@@ -68,7 +71,7 @@ test("@critical an in-app link asks while dirty; after confirming, Back returns 
   let prompts = 0;
   page.on("dialog", (dialog) => { prompts++; void dialog.dismiss(); });
   await page.goBack({ waitUntil: "commit" });
-  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await expect(page).toHaveURL(/\/organizer\/events\/new\/rucno$/);
   await expect(page.locator("#event-form").getByLabel("Naziv događaja")).toBeVisible();
   expect(prompts).toBe(0);
 });
@@ -97,7 +100,10 @@ test("@critical after an admin saves an edit, Back leaves the page at once and w
 test("@critical Odustani asks while dirty; declining keeps the text, confirming returns to the list with one Back step left to the form", async ({ organizerPage: page }) => {
   await page.goto("/organizer/events");
   await page.getByRole("link", { name: "Dodaj događaj" }).first().click();
+  // A new event starts at the AI-first entry; the manual form is one tap on.
   await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await page.getByRole("link", { name: "Ispuni ručno" }).click();
+  await expect(page).toHaveURL(/\/organizer\/events\/new\/rucno$/);
   const form = page.locator("#event-form");
   const title = form.getByLabel("Naziv događaja");
   await title.fill("Koncert za odustati");
@@ -105,7 +111,7 @@ test("@critical Odustani asks while dirty; declining keeps the text, confirming 
   let asked = answerNext(page, false);
   await form.getByRole("button", { name: "Odustani" }).click();
   expect((await asked).message()).toContain("nespremljene izmjene");
-  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await expect(page).toHaveURL(/\/organizer\/events\/new\/rucno$/);
   await expect(title).toHaveValue("Koncert za odustati");
 
   asked = answerNext(page, true);
@@ -117,13 +123,13 @@ test("@critical Odustani asks while dirty; declining keeps the text, confirming 
   let prompts = 0;
   page.on("dialog", (dialog) => { prompts++; void dialog.dismiss(); });
   await page.goBack({ waitUntil: "commit" });
-  await expect(page).toHaveURL(/\/organizer\/events\/new$/);
+  await expect(page).toHaveURL(/\/organizer\/events\/new\/rucno$/);
   await expect(page.locator("#event-form").getByLabel("Naziv događaja")).toHaveValue("");
   expect(prompts).toBe(0);
 });
 
 test("@critical closing the tab with unsaved text asks the browser to confirm", async ({ organizerPage: page }) => {
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   const title = page.locator("#event-form").getByLabel("Naziv događaja");
   // A real click and keystrokes: browsers only ask on unload after the
   // person has interacted with the page.

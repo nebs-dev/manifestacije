@@ -361,6 +361,8 @@ model Event {
   updatedAt            DateTime  @updatedAt
 
   @@index([publishedByUserId])
+  // Created by 20260930090000_add_event_created_by, missing here until now (schema drift).
+  @@index([createdByUserId, createdAt])
 }
 
 /// A record that an event was deleted, written as the event goes.
@@ -462,10 +464,63 @@ model EventSource {
   monitoredSource MonitoredSource? @relation(fields: [monitoredSourceId], references: [id], onDelete: SetNull)
   discoveredItems DiscoveredSourceItem[]
   discoveredEvents DiscoveredEvent[]
+  /// The uploaded PDF programme behind an AI-first submission, when there is one.
+  document          SourceDocument?
+  intakeRuns        AiIntakeRun[]
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   @@index([type, createdAt])
+  @@index([organizerId, createdAt])
+}
+
+/// The original PDF of an AI-first submission (programme, schedule), kept so
+/// the source survives a failed extraction and can be opened during review.
+/// Separate from `EventSource.parsedJson` so list queries never carry the
+/// bytes. One per source; removed with it.
+model SourceDocument {
+  id            Int         @id @default(autoincrement())
+  eventSourceId Int         @unique
+  eventSource   EventSource @relation(fields: [eventSourceId], references: [id], onDelete: Cascade)
+  mediaType     String
+  sizeBytes     Int
+  pageCount     Int
+  sha256        String
+  /// "text": the text layer was read and sent; "document": the PDF itself was
+  /// sent to the model (a scan, or too little text to rely on).
+  readMode      String
+  textChars     Int         @default(0)
+  bytes         Bytes
+  createdAt     DateTime    @default(now())
+}
+
+/// One AI processing of an AI-first submission (the first, or a retry). It is
+/// what the per-organizer daily limit counts, and what the cost, duration and
+/// outcome of AI-first creation are read from. Never holds content.
+model AiIntakeRun {
+  id             Int         @id @default(autoincrement())
+  eventSourceId  Int
+  eventSource    EventSource @relation(fields: [eventSourceId], references: [id], onDelete: Cascade)
+  /// Null for an admin's run: the limit applies to organizers.
+  organizerId    Int?
+  userId         Int?
+  /// "organizer" | "admin"
+  channel        String
+  /// "image" | "pdf" | "url" | "text" | "mixed"
+  inputKind      String
+  /// "running" | "succeeded" | "failed"
+  status         String
+  candidateCount Int         @default(0)
+  modelCalls     Int         @default(0)
+  durationMs     Int?
+  costUsd        Float?
+  /// A short code, never a provider message: "timeout", "refused", "unreadable", "unavailable", "rejected_input", "interrupted", "error".
+  errorCode      String?
+  createdAt      DateTime    @default(now())
+  finishedAt     DateTime?
+
+  @@index([organizerId, createdAt])
+  @@index([eventSourceId, createdAt])
 }
 
 model MonitoredSource {
@@ -550,7 +605,7 @@ model DiscoveredEvent {
   importedEvent      Event?    @relation(fields: [importedEventId], references: [id], onDelete: SetNull)
   ignoredAt          DateTime?
   createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  updatedAt          DateTime  @default(now()) @updatedAt
 
   @@index([sourceScope, lastSeenAt])
   @@index([sourceScope, titleKey])
@@ -624,7 +679,8 @@ model AdminNotificationRead {
   userId    Int
   key       String
   readAt    DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // The table was created with an inline REFERENCES (ON UPDATE NO ACTION); stated here so the schema matches it.
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@id([userId, key])
 }
@@ -666,4 +722,26 @@ model LangfuseContentTrace {
   createdAt DateTime @default(now())
   deleteSentAt DateTime?
   @@index([createdAt])
+}
+
+/// One pass of the source cleanup (see src/source-cleanup): counts and
+/// reasons only, never content. `dryRun` passes change nothing else.
+model SourceCleanupRun {
+  id         Int       @id @default(autoincrement())
+  /// "dry_run" | "apply"
+  mode       String
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  scanned    Int       @default(0)
+  eligible   Int       @default(0)
+  cleaned    Int       @default(0)
+  errors     Int       @default(0)
+  /// { reason: count } for sources left alone.
+  skipped    Json
+  /// { pdfs, inlineImages, hostedImagesDeleted, hostedImagesKept, texts, candidates }
+  removed    Json
+  /// Ids of the sources cleaned (or, in a dry run, that would be).
+  sourceIds  Int[]
+
+  @@index([startedAt])
 }

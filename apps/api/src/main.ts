@@ -34,6 +34,9 @@ async function bootstrap() {
   app.setGlobalPrefix("api");
   app.enableCors({ origin: corsOrigin, credentials: true, methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"], exposedHeaders: ["X-Request-Id"] });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  // SIGTERM on a deploy runs the shutdown hooks: AI intake marks the runs it
+  // is still reading as interrupted, so they can be retried at once.
+  app.enableShutdownHooks(["SIGTERM", "SIGINT"]);
   const port = process.env.PORT ? Number(process.env.PORT) : 3001;
   try {
     await app.listen(port);

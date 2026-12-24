@@ -140,7 +140,7 @@ test("@mobile admin screens have touch-sized controls on a touch screen, compact
 
 test("@mobile organizer screens have touch-sized controls on a touch screen, compact ones with a mouse", async ({ organizerPage: page, organizerApi, adminApi, hasTouch }) => {
   if (!hasTouch) {
-    await page.goto("/organizer/events/new");
+    await page.goto("/organizer/events/new/rucno");
     await expectCompact(page, ["Pošalji na pregled", "Odustani"]);
     return;
   }
@@ -151,9 +151,14 @@ test("@mobile organizer screens have touch-sized controls on a touch screen, com
   await expect(page.getByText(title)).toBeVisible();
   await expectTouchSized(page, "/organizer/events");
 
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   // The poster card comes first (D-4), and its file input is hidden behind
   // a button; the title field shows the form has rendered.
   await expect(page.getByLabel("Naziv događaja")).toBeVisible();
+  await expectTouchSized(page, "/organizer/events/new/rucno");
+
+  // The AI-first entry, where a new event starts.
+  await page.goto("/organizer/events/new");
+  await expect(page.getByRole("button", { name: "Fotografiraj plakat" })).toBeVisible();
   await expectTouchSized(page, "/organizer/events/new");
 });

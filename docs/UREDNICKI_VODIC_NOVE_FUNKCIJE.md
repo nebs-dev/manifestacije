@@ -91,7 +91,24 @@ Na kartici događaja, u tražilicama i u kalendaru opis se prikazuje kao običan
 
 ---
 
+## 7. Novi događaj iz plakata, PDF-a, poveznice ili teksta (prosinac 2026.)
+
+**Organizatori:** *Prostor za organizatore → Dodaj događaj*.
+
+1. Fotografirajte plakat, dodajte do 4 slike ili jedan PDF programa (do 10 MB), zalijepite poveznicu ili tekst objave. Slike se mogu i povući ili zalijepiti (Ctrl/⌘ + V).
+2. **Izvuci podatke.** Unos se odmah sprema; obrada traje od nekoliko sekundi do nekoliko minuta. Stranicu možete zatvoriti, unos čeka pod *Događaji → Čeka vaš pregled*.
+3. **Jedan događaj:** otvara se uobičajeni obrazac, već ispunjen. Uz svako polje piše *Iz izvora*, *Provjerite* ili *Nije pronađeno*. Ako izvor ne navodi godinu ili datum nije siguran, prije slanja treba potvrditi datum. Cijena koju izvor ne navodi ostaje *Cijena nije navedena*.
+4. **Više događaja (program):** kratak popis s kvačicama. Događaj koji možda već postoji na stranici nije odabran i prikazuje se s kojim se podudara. *Zajednički podaci za odabrane* (grad, mjesto, adresa, kategorija, cijena, ulaznice) primjenjuju se tek klikom na *Primijeni na odabrane* i samo na odabrane. *Pošalji odabrane* šalje sve odjednom; ako neki ne uspije, ostali su poslani, a neuspjeli se šalje ponovno bez udvostručavanja.
+5. Ako AI ne uspije, ništa nije izgubljeno: *Ispuni ručno* otvara obrazac s poslanim tekstom, slikom i poveznicom, a *Pokušaj ponovno* pokreće novu obradu.
+6. Ručni unos je uvijek dostupan (*Ispuni ručno*, `/organizer/events/new/rucno`).
+
+**Pravila:** organizator vidi samo svoje unose; događaji idu na pregled kao i dosad (pouzdani organizatori objavljuju odmah). Dnevno je dopušteno **20 AI obrada po organizatoru** (postavka `ORGANIZER_AI_DAILY_LIMIT` na API-ju; 0 isključuje ograničenje); nakon toga se događaj unosi ručno. Neposlani AI unos organizatora ne pojavljuje se u administratorskom redu izvora dok organizator ne pošalje događaje; poslani događaji stižu kao i dosad u *Događaji na čekanju*, s jednim sažetim e-mailom za cijeli program.
+
+**Administratori:** *Događaji → Novi događaj → Iz plakata, PDF-a ili poveznice*. Nakon obrade otvara se uobičajeni pregled izvora. Odaberite kandidate u popisu lijevo, po želji organizatora, te *Kreiraj nacrte* ili uz *Odmah objavi* objavite odabrane odjednom. Kandidati bez obaveznih podataka ostaju za ručnu doradu. Masovni unos plakata i nadzirani izvori rade kao i prije.
+
+---
+
 ## Što još nije uključeno
 
-- **Uvoz godišnjih ili mjesečnih programa iz PDF/Word datoteka (EVT-01)** odgođen je. Program možete poslati kao jednu ili više slika (vidi točku 1).
+- **Word datoteke** se ne čitaju; PDF programi da: do 40 stranica i oko 80.000 znakova teksta, ili do 12 skeniranih stranica. Veći program treba podijeliti; ništa se ne skraćuje automatski.
 - **Praćenje isporuke e-mailova u administraciji (*Dostava emailova*):** zahtijeva još jedan korak postavljanja na poslužitelju. Sami e-mailovi se šalju normalno.

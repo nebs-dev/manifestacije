@@ -1,51 +1,18 @@
 import { expect, test, unique } from "../support/fixtures";
 import { futureDate } from "../support/dates";
-import { confirmDuplicateIfOffered, pickLocation } from "../support/flows";
+import { confirmDuplicateIfOffered, pickLocation, stubGeocoder } from "../support/flows";
 
 /**
  * Journey 2 — an organizer fills the form by hand and the event arrives in the
  * admin queue as PENDING_REVIEW rather than published.
  */
 
-/**
- * Intercepts the geocoder. /api/geocode is a Next route whose only job is to
- * forward to Google Places or, with no key, to OpenStreetMap Nominatim — so
- * this stubs an external provider at the one seam it can be reached from, not
- * one of our own application APIs. Hitting the live service from a test suite
- * would be slow, rate-limited and, for Nominatim, against its usage policy.
- */
-async function stubGeocoder(page: import("@playwright/test").Page) {
-  await page.route("**/api/geocode**", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      // Nominatim's shape, which is what the route returns for either provider.
-      body: JSON.stringify([
-        {
-          place_id: "e2e-1",
-          lat: "45.5607",
-          lon: "18.6758",
-          display_name: "Trg Ante Starčevića 1, Osijek, Osječko-baranjska, Hrvatska",
-          address: {
-            road: "Trg Ante Starčevića",
-            house_number: "1",
-            city: "Osijek",
-            county: "Osječko-baranjska",
-            state: "Osječko-baranjska",
-            regionSlug: "slavonija-i-baranja",
-          },
-        },
-      ]),
-    });
-  });
-}
-
 test("@smoke @critical an organizer submits a manual event and it waits for review", async ({ organizerPage: page, organizerApi }) => {
   const title = unique("E2E ručni unos");
   const date = futureDate(28);
   await stubGeocoder(page);
 
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   await expect(page.getByRole("heading", { name: "Novi događaj" })).toBeVisible();
 
   await page.getByPlaceholder("npr. Jazz večer u Galeriji").fill(title);
@@ -83,7 +50,7 @@ test("the form refuses an incomplete schedule instead of saving a broken event",
   const title = unique("E2E bez vremena");
   await stubGeocoder(page);
 
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   await page.getByPlaceholder("npr. Jazz večer u Galeriji").fill(title);
   // A date with no start time: the editor must object rather than invent one.
   await page.locator("#event-form input[type='date']").first().fill(futureDate(14).iso);
@@ -110,7 +77,7 @@ test("the form stays locked while the event is being saved, so no late edit is l
     await route.continue();
   });
 
-  await page.goto("/organizer/events/new");
+  await page.goto("/organizer/events/new/rucno");
   const titleField = page.getByPlaceholder("npr. Jazz večer u Galeriji");
   await titleField.fill(title);
   const date = page.getByLabel("Datum", { exact: true });

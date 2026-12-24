@@ -8,7 +8,7 @@
  * production endpoints with a real bearer token, not stubs.
  */
 import { expect, type APIRequestContext } from "@playwright/test";
-import { futureDate, localIso, type FixtureDate } from "./dates";
+import { futureDate, zagrebIso, type FixtureDate } from "./dates";
 
 export type EventRecord = { id: number; slug: string; title: string; startsAt: string };
 
@@ -44,8 +44,8 @@ export async function createPublishedEvent(
       data: {
         title: options.title,
         description: "Sintetički događaj za end-to-end test.",
-        startsAt: localIso(date, "19:00"),
-        endsAt: localIso(date, "21:00"),
+        startsAt: zagrebIso(date, "19:00"),
+        endsAt: zagrebIso(date, "21:00"),
         cityName: options.cityName ?? "Osijek",
         categoryId: await categoryId(adminApi, options.categorySlug ?? "glazba"),
         organizerId: options.organizerId,
@@ -75,8 +75,8 @@ export async function createPendingOrganizerEvent(
       data: {
         title,
         description: "Prijava koju je napravio end-to-end test.",
-        startsAt: localIso(date, "18:00"),
-        endsAt: localIso(date, "20:00"),
+        startsAt: zagrebIso(date, "18:00"),
+        endsAt: zagrebIso(date, "20:00"),
         cityName: "Osijek",
         categoryId: await categoryId(adminApi),
         venueName: "Dvorana",

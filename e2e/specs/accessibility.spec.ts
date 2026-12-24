@@ -140,6 +140,7 @@ test.describe("organizer screens", () => {
   for (const [name, path] of [
     ["event list", "/organizer/events"],
     ["new event", "/organizer/events/new"],
+    ["new event by hand", "/organizer/events/new/rucno"],
   ] as const) {
     test(`organizer ${name} has no axe violations`, async ({ organizerPage: page, organizerApi, adminApi, organizer }) => {
       // One pending and one published event of the leased organizer, so the list

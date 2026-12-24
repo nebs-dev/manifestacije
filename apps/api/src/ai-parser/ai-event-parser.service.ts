@@ -13,7 +13,7 @@ import { MAX_WINDOWS, selectListingWindows, type WindowSelection } from "./listi
 // agree with the deduplication downstream, and the only way to guarantee that
 // is to use the same function.
 import { discoveryIdentityKey, discoveryTitleKey } from "../monitored-sources/discovery-identity";
-import type { ImageBlockParam, TextBlockParam } from "@anthropic-ai/sdk/resources/messages/messages";
+import type { DocumentBlockParam, ImageBlockParam, TextBlockParam } from "@anthropic-ai/sdk/resources/messages/messages";
 
 const UNREADABLE_AI_OUTPUT = "AI nije vratio čitljiv rezultat. Pokušajte ponovno ili unesite događaj ručno.";
 
@@ -115,6 +115,8 @@ type VisitSlavoniaLine = { rest: string; startDay: string; endDay: string; isMon
 
 /** Images sent to the provider in a single extraction request. */
 export const MAX_PARSE_IMAGES = 6;
+/** PDF documents sent to the provider in a single extraction request. */
+export const MAX_PARSE_DOCUMENTS = 1;
 
 /**
  * Most events the rule-based text parser (`parseBatch`) reads from one source.
@@ -646,6 +648,10 @@ export class AiEventParserService {
      *  step and the blind prefix cut, and `rawHtml` may still be passed
      *  alongside it purely for the page's fallback image. */
     preparedText?: string;
+    /** PDF programmes read by the model page by page (a scan, or a PDF whose
+     *  text layer is too thin to rely on). Like an image, its wording cannot
+     *  be checked against `text` here, so its date quotes stand. */
+    documents?: { base64: string }[];
     /** Names the calling operation in the Langfuse trace; no effect on parsing. */
     telemetry?: AiTelemetry;
     /** Live eval only: a smaller output budget for short synthetic cases.
@@ -678,7 +684,8 @@ export class AiEventParserService {
     const htmlText = input.preparedText || !input.rawHtml ? "" : this.htmlToText(this.stripNavAndFooter(input.rawHtml));
     const combined = [input.preparedText ?? "", htmlText, input.rawText ?? ""].filter(Boolean).join("\n\n---\n\n");
     const text = this.normalizeTextPreservingParagraphs(combined);
-    const isScreenshot = images.length > 0;
+    const documents = (input.documents ?? []).filter((doc) => doc.base64).slice(0, MAX_PARSE_DOCUMENTS);
+    const isScreenshot = images.length > 0 || documents.length > 0;
     // A window the caller chose is already within budget; cutting it again here
     // would reintroduce the blind truncation it exists to avoid.
     const charLimit = isScreenshot ? 12000 : input.preparedText ? text.length : 24000;
@@ -751,6 +758,9 @@ occurrences koristi SAMO kada izvor eksplicitno navodi odvojene dnevne termine i
 address je ULICA I KUĆNI BROJ, ne naziv prostora i ne grad. "Dvorac Prandau - Mailath" je venueName, "Vukovarska 1" je address, "Donji Miholjac" je city.
 Adresu često nađeš izvan glavnog opisa — u bloku "Informacije"/"Lokacija"/"Kontakt", uz vrijeme održavanja, ili ispod naslova. Pretraži cijeli sadržaj, ne samo opis događaja.
 Ne izmišljaj adresu i ne prepisuj adresu organizatora ili izdavača stranice (npr. adresa turističke zajednice u podnožju) ako nije adresa održavanja — u tom slučaju vrati ''.
+venueName prepiši cijeli. Ako stoji samo u naslovu programa ("DOM KULTURE BELI MANASTIR — PROGRAM"), upiši ga svakom događaju; trg ili park bez kućnog broja također je venueName.
+isFree: false samo ako izvor spominje naplatu; ako ništa ne piše, null.
+ticketUrl je samo poveznica za kupnju ulaznica, ne opća stranica ("Pratite nas").
 Warnings koristi samo za stvarne probleme (datum u prošlosti, nevažeći URL i sl.).
 Description mora zadržati format originala koliko je moguće: odlomke odvoji s "\\n\\n", stavke programa/lista ostavi u zasebnim linijama. Ne vraćaj cijeli opis kao jedan dugi red ako original ima odlomke ili listu.
 
@@ -763,22 +773,27 @@ Uvijek vrati JSON s poljem "candidates". Za jedan događaj lista ima jedan eleme
 }
 Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preskači događaje zbog nedostatka opisa — kratki unosi su OK.`;
 
-    const userContent: (ImageBlockParam | TextBlockParam)[] = images.map((image) => ({
+    const userContent: (DocumentBlockParam | ImageBlockParam | TextBlockParam)[] = documents.map((doc) => ({
+      type: "document" as const,
+      source: { type: "base64" as const, media_type: "application/pdf" as const, data: doc.base64 },
+    }));
+    userContent.push(...images.map((image) => ({
       type: "image" as const,
       source: {
         type: "base64" as const,
         media_type: image.mediaType as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
         data: image.base64,
       },
-    }));
+    })));
     const multiImage = images.length > 1
       ? `\nPriloženo je ${images.length} slika istog izvora (npr. plakat i dodatni screenshot). Spoji informacije koje se odnose na isti događaj u JEDAN kandidat i ne ponavljaj isti događaj više puta; zasebne kandidate vrati samo za stvarno različite događaje.`
       : "";
     const supplement = input.supplementText?.trim()
       ? `\n\nDOPUNA UREDNIKA (provjerene dodatne informacije; ako se razlikuju od izvora, koristi dopunu):\n${input.supplementText.trim().slice(0, 8000)}`
       : "";
+    const visualSource = documents.length ? "ovog PDF programa (pročitaj sve stranice)" : images.length > 1 ? "ovih slika" : "ovog screenshota";
     const textPrompt = isScreenshot
-      ? `Izvuci sve događaje s ${images.length > 1 ? "ovih slika" : "ovog screenshota"}. Može biti jedan događaj ili lista više događaja — vrati sve što vidiš (do 50).${multiImage}${sourceUrl ? ` URL: ${sourceUrl}` : ""}${input.contextHint ? `\nKontekst: ${input.contextHint}` : ""}${truncated ? `\n\nDodatni tekst:\n${truncated}` : ""}${supplement}`
+      ? `Izvuci sve događaje s ${visualSource}. Može biti jedan događaj ili lista više događaja — vrati sve što vidiš (do 50).${multiImage}${sourceUrl ? ` URL: ${sourceUrl}` : ""}${input.contextHint ? `\nKontekst: ${input.contextHint}` : ""}${truncated ? `\n\nDodatni tekst:\n${truncated}` : ""}${supplement}`
       : `URL stranice: ${sourceUrl}${input.contextHint ? `\nKontekst: ${input.contextHint}` : ""}\n\nSadržaj stranice:\n${truncated}${supplement}`;
     userContent.push({ type: "text", text: textPrompt });
 
@@ -791,7 +806,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       ? Math.min(Math.floor(input.outputTokenBudget), EXTRACTION_MAX_TOKENS) : EXTRACTION_MAX_TOKENS;
     const trace = startExtractionTrace({
       telemetry: input.telemetry,
-      inputKind: isScreenshot ? "screenshot" : input.rawHtml || input.preparedText ? "html" : "text",
+      inputKind: documents.length ? "document" : isScreenshot ? "screenshot" : input.rawHtml || input.preparedText ? "html" : "text",
       model,
       promptVersion: extractionPromptVersion(systemPrompt),
       modelParameters: { max_tokens: maxTokens, sdk_max_retries: 1, timeout_ms: 180_000 },
@@ -1011,6 +1026,12 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         const endpoint = item.endsAt || item.startsAt;
         return !latest || new Date(endpoint) > new Date(latest) ? endpoint : latest;
       }, undefined);
+      const place = venueOrAddress(p.venueName ?? "", p.address ?? "", p.city ?? "");
+      const ticketUrl = printedLink(p.ticketUrl ?? "");
+      if (p.ticketUrl?.trim() && !ticketUrl) warnings.push(`Podatak o ulaznicama nije poveznica: ${p.ticketUrl.trim().slice(0, 200)}`);
+      // "Paid" needs a reason in the source; without one the price is unknown.
+      const paidStated = Boolean(p.priceText?.trim() || ticketUrl)
+        || PAID_ENTRY.test([p.title, p.description, isScreenshot ? "" : text].join(" "));
       return {
         title: p.title ?? "",
         description: this.normalizeDescription(p.description ?? ""),
@@ -1018,15 +1039,14 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         endsAt: lastEnd ?? normalizeEnd(p.endsAt, p, start),
         isAllDay: occurrences.length ? occurrences.every((item) => item.isAllDay) : p.isAllDay ?? false,
         occurrences: occurrences.length ? occurrences : undefined,
-        venueName: p.venueName ?? "",
-        address: p.address ?? "",
+        ...place,
         city: p.city ?? "",
         county: p.county ?? "",
         region: p.region ?? "",
         category: p.category ?? "ostalo",
-        isFree: p.isFree ?? null,
+        isFree: p.isFree === false && !paidStated ? null : p.isFree ?? null,
         priceText: p.priceText ?? "",
-        ticketUrl: p.ticketUrl ?? "",
+        ticketUrl,
         sourceUrl,
         organizerName: p.organizerName ?? "",
         imageUrl: p.imageUrl || htmlImageUrl,
@@ -1146,6 +1166,26 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
    * rather than being spliced field by field: a merged candidate could pair one
    * window's date with another's time and state a term neither window does.
    */
+  /**
+   * A document's text read in windows (a PDF programme longer than one call):
+   * each window is one model call, and the results are merged the way a long
+   * listing's are, so an event cut across two windows is kept once. The caller
+   * bounds the number of windows and refuses what does not fit; nothing here
+   * shortens the text.
+   */
+  async parseTextWindowsWithLlm(input: { windows: string[]; supplementText?: string; contextHint?: string; telemetry?: AiTelemetry }): Promise<ParsedSourceResult> {
+    if (input.windows.length === 1) {
+      return this.parseBatchWithLlm({ preparedText: input.windows[0], supplementText: input.supplementText, contextHint: input.contextHint, telemetry: input.telemetry });
+    }
+    const groups: ParsedEventCandidate[][] = [];
+    for (const window of input.windows) {
+      const parsed = await this.parseBatchWithLlm({ preparedText: window, supplementText: input.supplementText, contextHint: input.contextHint, telemetry: input.telemetry });
+      groups.push(parsed.candidates);
+    }
+    const { candidates } = this.mergeWindowCandidates(groups, "");
+    return { sourceUrl: "", sourceType: candidates.length > 1 ? "batch" : "single", candidates };
+  }
+
   private mergeWindowCandidates(
     groups: ParsedEventCandidate[][],
     sourceUrl: string,
@@ -1902,6 +1942,27 @@ export function isStructuredOutputRejection(error: unknown): boolean {
   const body = (error as { error?: { error?: { message?: unknown } } }).error;
   const message = typeof body?.error?.message === "string" ? body.error.message : "";
   return /\boutput_config\b|\boutput_format\b|\bjson_schema\b|Schema is too complex for compilation/i.test(message);
+}
+
+const PAID_ENTRY = /ulaznic|kotizacij|upisnin|startnin|članarin|cijen|€|\b(?:kart[aeu]|eur[ao]?|\d+\s*kn)\b/i;
+
+/** A street with a house number and nothing else: an address, never the name of a venue. */
+const STREET_ADDRESS = /^(?:ulica|ul\.|trg|šetalište|cesta|obala|avenija|prilaz)\s[^,]*\s\d+\s?[a-z]?\.?$/i;
+
+function venueOrAddress(venueName: string, address: string, city: string) {
+  // "Šetalište kardinala Franje Šepera 6, Osijek": the city has its own field.
+  const [street, place, ...rest] = venueName.split(",").map((part) => part.trim());
+  const venue = place !== undefined && !rest.length && place.toLowerCase() === city.trim().toLowerCase() ? street : venueName.trim();
+  if (!STREET_ADDRESS.test(venue)) return { venueName, address };
+  if (!address.trim()) return { venueName: "", address: venue };
+  return venue.toLowerCase() === address.trim().toLowerCase() ? { venueName: "", address } : { venueName, address };
+}
+
+/** Posters print links without https://, and the forms accept only complete http(s) links. */
+function printedLink(value: string) {
+  const link = value.trim();
+  if (/^https?:\/\/\S+$/i.test(link)) return link;
+  return /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?$/i.test(link) ? `https://${link}` : "";
 }
 
 /**

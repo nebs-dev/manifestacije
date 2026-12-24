@@ -29,7 +29,7 @@ import { estimateCostUsd, MODEL_PRICING_USD_PER_MTOK, type UsageInfo } from "../
 const MODEL = EXTRACTION_MODEL;
 /** Two events of this schema come to well under 1,000 tokens; double it. */
 export const EVAL_OUTPUT_TOKENS = 2048;
-/** Measured 2026-12-15 with a stubbed client: the system prompt is 7,624 characters. */
+/** Measured 2026-12-24: the system prompt is 7,957 characters. */
 const SYSTEM_PROMPT_CHARS = 8_000;
 /** The prompt the API adds to explain the output format (not published; generous). */
 const STRUCTURED_OUTPUT_OVERHEAD_TOKENS = 1_500;

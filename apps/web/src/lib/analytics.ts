@@ -49,8 +49,8 @@ type AnalyticsEvent =
   | { name: "calendar_clicked"; params: { event_slug: string; event_title: string } }
   | { name: "calendar_provider_selected"; params: { event_slug: string; event_title: string; provider: "google" | "ics" } }
   | { name: "newsletter_signup"; params: { location: string } }
-  | { name: "submit_event_started"; params: { method: "manual" | "url" } }
-  | { name: "submit_event_completed"; params: { method: "manual" | "url" } }
+  | { name: "submit_event_started"; params: { method: "manual" | "url" | "ai" } }
+  | { name: "submit_event_completed"; params: { method: "manual" | "url" | "ai"; event_count?: number } }
   | { name: "organizer_registered"; params: Record<string, never> }
   | { name: "calendar_click"; params: DiscoveryParams }
   | { name: "map_click"; params: DiscoveryParams }

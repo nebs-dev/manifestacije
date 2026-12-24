@@ -55,7 +55,7 @@ export function estimateCostUsd(model: string, usage: ProviderUsage | undefined)
 
 export type ExtractionTraceStart = {
   telemetry?: AiTelemetry;
-  inputKind: "screenshot" | "html" | "text";
+  inputKind: "screenshot" | "document" | "html" | "text";
   model: string;
   promptVersion: string;
   modelParameters: Record<string, string | number>;

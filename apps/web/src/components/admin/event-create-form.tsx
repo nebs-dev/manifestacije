@@ -17,6 +17,8 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { EventImagePicker, type EventImageValue } from "@/components/admin/event-image-picker"
+import { SourceImageChoices, type IntakeSource } from "@/components/ai-intake/source-image-choices"
+import { linkIntakeEvent } from "@/lib/ai-intake/api"
 import { authedFetch } from "@/lib/admin/api"
 import { zagrebDateKey } from "@/lib/event-end"
 import { EVENT_STATUS_OPTIONS, toApiEventStatus } from "@/lib/admin/status"
@@ -47,7 +49,12 @@ type Category = { id: number; name: string; slug: string }
 type City = { id: number; name: string }
 type Region = { counties?: { cities?: City[] }[] }
 
-export function EventCreateForm() {
+/**
+ * `source`: an AI-first submission the editor completes by hand (after a
+ * failure, or by choice). Its text, link and first image start the form; every
+ * image it holds stays on offer as the event image.
+ */
+export function EventCreateForm({ source }: { source?: IntakeSource } = {}) {
   const router = useRouter()
   const [categories, setCategories] = useState<Category[]>([])
   const [cities, setCities] = useState<City[]>([])
@@ -57,7 +64,7 @@ export function EventCreateForm() {
   const [scheduleRows, setScheduleRows] = useState<ScheduleRow[]>([emptyScheduleRow()])
   const [form, setForm] = useState({
     title: "",
-    description: "",
+    description: source?.view.text ?? "",
     cityId: "",
     cityName: "",
     organizerId: "",
@@ -68,10 +75,10 @@ export function EventCreateForm() {
     isFree: null as boolean | null,
     priceText: "",
     ticketUrl: "",
-    sourceUrl: "",
+    sourceUrl: source?.view.sourceUrl ?? "",
     status: "draft" as EventStatus,
   })
-  const [image, setImage] = useState<EventImageValue>({ imageUrl: "" })
+  const [image, setImage] = useState<EventImageValue>({ imageUrl: source?.view.images[0] ?? source?.view.keptImages?.find(Boolean) ?? "" })
   const { errors, show, clear } = useFieldErrors()
   const submitting = useRef(false)
   const { dirty, markClean } = useDirtyTracker({ form, categoryIds, scheduleRows, image })
@@ -178,6 +185,7 @@ export function EventCreateForm() {
         return
       }
       const event = await res.json() as { id: number; _seriesCount?: number }
+      if (source) await linkIntakeEvent(source.channel, source.view.id, event.id)
       markClean(sent)
       const message = event._seriesCount && event._seriesCount > 1
         ? `Kreirano ${event._seriesCount} termina`
@@ -260,7 +268,10 @@ export function EventCreateForm() {
         </Card>
         <Card>
           <CardHeader><CardTitle>Slika</CardTitle></CardHeader>
-          <CardContent><EventImagePicker value={image} onChange={setImage} /></CardContent>
+          <CardContent className="flex flex-col gap-4">
+            {source && <SourceImageChoices source={source} current={image.imageUrl} onChoose={(imageUrl) => setImage({ imageUrl })} />}
+            <EventImagePicker value={image} onChange={setImage} />
+          </CardContent>
         </Card>
       </div>
       <div className="flex flex-col gap-6">

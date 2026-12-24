@@ -1,9 +1,12 @@
 "use client"
 
 import { useEffect, useState, useCallback } from "react"
+import { useRouter } from "next/navigation"
 
 import { PageHeader } from "@/components/admin/page-header"
-import { ParseUrlForm, ManualSourceForm } from "@/components/admin/source-forms"
+import { ButtonLink } from "@/components/ui/button"
+import { IntakeEntry } from "@/components/ai-intake/intake-entry"
+import { uploadAdminPoster } from "@/lib/ai-intake/api"
 import { SourceTable } from "@/components/admin/source-table"
 import { DEFAULT_SOURCE_FILTER, SourceFilters, type SourceFilter } from "@/components/admin/source-filters"
 import { TableLoadingState, ErrorState } from "@/components/admin/states"
@@ -12,6 +15,7 @@ import { adaptEventSource } from "@/lib/admin/adapters"
 import type { EventSource } from "@/lib/admin/types"
 
 export default function SourcesPage() {
+  const router = useRouter()
   const [sources, setSources] = useState<EventSource[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
@@ -61,14 +65,18 @@ export default function SourcesPage() {
     <>
       <PageHeader
         title="Izvori"
-        description="Prikupljanje događaja iz poveznica i ručnih unosa."
+        description="Plakati, PDF programi, poveznice, tekst i e-mailovi: sve kroz isti AI unos, uz praćene izvore i skupne plakate."
         breadcrumbs={[{ label: "Administracija", href: "/admin" }, { label: "Izvori" }]}
+        actions={<ButtonLink href="/admin/sources/ciscenje" variant="outline">Čišćenje izvora</ButtonLink>}
       />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <ParseUrlForm onParsed={() => load()} />
-        <ManualSourceForm onCreated={() => load()} />
-      </div>
+      {/* One entry for every hand-added source (poster, PDF, link, pasted text
+          or a forwarded e-mail): the same AI-first intake as "Novi događaj",
+          stored before the model runs and followed on its progress page. */}
+      <section aria-labelledby="new-source-heading" className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+        <h2 id="new-source-heading" className="font-heading text-lg font-semibold">Novi izvor</h2>
+        <IntakeEntry channel="admin" manualHref="/admin/events/new" uploadImage={uploadAdminPoster} withEmailDetails onStarted={(id) => router.push(`/admin/events/new/ai/${id}`)} />
+      </section>
 
       <section className="mt-8 flex flex-col gap-3">
         <h2 className="font-heading text-lg font-semibold">Izvori događaja</h2>
