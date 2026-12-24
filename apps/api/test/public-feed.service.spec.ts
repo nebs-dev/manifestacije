@@ -354,3 +354,56 @@ describe("weekend index scopes (SEO-15)", () => {
     expect(prisma.city.findMany.mock.calls[0][0].where.events.some.startsAt.lte).toBeUndefined();
   });
 });
+
+describe("PublicFeedService: the public event contract", () => {
+  // Internal actors and the organizer's contact details are not public data:
+  // the detail once read the whole row (`include`), which sent the creating
+  // and publishing user's ids and the organizer's e-mail and phone.
+  const INTERNAL = ["createdByUserId", "publishedByUserId", "organizerId", "createdBy", "publishedBy", "sourceType", "status", "sources", "revisions"];
+  const ORGANIZER_PRIVATE = ["email", "phone", "users", "description", "adminViewedAt"];
+  const LIST_FIELDS = ["address", "categories", "category", "city", "cityName", "county", "description", "endsAt", "imageUrl", "isAllDay", "isFeatured", "isFree", "lat", "lng", "occurrences", "organizer", "priceText", "region", "slug", "sourceUrl", "startsAt", "ticketUrl", "title", "venue"];
+  const DETAIL_FIELDS = [...LIST_FIELDS, "id"].sort();
+
+  it("selects only public fields for the event detail", async () => {
+    const prisma = { event: { findFirst: jest.fn().mockResolvedValue(null) } };
+    await new PublicFeedService(prisma as never).event("event-slug");
+    const query = prisma.event.findFirst.mock.calls[0][0];
+    expect(query).not.toHaveProperty("include");
+    for (const key of INTERNAL) expect({ key, selected: key in query.select }).toEqual({ key, selected: false });
+    const organizer = query.select.organizer.select;
+    for (const key of ORGANIZER_PRIVATE) expect({ key, selected: key in organizer }).toEqual({ key, selected: false });
+    expect(organizer).toEqual({ id: true, name: true, slug: true, status: true, websiteUrl: true });
+    expect(query.select).toEqual(expect.objectContaining({ id: true, slug: true, title: true, startsAt: true, occurrences: expect.anything(), categories: expect.anything() }));
+    // An allow-list: a field added to the select must be added here on purpose.
+    expect(Object.keys(query.select).sort()).toEqual(DETAIL_FIELDS);
+    // No relation is read whole: a column added to it later would become public.
+    for (const relation of ["organizer", "venue", "city", "county", "region", "category"]) expect({ relation, select: typeof query.select[relation]?.select }).toEqual({ relation, select: "object" });
+    expect(typeof query.select.categories.select.category.select).toBe("object");
+  });
+
+  it("selects no internal actor for lists, search, the past archive and the map", async () => {
+    const prisma = {
+      event: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+      $transaction: jest.fn((queries: Promise<unknown>[]) => Promise.all(queries)),
+      category: { findMany: jest.fn().mockResolvedValue([]) },
+      region: { findUnique: jest.fn().mockResolvedValue(null) },
+      city: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const service = new PublicFeedService(prisma as never);
+    await service.events({});
+    await service.events({ search: "jazz" });
+    await service.pastEvents({});
+    const listCalls = prisma.event.findMany.mock.calls.length;
+    // Every list query (the featured strip, the page, search, the archive) uses the one allow-listed shape.
+    const listQueries = prisma.event.findMany.mock.calls.slice(0, listCalls).map(([query]) => query);
+    expect(listQueries.length).toBeGreaterThanOrEqual(3);
+    for (const query of listQueries) expect(Object.keys(query.select).sort()).toEqual(LIST_FIELDS);
+    await service.mapEvents();
+    expect(prisma.event.findMany.mock.calls.length).toBeGreaterThanOrEqual(5);
+    for (const [query] of prisma.event.findMany.mock.calls) {
+      expect(query).not.toHaveProperty("include");
+      for (const key of INTERNAL) expect({ key, selected: key in query.select }).toEqual({ key, selected: false });
+      if (query.select.organizer) for (const key of ORGANIZER_PRIVATE) expect(key in query.select.organizer.select).toBe(false);
+    }
+  });
+});

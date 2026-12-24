@@ -9,20 +9,6 @@ import { zagrebLocalToUtc } from "../common/weekend";
  *  recently, even if nothing is on this weekend (SEO-15). */
 const WEEKEND_INDEX_WINDOW_DAYS = 90;
 
-const eventInclude = {
-  organizer: true,
-  venue: true,
-  city: true,
-  county: true,
-  region: true,
-  category: true,
-  categories: {
-    include: { category: true },
-    orderBy: [{ category: { sortOrder: "asc" } }],
-  },
-  occurrences: { orderBy: [{ startsAt: "asc" }, { id: "asc" }] },
-} satisfies Prisma.EventInclude;
-
 const eventListSelect = {
   slug: true,
   title: true,
@@ -36,7 +22,6 @@ const eventListSelect = {
   ticketUrl: true,
   sourceUrl: true,
   imageUrl: true,
-  extractionConfidence: true,
   cityName: true,
   address: true,
   lat: true,
@@ -84,6 +69,32 @@ const eventMapSelect = {
   occurrences: {
     select: { id: true, startsAt: true, endsAt: true, isAllDay: true },
     orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+  },
+} satisfies Prisma.EventSelect;
+
+/** A taxonomy entry as visitors see it: no parent, order or foreign keys. */
+const publicTaxonomy = { select: { id: true, name: true, slug: true } } as const;
+
+/**
+ * The event page's public contract: the list's fields, plus the ids the web
+ * app's event type carries. Every relation is an explicit select, never the
+ * whole row: an `include` here once sent the creating and publishing users'
+ * ids, the organizer's e-mail and phone, and the event's internal status and
+ * source kind to every visitor, and a whole row would publish any column
+ * added to it later.
+ */
+const eventDetailSelect = {
+  ...eventListSelect,
+  id: true,
+  organizer: { select: { id: true, name: true, slug: true, status: true, websiteUrl: true } },
+  venue: { select: { id: true, name: true, address: true, lat: true, lng: true } },
+  city: { select: { id: true, name: true, slug: true, lat: true, lng: true } },
+  county: publicTaxonomy,
+  region: publicTaxonomy,
+  category: publicTaxonomy,
+  categories: {
+    select: { eventId: true, categoryId: true, category: publicTaxonomy },
+    orderBy: [{ category: { sortOrder: "asc" } }],
   },
 } satisfies Prisma.EventSelect;
 
@@ -156,7 +167,7 @@ export class PublicFeedService {
           { status: EventStatus.ARCHIVED, publishedAt: { not: null } },
         ],
       },
-      include: eventInclude,
+      select: eventDetailSelect,
     });
   }
 
