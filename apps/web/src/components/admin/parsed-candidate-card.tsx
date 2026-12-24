@@ -129,7 +129,12 @@ export function ParsedCandidateCard({
   const scheduleId = fid("schedule")
   const [allCategories, setAllCategories] = useState<BackendCategory[]>([])
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<number[]>([])
-  const [location, setLocation] = useState<LocationValue | null>(null)
+  // Where the API placed the candidate when it was read. The editor sees it
+  // and can choose another; changing the address or town drops it.
+  const [autoPlace] = useState<LocationValue | null>(() => candidate.lat != null && candidate.lng != null
+    ? { address: candidate.address || candidate.venueName || candidate.city || "", lat: candidate.lat, lng: candidate.lng, cityName: candidate.city || undefined }
+    : null)
+  const [location, setLocation] = useState<LocationValue | null>(autoPlace)
 
   const [form, setForm] = useState<CandidateForm>(() => ({
     title: candidate.title || "",
@@ -236,6 +241,8 @@ export function ParsedCandidateCard({
       else if (field in form) (next as Record<string, unknown>)[field] = String(proposal[field] ?? "")
     }
     setForm((current) => ({ ...current, ...next }))
+    // A point belongs to the place it was found for.
+    if ("city" in next || "address" in next || "venueName" in next) setLocation(null)
     if (selected.some((field) => field === "startsAt" || field === "endsAt" || field === "isAllDay" || field === "occurrences")) {
       setScheduleRows(scheduleRowsFromEvent({
         startsAt: selected.includes("startsAt") ? proposal.startsAt ?? candidate.startsAt : candidate.startsAt,
@@ -268,6 +275,7 @@ export function ParsedCandidateCard({
   function setField<K extends keyof CandidateForm>(key: K, value: CandidateForm[K]) {
     setDirty(true)
     setForm((current) => ({ ...current, [key]: value }))
+    if (key === "address" || key === "city" || (key === "venueName" && location === autoPlace && !form.address)) setLocation(null)
   }
 
   /** A venue the admin confirmed before brings its address, city and — when
@@ -276,9 +284,9 @@ export function ParsedCandidateCard({
   function pickVenue(venue: VenueSuggestion) {
     setDirty(true)
     setForm((current) => ({ ...current, venueName: venue.name, address: venue.address || current.address, city: venue.cityName || current.city }))
-    if (venue.lat !== null && venue.lng !== null) {
-      setLocation({ address: venue.address || venue.name, lat: venue.lat, lng: venue.lng, cityName: venue.cityName })
-    }
+    setLocation(venue.lat !== null && venue.lng !== null
+      ? { address: venue.address || venue.name, lat: venue.lat, lng: venue.lng, cityName: venue.cityName }
+      : null)
   }
 
   function toggleCategory(id: number) {
@@ -345,9 +353,10 @@ export function ParsedCandidateCard({
               // Picking a location on the map is optional; without that the
               // parsed street address is still the best one we have and must
               // not be dropped on the floor.
-              address: location?.address || form.address || undefined,
-              lat: location?.lat,
-              lng: location?.lng,
+              address: (location !== autoPlace && location?.address) || form.address || undefined,
+              // null drops the point found automatically, when the editor removed it.
+              lat: location?.lat ?? (autoPlace ? null : undefined),
+              lng: location?.lng ?? (autoPlace ? null : undefined),
               countyName: location?.countyName,
               regionSlug: location?.regionSlug,
               category: allCategories.find((c) => c.id === primaryCategoryId)?.slug || candidate.category,
@@ -552,7 +561,7 @@ export function ParsedCandidateCard({
               <LocationAutocomplete
                 id={fid("location")}
                 value={location}
-                onChange={setLocation}
+                onChange={(value) => { setDirty(true); setLocation(value) }}
                 disabled={!isPending}
                 placeholder="Pretraži adresu ili naziv mjesta…"
                 localSuggest={async (q) => {
@@ -564,6 +573,13 @@ export function ParsedCandidateCard({
                   return venues.filter((venue): venue is { label: string; lat: number; lng: number; cityName: string } => venue.lat !== null && venue.lng !== null)
                 }}
               />
+              {isPending && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {location && location === autoPlace
+                    ? "Pronađeno automatski. Ako mjesto nije točno, odaberite drugo."
+                    : location ? null : (form.address === (candidate.address ?? "") && form.venueName === (candidate.venueName ?? "") && form.city === (candidate.city ?? "") && candidate.locationNote) || "Mjesto na karti sustav će odrediti sam iz adrese i naziva nakon kreiranja."}
+                </p>
+              )}
             </Field>
           </div>
           <Field label="Organizator" htmlFor={fid("organizer")}>

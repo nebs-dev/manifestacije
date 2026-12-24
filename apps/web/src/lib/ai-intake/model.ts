@@ -43,6 +43,8 @@ export type IntakeCandidate = {
   sourceUrl: string
   lat?: number
   lng?: number
+  /** Why it could not be placed without a person. */
+  locationNote?: string
   warnings: string[]
   origins: FieldOrigins
   duplicates: DuplicateMatch[]
@@ -121,6 +123,14 @@ export function initialEdit(candidate: IntakeCandidate, view: Pick<IntakeView, "
     imageUrl: candidate.imageUrl || view.images[0] || "",
     dateConfirmed: !candidate.origins.confirmDate,
   }
+}
+
+/** Whether the event is on the map; the reason found while reading holds only until the place is edited. */
+export function placeMessage(candidate: IntakeCandidate, edit: CandidateEdit): string | null {
+  if (!edit.cityName.trim() || !(edit.venueName.trim() || edit.address.trim())) return null
+  if (edit.lat != null && edit.lng != null) return "Mjesto je pronađeno na karti."
+  const same = edit.cityName === (candidate.city ?? "") && edit.venueName === (candidate.venueName ?? "") && edit.address === (candidate.address ?? "")
+  return (same && candidate.locationNote) || "Mjesto na karti odredit ćemo nakon spremanja."
 }
 
 /** Problems that keep one candidate from being submitted, in the person's words. */

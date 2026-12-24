@@ -1,10 +1,11 @@
 import { sanitizeDescriptionInput } from "../common/rich-text";
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { EventStatus, EventSourceKind, OrganizerStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { slugify, uniqueSlug } from "../common/slug";
 import { findOrCreateCity } from "../common/city-resolver";
-import { lookupVenueGeo } from "../common/croatia-geo";
+import { LocationsService, placeOf } from "../locations/locations.service";
+import { cleanAddress, farFromTown, normalizeText, placeMoved, samePoint, validPoint, type Place, type Point } from "../locations/place";
 import { zagrebLocalToUtc } from "../common/weekend";
 import { requireSafeHttpUrl } from "../common/safe-url";
 import { EventOccurrenceDto, EventUpsertDto } from "./event.dto";
@@ -32,7 +33,7 @@ export function assertManualTitle(title: string | null | undefined, mode: "creat
 
 @Injectable()
 export class EventsService {
-  constructor(private readonly prisma: PrismaService, private readonly duplicates: DuplicatesService, private readonly revalidate: RevalidateService) {}
+  constructor(private readonly prisma: PrismaService, private readonly duplicates: DuplicatesService, private readonly revalidate: RevalidateService, @Optional() private readonly locations?: LocationsService) {}
 
   async createFromDto(dto: EventUpsertDto, opts: { organizerId?: number | null; status?: EventStatus; sourceType?: EventSourceKind; createdByUserId?: number }, transaction?: Prisma.TransactionClient) {
     const db = transaction ?? this.prisma;
@@ -43,19 +44,8 @@ export class EventsService {
     const city = await this.resolveCityForWrite(dto, undefined, db, Boolean(transaction));
     this.assertPublishableLocation(opts.status || EventStatus.PENDING_REVIEW, city);
     const category = await this.resolveCategory(dto.categoryId ?? undefined, db);
-    let venueId: number | undefined;
-    let point: { lat?: number; lng?: number; address?: string } = { lat: dto.lat, lng: dto.lng, address: dto.address };
-    if (dto.venueName && city) {
-      const venueSlug = slugify(dto.venueName);
-      const existing = await db.venue.findUnique({ where: { slug_cityId: { slug: venueSlug, cityId: city.id } } });
-      point = await this.resolvePoint(dto, city, existing);
-      const venue = await db.venue.upsert({
-        where: { slug_cityId: { slug: venueSlug, cityId: city.id } },
-        update: { address: point.address, lat: point.lat, lng: point.lng },
-        create: { name: dto.venueName, slug: venueSlug, cityId: city.id, address: point.address, lat: point.lat, lng: point.lng }
-      });
-      venueId = venue.id;
-    }
+    const located = await this.locate(db, { venueName: dto.venueName, address: dto.address, given: Boolean(dto.address?.trim()), city, cityName: dto.cityName, confirmed: this.suppliedPoint(dto) ?? null });
+    const { point, address, venueId } = located;
     const slug = await uniqueSlug(title, async (s) => !!(await db.event.findUnique({ where: { slug: s } })));
     const occurrences = dto.occurrences ? this.normalizeOccurrences(dto.occurrences) : undefined;
     const schedule = occurrences ? this.summarizeOccurrences(occurrences) : null;
@@ -80,9 +70,9 @@ export class EventsService {
         isFeatured: dto.isFeatured ?? false,
         priceText: dto.priceText,
         ...urls,
-        address: point.address,
-        lat: point.lat,
-        lng: point.lng,
+        address,
+        lat: point?.lat,
+        lng: point?.lng,
         sourceType: opts.sourceType || EventSourceKind.MANUAL,
         publishedAt: opts.status === EventStatus.PUBLISHED ? new Date() : undefined,
         occurrences: occurrences ? {
@@ -104,7 +94,9 @@ export class EventsService {
       });
     }
 
+    // The caller settles it after its own commit (settleLocation).
     if (transaction) return event;
+    if (!point) this.settleLocation(event.id);
     if (hasPublicEventOutput(event) || (venueId && await this.hasPublicVenueEvents(venueId))) await this.revalidate.revalidate("events");
     try { await this.duplicates.detectForEvent(event.id); } catch { /* advisory; creation already succeeded */ }
     return event;
@@ -112,7 +104,7 @@ export class EventsService {
 
   async updateEvent(id: number, dto: Partial<EventUpsertDto> & { status?: EventStatus }, transaction?: Prisma.TransactionClient) {
     const db = transaction ?? this.prisma;
-    const current = await db.event.findUnique({ where: { id }, include: { occurrences: true } });
+    const current = await db.event.findUnique({ where: { id }, include: { occurrences: true, venue: true } });
     if (!current) throw new NotFoundException("Event not found");
     const urls = this.safeUrlFields(dto, current);
     const hasScheduleInput = "startsAt" in dto || "endsAt" in dto || "isAllDay" in dto;
@@ -150,8 +142,6 @@ export class EventsService {
       priceText: dto.priceText,
       ...urls,
       address: dto.address,
-      lat: dto.lat,
-      lng: dto.lng,
       status: dto.status,
       publishedAt: dto.status === EventStatus.PUBLISHED ? new Date() : undefined,
     };
@@ -172,22 +162,31 @@ export class EventsService {
     } else if ("cityName" in dto && dto.cityName) {
       data.cityName = dto.cityName;
     }
+    const currentCity = city && city.id === current.cityId ? city : current.cityId ? await db.city.findUnique({ where: { id: current.cityId } }) : null;
+    const supplied = this.suppliedPoint(dto, current);
+    const currentPoint = validPoint(current.lat, current.lng);
+    const located = await this.locate(db, {
+      venueName: "venueName" in dto ? dto.venueName || null : undefined,
+      venue: current.venue,
+      address: dto.address !== undefined ? dto.address : current.address,
+      // A form sends the stored address with every save; only a changed one says something about the venue.
+      given: Boolean(dto.address?.trim()) && dto.address?.trim() !== current.address?.trim(),
+      followVenue: dto.address === undefined,
+      city: city ?? currentCity, cityName: dto.cityName || current.cityName,
+      // Coordinates equal to the stored ones say nothing new: a form sends them with every save.
+      confirmed: supplied && !samePoint(supplied, currentPoint) ? supplied : null,
+      before: { place: placeOf({ ...current, city: currentCity }), point: supplied === null ? null : currentPoint },
+    });
     if ("venueName" in dto) {
-      if (dto.venueName) {
-        const effectiveCityId = city?.id ?? current.cityId;
-        const venueCity = city ?? (effectiveCityId ? await db.city.findUnique({ where: { id: effectiveCityId } }) : null);
-        if (venueCity) {
-          const venueSlug = slugify(dto.venueName);
-          const venue = await db.venue.upsert({
-            where: { slug_cityId: { slug: venueSlug, cityId: venueCity.id } },
-            update: { address: dto.address, lat: dto.lat, lng: dto.lng },
-            create: { name: dto.venueName, slug: venueSlug, cityId: venueCity.id, address: dto.address, lat: dto.lat, lng: dto.lng },
-          });
-          data.venueId = venue.id;
-        }
-      } else {
-        data.venueId = null;
-      }
+      if (!dto.venueName) data.venueId = null;
+      else if (located.venueId) data.venueId = located.venueId;
+    }
+    const { point } = located;
+    if (dto.address === undefined && located.moved && located.address && located.address !== current.address) data.address = located.address;
+    // Written on every move, even when none was read: the lookup of the old place may have finished since.
+    if (point ? !samePoint(point, currentPoint) : currentPoint || located.moved) {
+      data.lat = point?.lat ?? null;
+      data.lng = point?.lng ?? null;
     }
     Object.keys(data).forEach((key) => data[key] === undefined && delete data[key]);
     let event;
@@ -235,6 +234,7 @@ export class EventsService {
     // The caller owns transaction commit and post-commit side effects.
     if (transaction) return event;
 
+    if (!point) this.settleLocation(id);
     const changed = Object.keys(data).length > 0 || Boolean(dto.categoryIds?.length) || Boolean(occurrences);
     if ((changed && (hasPublicEventOutput(current) || hasPublicEventOutput(event))) ||
         (typeof data.venueId === "number" && await this.hasPublicVenueEvents(data.venueId))) {
@@ -257,6 +257,7 @@ export class EventsService {
       const event = await this.prisma.event.findUnique({ where: { id }, select: { venueId: true } });
       if (event?.venueId && await this.hasPublicVenueEvents(event.venueId)) await this.revalidate.revalidate("events");
     }
+    this.settleLocation(id);
     // Duplicate detection is advisory and must not turn a committed revision
     // into a failed request (or trigger an organizer retry of the decision).
     await this.duplicates.detectForEvent(id).catch(() => undefined);
@@ -273,6 +274,7 @@ export class EventsService {
     for (const field of ["ticketUrl", "sourceUrl", "imageUrl"] as const) {
       if (urls[field] !== undefined) normalized[field] = urls[field];
     }
+    this.suppliedPoint(dto);
     if (!dto.title?.trim() || !dto.description?.trim()) throw new BadRequestException("Naziv i opis su obavezni.");
     if (typeof dto.isAllDay !== "boolean" || (dto.isFree !== null && typeof dto.isFree !== "boolean")) {
       throw new BadRequestException("Neispravni podaci o događaju.");
@@ -367,39 +369,82 @@ export class EventsService {
     );
   }
 
+  /** Looks up, in the background, the place of an event saved without coordinates. Call it only after the commit. */
+  settleLocation(id: number): void {
+    this.locations?.settleSoon(id);
+  }
+
   /**
-   * Fills in a precise point for events that arrive with a street address but
-   * no coordinates — parsed candidates never carry any, so without this they
-   * all land on the city centre.
-   *
-   * Explicit coordinates always win: if a human picked a spot in the location
-   * autocomplete, that is the answer. Otherwise the venue is the cache — once
-   * "Grejp, Osijek" has been resolved, every later event there reuses it and
-   * costs no lookup, which is what keeps this within Nominatim's 1 req/s.
+   * The coordinates a caller sent: undefined when it sent none, null when it
+   * cleared them. A revision can carry only the half that changed; the other
+   * half is then the stored one. Anything else that is not a point is refused.
    */
-  private async resolvePoint(
-    dto: Pick<EventUpsertDto, "lat" | "lng" | "address" | "venueName">,
-    city: { name: string; lat: number | null; lng: number | null },
-    existingVenue?: { lat: number | null; lng: number | null; address?: string | null } | null,
-  ): Promise<{ lat?: number; lng?: number; address?: string }> {
-    if (dto.lat != null && dto.lng != null) return { lat: dto.lat, lng: dto.lng, address: dto.address };
-    if (existingVenue?.lat != null && existingVenue.lng != null) {
-      return { lat: existingVenue.lat, lng: existingVenue.lng, address: dto.address || existingVenue.address || undefined };
-    }
-    if (!dto.address && !dto.venueName) return { lat: dto.lat, lng: dto.lng, address: dto.address };
+  private suppliedPoint(dto: Partial<EventUpsertDto>, current?: { lat: number | null; lng: number | null }): Point | null | undefined {
+    const { lat, lng } = dto as { lat?: number | null; lng?: number | null };
+    if (lat == null && lng == null) return lat === null || lng === null ? null : undefined;
+    const point = validPoint(lat ?? current?.lat, lng ?? current?.lng);
+    if (!point) throw new BadRequestException("Neispravne koordinate lokacije.");
+    return point;
+  }
 
-    const centre = city.lat != null && city.lng != null ? { lat: city.lat, lng: city.lng } : null;
-    // Geocoding is an optional improvement, never a reason to fail a save.
-    const found = await lookupVenueGeo(
-      { address: dto.address, venueName: dto.venueName, cityName: city.name },
-      centre,
-    ).catch(() => null);
+  /**
+   * Where an event being saved is, from what is already known; it never asks
+   * the provider, so a save takes no longer for it. In order: the point a
+   * person chose, the event's own as long as the event did not move, the
+   * venue's as long as it is at the same address, and the stored answer for
+   * the place. With none of them the place is put on record to be looked up,
+   * in the caller's transaction, and the event is saved without coordinates:
+   * never with the town's centre or another town's point.
+   */
+  private async locate(db: Prisma.TransactionClient, input: {
+    /** null: the venue is removed; undefined: the write does not name one. */
+    venueName?: string | null;
+    /** The event's venue as stored. */
+    venue?: { id: number; slug: string; cityId: number; name: string; address: string | null; lat: number | null; lng: number | null } | null;
+    address?: string | null;
+    /** The address was stated now, not carried along: a venue named with it is there. */
+    given: boolean;
+    /** The write says nothing of the address, so another known venue brings its own. */
+    followVenue?: boolean;
+    city?: { id: number; name: string; lat: number | null; lng: number | null } | null;
+    cityName?: string | null;
+    confirmed: Point | null;
+    before?: { place: Place; point: Point | null };
+  }): Promise<{ point: Point | null; address?: string; venueId?: number; moved: boolean }> {
+    const { city } = input;
+    const key = input.venueName && city ? { slug: slugify(input.venueName), cityId: city.id } : null;
+    const stored = input.venueName === null ? null : input.venue;
+    const existing = key && !(stored?.slug === key.slug && stored.cityId === key.cityId) ? await db.venue.findUnique({ where: { slug_cityId: key } }) : stored;
+    const venueName = input.venueName || stored?.name;
+    const another = existing && existing !== stored;
+    const address = (input.followVenue && another && existing.address) || input.address?.trim() || existing?.address || undefined;
+    const place: Place = { venueName, address, cityName: city?.name ?? input.cityName };
+    const bare = (value?: string | null) => normalizeText(cleanAddress({ ...place, address: value }));
+    const venueMoved = Boolean(existing && bare(address) && bare(existing.address) !== bare(address));
+    const near = (point: Point | null | undefined) => (point && !farFromTown(point, city) ? point : null);
 
-    if (!found) return { lat: dto.lat, lng: dto.lng, address: dto.address };
-    // A venue given only by name still deserves a street address — the
-    // geocoder had to resolve one to place the pin, so keep it rather than
-    // leaving the admin to look it up by hand.
-    return { lat: found.lat, lng: found.lng, address: dto.address || found.formattedAddress };
+    const { before } = input;
+    const moved = Boolean(before && placeMoved(before.place, place));
+    const point = near(input.confirmed)
+      ?? near(before && !moved ? before.point : null)
+      ?? near(existing && !venueMoved ? validPoint(existing.lat, existing.lng) : null)
+      ?? near(await this.locations?.onRecord(place, db));
+    if (!key || !input.venueName) return { point, address, moved };
+    // Other events are held here too: a write that states no address leaves the venue as it is.
+    if (existing && !input.given && !input.confirmed) return { point, address, moved, venueId: existing.id };
+
+    // The venue follows the address last given for it, and its point follows
+    // that address; an unchanged venue keeps its own unless a person moved it.
+    // One remembered by its point alone keeps it until the address given now is placed.
+    const remembered = existing && validPoint(existing.lat, existing.lng);
+    const keep = remembered && !input.confirmed && (!venueMoved || (!existing.address && !point));
+    const venuePoint = keep ? remembered : point;
+    const venue = await db.venue.upsert({
+      where: { slug_cityId: key },
+      update: { address: keep && venueMoved ? undefined : address, lat: venuePoint?.lat ?? null, lng: venuePoint?.lng ?? null },
+      create: { name: input.venueName, ...key, address, lat: point?.lat, lng: point?.lng },
+    });
+    return { point, address, moved, venueId: venue.id };
   }
 
   /** Every event write funnels through here, so URL safety holds even for

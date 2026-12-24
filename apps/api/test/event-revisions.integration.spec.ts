@@ -563,6 +563,14 @@ integration("EventRevision PostgreSQL workflow", () => {
     expect(email.sendAdminEventRevision).toHaveBeenCalledTimes(2); // identical retry sends nothing
   });
 
+  it("a corrected address in a resubmitted proposal does not keep the point chosen for the earlier one", async () => {
+    await submit({ address: "Nova 1", lat: 45.01, lng: 16.01 });
+    const second = await submit({ address: "Nova 2" });
+    expect((await prisma.eventRevision.findUniqueOrThrow({ where: { id: second.id } })).proposed).toMatchObject({ address: "Nova 2", lat: 45, lng: 16 });
+    const third = await submit({ title: "Samo naslov" });
+    expect((await prisma.eventRevision.findUniqueOrThrow({ where: { id: third.id } })).proposed).toMatchObject({ address: "Nova 2", title: "Samo naslov" });
+  });
+
   it("atomically approves content, nullable fields, categories and location while preserving public identity", async () => {
     const before = await snapshot();
     const revision = await submit({ title: "Odobreni naslov", description: "Novi opis", endsAt: null, isFree: null, priceText: null,

@@ -42,6 +42,8 @@ export type EventData = {
   address?: string | null
   lat?: number | null
   lng?: number | null
+  /** Why the place could not be found without a person (AI-first review). */
+  locationNote?: string | null
   isFree?: boolean | null
   priceText?: string | null
   ticketUrl?: string | null
@@ -162,6 +164,8 @@ export function OrganizerEventForm({ eventId, initial, published = false, ai, so
   )
   const [isFree, setIsFree] = useState<boolean | null>(initial?.isFree ?? null)
   const [location, setLocation] = useState<LocationValue | null>(null)
+  // Typed without choosing from the list: saved as the address, and the API finds its place on the map.
+  const [addressText, setAddressText] = useState("")
   const savedAddress = initial?.address ?? initial?.venueName ?? null
   const [image, setImage] = useState<EventImageValue>({
     imageUrl: initial?.imageUrl ?? "",
@@ -183,7 +187,7 @@ export function OrganizerEventForm({ eventId, initial, published = false, ai, so
 
   const { errors, show, clear } = useFieldErrors()
   const submitting = useRef(false)
-  const { dirty, markClean } = useDirtyTracker({ title, description, venueName, location, categoryIds, isFree, priceText, ticketUrl, sourceUrl, image, scheduleRows })
+  const { dirty, markClean } = useDirtyTracker({ title, description, venueName, location, addressText, categoryIds, isFree, priceText, ticketUrl, sourceUrl, image, scheduleRows })
   const { release } = useUnsavedChangesGuard(dirty)
   const A = (id: string, describedBy?: string) => fieldA11y(id, errors, describedBy)
 
@@ -263,6 +267,7 @@ export function OrganizerEventForm({ eventId, initial, published = false, ai, so
         categoryIds: categoryIds.length ? categoryIds : undefined,
         venueName: String(form.get("venueName") || "") || (eventId && initial?.venueName ? "" : undefined),
         ...(location ? { address: location.address, lat: location.lat || undefined, lng: location.lng || undefined }
+          : addressText.trim() ? { address: addressText.trim() }
           : !eventId && initial?.address ? { address: initial.address, lat: initial.lat ?? undefined, lng: initial.lng ?? undefined } : {}),
       }
       if (!eventId && !await duplicates.beforeSave(body)) return
@@ -381,11 +386,16 @@ export function OrganizerEventForm({ eventId, initial, published = false, ai, so
               <LocationAutocomplete
                 id={ID.location}
                 value={location}
-                onChange={setLocation}
+                text={addressText}
+                onChange={(value) => { setLocation(value); setAddressText("") }}
+                onTextChange={(text) => { setLocation(null); setAddressText(text) }}
                 placeholder="Pretraži adresu ili naziv mjesta…"
               />
-              {!location && (savedAddress || (!eventId && initial?.cityName)) && (
-                <p className="mt-1 text-xs text-muted-foreground">Trenutno: {[savedAddress, !eventId ? initial?.cityName : undefined].filter(Boolean).join(", ")}</p>
+              {!location && !addressText && (savedAddress || (!eventId && initial?.cityName)) && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Trenutno: {[savedAddress, !eventId ? initial?.cityName : undefined].filter(Boolean).join(", ")}
+                  {initial?.lat != null && initial.lng != null ? " · pronađeno na karti" : initial?.locationNote ? ` · ${initial.locationNote}` : " · mjesto na karti odredit ćemo nakon spremanja"}
+                </p>
               )}
             </Field>
           </div>

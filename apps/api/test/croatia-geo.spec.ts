@@ -1,4 +1,4 @@
-import { fallbackCityGeo, normalizeCountyName, COUNTY_TO_REGION_SLUG, lookupVenueGeo, lookupCityGeo, GEO_LOOKUP_TIMEOUT_MS } from "../src/common/croatia-geo";
+import { fallbackCityGeo, normalizeCountyName, COUNTY_TO_REGION_SLUG, lookupCityGeo, GEO_LOOKUP_TIMEOUT_MS } from "../src/common/croatia-geo";
 
 describe("croatia geo fallback", () => {
   it("maps Rijeka to Primorsko-goranska and Istra/Kvarner without network lookup", () => {
@@ -61,15 +61,6 @@ describe("geocoding never holds a save hostage", () => {
     global.fetch = realFetch;
   });
 
-  it("gives up on a venue lookup that does not answer and keeps the save going", async () => {
-    const result = lookupVenueGeo({ address: "Županijska 9", venueName: "Galerija Waldinger", cityName: "Osijek" });
-    // One timeout per query (address, then venue name).
-    await jest.advanceTimersByTimeAsync(GEO_LOOKUP_TIMEOUT_MS);
-    await jest.advanceTimersByTimeAsync(GEO_LOOKUP_TIMEOUT_MS);
-    await expect(result).resolves.toBeNull();
-    expect(signals).toHaveLength(2);
-    expect(signals.every((signal) => signal.aborted)).toBe(true);
-  });
 
   it("gives up on a city lookup that does not answer and falls back to the built-in table", async () => {
     const result = lookupCityGeo("Belišće");
@@ -77,12 +68,12 @@ describe("geocoding never holds a save hostage", () => {
     await expect(result).resolves.toEqual(expect.objectContaining({ countyName: "Osječko-baranjska" }));
     expect(signals).toHaveLength(1);
   });
-  it("still returns the point when the provider answers in time", async () => {
+
+  it("still returns the city when the provider answers in time", async () => {
     // The body is read inside the deadline and handed on as a new Response:
     // this pins that the reply survives that, and no timer is left running.
-    global.fetch = jest.fn(async () => new Response(JSON.stringify([{ lat: "45.5550", lon: "18.6955", address: { road: "Županijska" } }]), { status: 200 })) as typeof fetch;
-    const result = await lookupVenueGeo({ address: "Županijska 9", cityName: "Osijek" });
-    expect(result).toEqual(expect.objectContaining({ lat: 45.555, lng: 18.6955 }));
+    global.fetch = jest.fn(async () => new Response(JSON.stringify([{ lat: "45.6809", lon: "18.4056", address: { county: "Osječko-baranjska županija" } }]), { status: 200 })) as typeof fetch;
+    await expect(lookupCityGeo("Belišće")).resolves.toEqual(expect.objectContaining({ lat: 45.6809, lng: 18.4056 }));
     expect(jest.getTimerCount()).toBe(0);
   });
 
@@ -94,9 +85,9 @@ describe("geocoding never holds a save hostage", () => {
       const body = new ReadableStream({ start(controller) { signal?.addEventListener("abort", () => controller.error(new Error("aborted"))); } });
       return new Response(body, { status: 200 });
     }) as typeof fetch;
-    const result = lookupVenueGeo({ address: "Županijska 9", cityName: "Osijek" });
+    const result = lookupCityGeo("Belišće");
     await jest.advanceTimersByTimeAsync(GEO_LOOKUP_TIMEOUT_MS);
-    await expect(result).resolves.toBeNull();
+    await expect(result).resolves.toEqual(expect.objectContaining({ countyName: "Osječko-baranjska" }));
     expect(signals[0]?.aborted).toBe(true);
   });
 });

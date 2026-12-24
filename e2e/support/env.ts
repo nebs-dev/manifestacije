@@ -106,12 +106,16 @@ export const apiServerEnv: Record<string, string> = {
   EMAIL_REPLY_TO: "e2e@manifestacije.test",
   ADMIN_NOTIFICATION_EMAIL: "e2e-admin@manifestacije.test",
 
-  // Image upload and geocoding: unavailable rather than live.
+  // Image upload: unavailable rather than live.
   CLOUDINARY_URL: "",
   CLOUDINARY_CLOUD_NAME: "",
   CLOUDINARY_API_KEY: "",
   CLOUDINARY_API_SECRET: "",
-  GOOGLE_PLACES_API_KEY: "",
+
+  // Places on the map: the local stub. Without a key the API would ask the
+  // public OpenStreetMap service, which a test suite must not.
+  GOOGLE_PLACES_API_KEY: "e2e-stub-key",
+  GOOGLE_PLACES_BASE_URL: AI_STUB_URL,
 
   // Monitoring: never reported from a test run.
   SENTRY_DSN: "",
@@ -147,6 +151,8 @@ export const webServerEnv: Record<string, string> = {
   NEXT_PUBLIC_WEB_URL: WEB_URL,
   NEXT_PUBLIC_GA_ID: "",
   NEXT_PUBLIC_CARTO_BASEMAP_KEY: "",
+  // The specs answer /api/geocode themselves; one that does not must never spend a paid lookup.
+  GOOGLE_PLACES_API_KEY: "",
   // Monitoring off, and no source-map upload from a test build.
   NEXT_PUBLIC_SENTRY_DSN: "",
   // A synthetic project key, so the consent banner and the browser SDK are

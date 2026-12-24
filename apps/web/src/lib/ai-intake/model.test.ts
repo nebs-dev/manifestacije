@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { applySharedFields, editBody, editProblems, failedIndexes, initialEdit, initialSelection, type CandidateEdit, type IntakeCandidate } from "./model"
+import { placeMessage, applySharedFields, editBody, editProblems, failedIndexes, initialEdit, initialSelection, type CandidateEdit, type IntakeCandidate } from "./model"
 import { formHints } from "./hints"
 
 const origins = { extracted: ["title", "startsAt"], uncertain: [], missing: ["price"], yearAssumed: false, confirmDate: false } as IntakeCandidate["origins"]
@@ -106,5 +106,16 @@ describe("formHints", () => {
   it("marks a form section uncertain before extracted, and missing when nothing in it was found", () => {
     const hints = formHints({ extracted: ["title", "startsAt", "city"], uncertain: ["address"], missing: ["price", "ticketUrl"], yearAssumed: false, confirmDate: false })
     expect(hints).toMatchObject({ title: "extracted", schedule: "extracted", location: "uncertain", price: "missing", ticketUrl: "missing" })
+  })
+})
+
+describe("placeMessage", () => {
+  const read = candidate({ index: 0, city: "Osijek", venueName: "Dvorana", locationNote: "Više mjesta odgovara ovom nazivu." })
+  const edit = initialEdit(read, view, categories)
+  it("gives the reason while the place is as it was read, and nothing without a place", () => {
+    expect(placeMessage(read, edit)).toBe("Više mjesta odgovara ovom nazivu.")
+    expect(placeMessage(read, { ...edit, address: "Županijska 9" })).toBe("Mjesto na karti odredit ćemo nakon spremanja.")
+    expect(placeMessage(read, { ...edit, lat: 45.5, lng: 18.6 })).toBe("Mjesto je pronađeno na karti.")
+    expect(placeMessage(read, { ...edit, venueName: "" })).toBeNull()
   })
 })

@@ -118,10 +118,8 @@ describe("venue memory on write", () => {
     expect(prisma.event.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ venueId: 12, address: "Kapucinska 41", lat: 45.56, lng: 18.68 }),
     }));
-    // The stored address survives an event that brought none of its own.
-    expect(prisma.venue.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      update: expect.objectContaining({ address: "Kapucinska 41", lat: 45.56, lng: 18.68 }),
-    }));
+    // The stored address survives an event that brought none of its own: the venue is not written at all.
+    expect(prisma.venue.upsert).not.toHaveBeenCalled();
   });
 });
 
@@ -136,7 +134,7 @@ describe("merging duplicate venues (VEN-06)", () => {
         update: jest.fn().mockImplementation(async ({ data }) => ({ ...(target as object), ...data })),
         delete: jest.fn().mockResolvedValue({}),
       },
-      event: { updateMany: jest.fn().mockResolvedValue({ count: 4 }) },
+      event: { updateMany: jest.fn().mockResolvedValue({ count: 4 }), findMany: jest.fn().mockResolvedValue([]) },
     };
     const prisma = { $transaction: jest.fn().mockImplementation((work: (client: unknown) => unknown) => work(tx)) };
     const admin = new AdminService(prisma as never, {} as never, {} as never, {} as never, { revalidate: jest.fn() } as never, {} as never, {} as never);
@@ -220,7 +218,7 @@ describe("a merge changes what visitors see", () => {
         update: jest.fn().mockResolvedValue({ id: 2 }),
         delete: jest.fn().mockResolvedValue({}),
       },
-      event: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      event: { updateMany: jest.fn().mockResolvedValue({ count: 2 }), findMany: jest.fn().mockResolvedValue([]) },
     };
     const revalidate = { revalidate: jest.fn().mockResolvedValue(true) };
     const prisma = { $transaction: jest.fn().mockImplementation((work: (client: unknown) => unknown) => work(tx)) };

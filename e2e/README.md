@@ -74,7 +74,8 @@ own endpoints with a real bearer token — those are not stubs.
 **Only external providers are faked.** The AI goes to
 `support/anthropic-stub.mjs`, reached with no production code change at all:
 `new Anthropic({ apiKey, … })` passes no `baseURL`, so the SDK falls back to
-`ANTHROPIC_BASE_URL`. `/api/geocode` is intercepted in the two specs that need
+`ANTHROPIC_BASE_URL`. The API's Google Places lookups go to the same stub through
+`GOOGLE_PLACES_BASE_URL`. `/api/geocode` is intercepted in the two specs that need
 a venue, because that route's only job is to forward to Google Places or
 OpenStreetMap. E-mail runs in `log` mode, so deliveries are recorded in
 `EmailDelivery` rows and nothing is sent.

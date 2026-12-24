@@ -7,8 +7,8 @@
  * (node_modules/@anthropic-ai/sdk/client.js:68). The E2E config points that
  * variable here, so no real request, token or cost ever leaves the machine.
  *
- * Only this one external provider is faked. Our own API and web app are the
- * real builds.
+ * The API's Google Places lookups end here too (GOOGLE_PLACES_BASE_URL). No
+ * other provider is faked. Our own API and web app are the real builds.
  *
  * Control plane (tests drive it through AiStub in support/ai-stub.ts):
  *   POST /__control  { mode, candidates?, status? }  set the next reply
@@ -177,6 +177,27 @@ const server = createServer(async (req, res) => {
     const html = `<!doctype html><html lang="hr"><head><meta charset="utf-8"><title>${safe}</title></head><body><main><h1>${safe}</h1><p>Detalji događaja ${safe}.</p></main></body></html>`;
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": Buffer.byteLength(html) });
     return res.end(html);
+  }
+
+  /**
+   * Google Places (GOOGLE_PLACES_BASE_URL): knows one invented street in
+   * Osijek, "Ulica E2E karte <number>", and nothing else.
+   */
+  if (req.method === "POST" && url.pathname === "/v1/places:searchText") {
+    const { textQuery = "" } = JSON.parse((await readBody(req)) || "{}");
+    const number = /^Ulica E2E karte (\d{1,3}), Osijek/.exec(textQuery)?.[1];
+    return json(res, 200, number ? { places: [{
+      id: `e2e-place-${number}`,
+      location: { latitude: 45.56, longitude: 18.6 + Number(number) / 1000 },
+      types: ["street_address"],
+      displayName: { text: `Ulica E2E karte ${number}` },
+      addressComponents: [
+        { longText: number, types: ["street_number"] },
+        { longText: "Ulica E2E karte", types: ["route"] },
+        { longText: "Osijek", types: ["locality", "political"] },
+        { longText: "Hrvatska", shortText: "HR", types: ["country", "political"] },
+      ],
+    }] } : {});
   }
 
   if (req.method === "POST" && url.pathname === "/v1/messages") {

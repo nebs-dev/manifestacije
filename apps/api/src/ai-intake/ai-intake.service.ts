@@ -1,5 +1,7 @@
+import { LocationsService } from "../locations/locations.service";
+import { candidatePlace, pointAfterEdit, validPoint } from "../locations/place";
 import { createHash } from "crypto";
-import { BadRequestException, BeforeApplicationShutdown, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, BeforeApplicationShutdown, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { EmailContactSource, EventSourceStatus, EventSourceType, EventStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AiEventParserService, MAX_PARSE_IMAGES, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
@@ -114,6 +116,7 @@ export class AiIntakeService implements BeforeApplicationShutdown {
     private readonly admin: AdminService,
     private readonly revalidate: RevalidateService,
     private readonly uploads: UploadsService,
+    @Optional() private readonly locations?: LocationsService,
   ) {}
 
   // ---------------------------------------------------------------- start
@@ -364,6 +367,7 @@ export class AiIntakeService implements BeforeApplicationShutdown {
       }
       result = dropPastCandidates(result);
       result = await flagAlreadyImported(this.prisma, this.duplicates, result);
+      result = (await this.locations?.placeCandidates(result)) ?? result;
       if (warnings.length) result.candidates.forEach((candidate) => candidate.warnings.push(...warnings));
 
       const confidence = result.candidates.length ? result.candidates.reduce((sum, c) => sum + c.confidence, 0) / result.candidates.length : 0;
@@ -484,7 +488,7 @@ export class AiIntakeService implements BeforeApplicationShutdown {
         isAllDay: candidate.isAllDay ?? false, occurrences: candidate.occurrences ?? [],
         city: candidate.city, venueName: candidate.venueName, address: candidate.address, category: candidate.category,
         isFree: candidate.isFree, priceText: candidate.priceText, ticketUrl: candidate.ticketUrl, imageUrl: candidate.imageUrl,
-        sourceUrl: candidate.sourceUrl, lat: candidate.lat, lng: candidate.lng,
+        sourceUrl: candidate.sourceUrl, lat: candidate.lat, lng: candidate.lng, locationNote: candidate.locationNote,
         warnings: candidate.warnings ?? [],
         origins: fieldOrigins(candidate),
         duplicates: check.matches,
@@ -626,6 +630,8 @@ export class AiIntakeService implements BeforeApplicationShutdown {
           if (candidate._status === "ignored") throw new ConflictException("Ovaj događaj ste uklonili s popisa.");
           const input = pickOrganizerEventInput(item.event);
           assertManualTitle(input.title, "create");
+          // Coordinates found for the place as read do not follow the event to another one.
+          if (!pointAfterEdit(candidatePlace(candidate), input, validPoint(candidate.lat, candidate.lng), validPoint(input.lat, input.lng))) { delete input.lat; delete input.lng; }
           if (unconfirmedDate(candidate, input.startsAt, item.dateConfirmed)) {
             throw new BadRequestException("Potvrdite datum i vrijeme: izvor ih ne navodi pouzdano.");
           }
@@ -653,6 +659,7 @@ export class AiIntakeService implements BeforeApplicationShutdown {
         }
         results.push({ candidateIndex: item.candidateIndex, status: "created", eventId: outcome.event.id, eventStatus: status });
         created.push(outcome.event);
+        this.locations?.settleSoon(outcome.event.id);
         // The organizer funnel counts every submitted event as event_submitted,
         // whichever way it was entered; the same shape as the manual form's.
         captureServerEvent("event_submitted", { outcome: "success", channel: "organizer", input: "ai_intake", route: "POST /api/organizer/ai-intake/:id/submit", result_id: outcome.event.id, result_status: status }, { userId: actor.userId, role: "ORGANIZER" });
