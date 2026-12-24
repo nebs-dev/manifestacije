@@ -1,5 +1,8 @@
+import { ValidationPipe } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
+import { StartIntakeDto } from "../src/ai-intake/ai-intake.dto";
+import { ScreenshotInputDto } from "../src/ai-parser/screenshot.dto";
 import { correctedFields, fieldOrigins, unconfirmedDate } from "../src/ai-intake/field-origins";
 import { applyShared } from "../src/ai-intake/shared-fields";
 import { DEFAULT_ORGANIZER_AI_DAILY_LIMIT, dailyLimitMessage, isStaleRun, organizerDailyLimit, zagrebDayStart } from "../src/ai-intake/intake-limits";
@@ -146,3 +149,29 @@ describe("unconfirmed dates on submission", () => {
 function fieldOriginsInput() {
   return { title: "Koncert", description: "", startsAt: "", endsAt: "", city: "Osijek", venueName: "", address: "", category: "glazba", isFree: null, priceText: "", ticketUrl: "", imageUrl: "", missingFields: [], warnings: [] as string[] };
 }
+
+describe("the intake form as it arrives over HTTP (multipart: every field is a string)", () => {
+  // Matches main.ts. It drops every property a class does not declare, so
+  // images parsed into plain objects used to arrive empty and answer 500.
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
+  const parse = (body: Record<string, unknown>) => pipe.transform(body, { type: "body", metatype: StartIntakeDto }) as Promise<StartIntakeDto>;
+  const image = { base64: "QUFB", mediaType: "image/png" };
+
+  it("keeps the images, their type and their hosted copy, and drops what was not asked for", async () => {
+    const dto = await parse({ text: "Koncert", screenshots: JSON.stringify([image, { ...image, imageUrl: "https://res.cloudinary.com/x/a.jpg", extra: 1 }]) });
+    expect(dto.screenshots).toEqual([image, { ...image, imageUrl: "https://res.cloudinary.com/x/a.jpg" }]);
+    expect(dto.screenshots?.every((shot) => shot instanceof ScreenshotInputDto)).toBe(true);
+  });
+
+  it.each([
+    ["not JSON", "[{"],
+    ["not a list", JSON.stringify(image)],
+    ["a list of something else", JSON.stringify(["QUFB", null])],
+    ["an unsupported type", JSON.stringify([{ ...image, mediaType: "image/svg+xml" }])],
+    ["broken base64", JSON.stringify([{ ...image, base64: "<svg>" }])],
+    ["an unsafe address", JSON.stringify([{ ...image, imageUrl: "javascript:alert(1)" }])],
+    ["too many images", JSON.stringify(Array(5).fill(image))],
+  ])("refuses images that are %s with 400, never 500", async (_name, screenshots) => {
+    await expect(parse({ text: "Koncert", screenshots })).rejects.toMatchObject({ status: 400 });
+  });
+});

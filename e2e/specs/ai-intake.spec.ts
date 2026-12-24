@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, unique } from "../support/fixtures";
 import { wellFormedCandidate } from "../support/ai-stub";
 import { futureDate, type FixtureDate } from "../support/dates";
@@ -13,6 +15,10 @@ import { makePdf } from "../support/make-pdf";
 
 /** A date the parser accepts from plain ASCII text (a PDF built here has no Croatian glyphs). */
 const numeric = (date: FixtureDate) => `${date.day}.${date.month}.${date.year}.`;
+
+const POSTERS = ["poster-jazz.jpg", "poster-no-price.jpg"].map((name) => ({
+  name, mimeType: "image/jpeg", buffer: readFileSync(join(process.cwd(), "apps/api/test/fixtures/intake-eval", name)),
+}));
 
 type IntakeRow = { id: number; processing: boolean; failed: boolean; open: number };
 type OrgEvent = { id: number; title: string; status: string };
@@ -97,6 +103,19 @@ test("@critical a PDF programme becomes a batch: a probable duplicate stays out,
   expect(mine[0]).toMatchObject({ status: "PENDING_REVIEW", isFree: false, priceText: "5 EUR" });
 });
 
+test("@critical @mobile photos of a poster reach the model together with the text", async ({ organizerPage: page, ai }) => {
+  const { candidate, sourceText } = wellFormedCandidate({ title: unique("E2E plakat"), date: futureDate(47) });
+  await ai.willReturn([candidate]);
+  await page.goto("/organizer/events/new");
+  await page.getByLabel("Odaberi slike ili PDF").setInputFiles(POSTERS);
+  await expect(page.getByRole("img", { name: "Slika 2" })).toBeVisible();
+  await page.getByRole("button", { name: "+ Zalijepi tekst" }).click();
+  await page.getByLabel("Tekst objave ili programa").fill(sourceText);
+  await page.getByRole("button", { name: "Izvuci podatke" }).click();
+  await expect(page.getByLabel(/Naziv događaja/)).toHaveValue(candidate.title);
+  expect(await ai.lastCall()).toMatchObject({ images: 2, documents: 0 });
+});
+
 test("@critical a scanned PDF is sent to the model as the document itself", async ({ organizerPage: page, ai }) => {
   // A line too short to read as text (a scan's text layer is empty or a stray
   // word), unique per run: the same file again within a day is the same submission.
@@ -114,6 +133,8 @@ test("@critical @mobile when the model is down the organizer keeps what they sen
   const marker = unique("E2E pad modela");
   await ai.willFail(503);
   await page.goto("/organizer/events/new");
+  await page.getByLabel("Odaberi slike ili PDF").setInputFiles(POSTERS);
+  await expect(page.getByRole("img", { name: "Slika 2" })).toBeVisible();
   await page.getByRole("button", { name: "+ Zalijepi tekst" }).click();
   await page.getByLabel("Tekst objave ili programa").fill(`${marker}\nKoncert u subotu navečer.`);
   await page.getByRole("button", { name: "Izvuci podatke" }).click();
@@ -128,6 +149,8 @@ test("@critical @mobile when the model is down the organizer keeps what they sen
   await page.getByRole("button", { name: "Ispuni ručno" }).click();
   await expect(page.locator("#organizer-description")).toHaveValue(new RegExp(marker));
   await expect(page.getByLabel(/Naziv događaja/)).toHaveValue("");
+  // Both photos are still there to choose from, without uploading them again.
+  await expect(page.getByTestId("source-image-choices").getByRole("img", { name: /^Poslana slika [12]$/ })).toHaveCount(2);
 
   // Completed by hand, the event is linked to what was sent: the source counts as a finished submission.
   await stubGeocoder(page);

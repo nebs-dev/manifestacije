@@ -1,14 +1,22 @@
-import { Transform, Type } from "class-transformer";
+import { plainToInstance, Transform, Type } from "class-transformer";
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, MaxLength, Min, ValidateNested } from "class-validator";
 import { MAX_SCREENSHOTS_PER_REQUEST, ScreenshotInputDto } from "../ai-parser/screenshot.dto";
 import { CandidateOverrideDto } from "../admin/admin.dto";
 import { IsSafeHttpUrl } from "../common/safe-url";
 import { OrganizerEventDto } from "../organizers/organizer.dto";
 
-/** Multipart fields arrive as strings; a JSON array of screenshots is parsed here, anything else is left for validation to refuse. */
-function parseJsonArray({ value }: { value: unknown }) {
+/**
+ * Multipart fields arrive as strings; a JSON array of screenshots is parsed
+ * here, anything else is left for validation to refuse. The items are made
+ * class instances: @Type has already run on the string by now, and the global
+ * whitelist strips every field of a plain object.
+ */
+function parseScreenshots({ value }: { value: unknown }) {
   if (typeof value !== "string") return value;
-  try { return JSON.parse(value); } catch { return value; }
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? plainToInstance(ScreenshotInputDto, parsed) : parsed;
+  } catch { return value; }
 }
 const emptyToUndefined = ({ value }: { value: unknown }) => (typeof value === "string" && value.trim() === "" ? undefined : value);
 
@@ -26,7 +34,7 @@ export class StartIntakeDto {
   /** Admin only (ignored for an organizer): a forwarded e-mail's subject and sender, kept with the source as before. */
   @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(300) emailSubject?: string;
   @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(320) emailFrom?: string;
-  @IsOptional() @Transform(parseJsonArray) @IsArray()
+  @IsOptional() @Transform(parseScreenshots) @IsArray()
   @ArrayMaxSize(MAX_SCREENSHOTS_PER_REQUEST, { message: "Najviše 4 slike po zahtjevu." })
   @ValidateNested({ each: true }) @Type(() => ScreenshotInputDto)
   screenshots?: ScreenshotInputDto[];
