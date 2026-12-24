@@ -54,6 +54,13 @@ const numericSpan = new RegExp(`(?<![\\d.])(?<!\\bdo\\s{0,3})(\\d{1,2})\\.\\s*(\
  *  1. siječnja" is a deadline and a second date, not four weeks of events. */
 const writtenSpan = new RegExp(`(?<![\\d.])(?<!\\bdo\\s{0,3})(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?\\s*${RANGE}\\s*(\\d{1,2})\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
 
+/** "22., 23. i 24. siječnja 2027.": every day of a list takes the month and
+ *  year written once at its end. Bare numbers need the "i" before the last day,
+ *  so the hall in "Dvorana 5, 20. siječnja" is not read as a day. */
+const LISTED_DAYS = "(?<![\\d.]\\s{0,3})((?:\\d{1,2}\\.?\\s*,\\s*)*\\d{1,2}(?:\\.?\\s*(?:\\bi\\b|\\bte\\b|&)|\\.\\s*,)\\s*\\d{1,2})";
+const writtenList = new RegExp(`${LISTED_DAYS}\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
+const numericList = new RegExp(`${LISTED_DAYS}\\.\\s*(\\d{1,2})\\.(?:\\s*(20\\d{2})\\.?)?`, "g");
+
 /** Longest first, so "sept" is not consumed as "sep" and "march" as "mar". */
 const englishNames = Object.keys(englishMonths).sort((a, b) => b.length - a.length).join("|");
 /** An alphabetic month makes the order unambiguous, so both are accepted:
@@ -66,7 +73,7 @@ const englishMonthFirst = new RegExp(`\\b(${englishNames})\\s*[/\\s-]\\s*(\\d{1,
  *  reads none of these, and would misread "11.30pm" as 11:30. */
 const meridiem = /\b(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*([ap])\.?\s?m\.?(?![a-z])/gi;
 
-const datePatterns = [iso, numericSpan, numericRange, numeric, slashed, dashed, writtenSpan, writtenRange, written, writtenShort, englishDayFirst, englishMonthFirst];
+const datePatterns = [iso, numericSpan, numericRange, numericList, numeric, slashed, dashed, writtenSpan, writtenRange, writtenList, written, writtenShort, englishDayFirst, englishMonthFirst];
 
 /** How far back a yearless date may fall before it is read as next year's.
  *  A poster printed in December announcing "5. siječnja" means the January
@@ -160,6 +167,9 @@ function collectDates(text: string, now: Date): { dated: Set<string>; assumed: S
   for (const match of normalized.matchAll(numericSpan)) addSpan(undefined, [+match[2], +match[1]], match[5], [+match[4], +match[3]]);
   for (const match of normalized.matchAll(writtenSpan)) addSpan(match[3], [months[match[2]], +match[1]], match[6], [months[match[5]], +match[4]]);
   for (const match of normalized.matchAll(numericRange)) addRange(match[4], [+match[3], +match[1]], [+match[3], +match[2]]);
+  const addList = (y: string | undefined, month: number, days: string) => { for (const day of days.match(/\d+/g) ?? []) add(y, month, +day); };
+  for (const match of normalized.matchAll(numericList)) addList(match[3], +match[2], match[1]);
+  for (const match of normalized.matchAll(writtenList)) addList(match[3], months[match[2]], match[1]);
   for (const match of normalized.matchAll(numeric)) add(match[3], +match[2], +match[1]);
   for (const match of normalized.matchAll(slashed)) add(match[3], +match[2], +match[1]);
   for (const match of normalized.matchAll(dashed)) add(match[3], +match[2], +match[1]);

@@ -758,6 +758,9 @@ occurrences koristi SAMO kada izvor eksplicitno navodi odvojene dnevne termine i
 address je ULICA I KUĆNI BROJ, ne naziv prostora i ne grad. "Dvorac Prandau - Mailath" je venueName, "Vukovarska 1" je address, "Donji Miholjac" je city.
 Adresu često nađeš izvan glavnog opisa — u bloku "Informacije"/"Lokacija"/"Kontakt", uz vrijeme održavanja, ili ispod naslova. Pretraži cijeli sadržaj, ne samo opis događaja.
 Ne izmišljaj adresu i ne prepisuj adresu organizatora ili izdavača stranice (npr. adresa turističke zajednice u podnožju) ako nije adresa održavanja — u tom slučaju vrati ''.
+venueName prepiši cijeli. Ako stoji samo u naslovu programa ("DOM KULTURE BELI MANASTIR — PROGRAM"), upiši ga svakom događaju; trg ili park bez kućnog broja također je venueName.
+isFree: false samo ako izvor spominje naplatu; ako ništa ne piše, null.
+ticketUrl je samo poveznica za kupnju ulaznica, ne opća stranica ("Pratite nas").
 Warnings koristi samo za stvarne probleme (datum u prošlosti, nevažeći URL i sl.).
 Description mora zadržati format originala koliko je moguće: odlomke odvoji s "\\n\\n", stavke programa/lista ostavi u zasebnim linijama. Ne vraćaj cijeli opis kao jedan dugi red ako original ima odlomke ili listu.
 
@@ -1023,6 +1026,12 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         const endpoint = item.endsAt || item.startsAt;
         return !latest || new Date(endpoint) > new Date(latest) ? endpoint : latest;
       }, undefined);
+      const place = venueOrAddress(p.venueName ?? "", p.address ?? "", p.city ?? "");
+      const ticketUrl = printedLink(p.ticketUrl ?? "");
+      if (p.ticketUrl?.trim() && !ticketUrl) warnings.push(`Podatak o ulaznicama nije poveznica: ${p.ticketUrl.trim().slice(0, 200)}`);
+      // "Paid" needs a reason in the source; without one the price is unknown.
+      const paidStated = Boolean(p.priceText?.trim() || ticketUrl)
+        || PAID_ENTRY.test([p.title, p.description, isScreenshot ? "" : text].join(" "));
       return {
         title: p.title ?? "",
         description: this.normalizeDescription(p.description ?? ""),
@@ -1030,15 +1039,14 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
         endsAt: lastEnd ?? normalizeEnd(p.endsAt, p, start),
         isAllDay: occurrences.length ? occurrences.every((item) => item.isAllDay) : p.isAllDay ?? false,
         occurrences: occurrences.length ? occurrences : undefined,
-        venueName: p.venueName ?? "",
-        address: p.address ?? "",
+        ...place,
         city: p.city ?? "",
         county: p.county ?? "",
         region: p.region ?? "",
         category: p.category ?? "ostalo",
-        isFree: p.isFree ?? null,
+        isFree: p.isFree === false && !paidStated ? null : p.isFree ?? null,
         priceText: p.priceText ?? "",
-        ticketUrl: p.ticketUrl ?? "",
+        ticketUrl,
         sourceUrl,
         organizerName: p.organizerName ?? "",
         imageUrl: p.imageUrl || htmlImageUrl,
@@ -1934,6 +1942,27 @@ export function isStructuredOutputRejection(error: unknown): boolean {
   const body = (error as { error?: { error?: { message?: unknown } } }).error;
   const message = typeof body?.error?.message === "string" ? body.error.message : "";
   return /\boutput_config\b|\boutput_format\b|\bjson_schema\b|Schema is too complex for compilation/i.test(message);
+}
+
+const PAID_ENTRY = /ulaznic|kotizacij|upisnin|startnin|članarin|cijen|€|\b(?:kart[aeu]|eur[ao]?|\d+\s*kn)\b/i;
+
+/** A street with a house number and nothing else: an address, never the name of a venue. */
+const STREET_ADDRESS = /^(?:ulica|ul\.|trg|šetalište|cesta|obala|avenija|prilaz)\s[^,]*\s\d+\s?[a-z]?\.?$/i;
+
+function venueOrAddress(venueName: string, address: string, city: string) {
+  // "Šetalište kardinala Franje Šepera 6, Osijek": the city has its own field.
+  const [street, place, ...rest] = venueName.split(",").map((part) => part.trim());
+  const venue = place !== undefined && !rest.length && place.toLowerCase() === city.trim().toLowerCase() ? street : venueName.trim();
+  if (!STREET_ADDRESS.test(venue)) return { venueName, address };
+  if (!address.trim()) return { venueName: "", address: venue };
+  return venue.toLowerCase() === address.trim().toLowerCase() ? { venueName: "", address } : { venueName, address };
+}
+
+/** Posters print links without https://, and the forms accept only complete http(s) links. */
+function printedLink(value: string) {
+  const link = value.trim();
+  if (/^https?:\/\/\S+$/i.test(link)) return link;
+  return /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?$/i.test(link) ? `https://${link}` : "";
 }
 
 /**

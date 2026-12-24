@@ -14,9 +14,10 @@
  * plus its whole output budget — could take the total over the limit. No
  * automatic retries beyond the SDK's own one on a failed connection.
  *
- * Isolation: the only credential read is ANTHROPIC_API_KEY, taken from the
- * repository's .env by name; every other key there is blanked before any
- * module loads, so Prisma's own .env loading cannot fill them in. No mail,
+ * Isolation: the only credential is the dedicated evaluation key, passed in
+ * INTAKE_EVAL_ANTHROPIC_KEY by the caller (from the macOS Keychain, never as an
+ * argument); the .env key is never used. Every key in the repository's .env is
+ * blanked before any module loads, so Prisma's own .env loading cannot fill them in. No mail,
  * Cloudinary, Google, PostHog, Sentry or Langfuse; the database must be the
  * local 5442/intake_eval one.
  */
@@ -42,17 +43,17 @@ type FieldCheck = { field: string; expected: unknown; extracted: unknown; ok: bo
 
 function isolateEnv(databaseUrl: string) {
   const lines = readFileSync(ENV_FILE, "utf8").split("\n");
-  let key: string | undefined;
+  const key = process.env.INTAKE_EVAL_ANTHROPIC_KEY;
+  delete process.env.INTAKE_EVAL_ANTHROPIC_KEY;
   for (const line of lines) {
-    const match = /^\s*([A-Z0-9_]+)\s*=\s*(.*)$/.exec(line);
+    const match = /^\s*([A-Z0-9_]+)\s*=/.exec(line);
     if (!match) continue;
-    if (match[1] === "ANTHROPIC_API_KEY") key = match[2].trim().replace(/^["']|["']$/g, "");
-    else process.env[match[1]] = "";
+    process.env[match[1]] = "";
   }
   for (const name of ["LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "SENTRY_DSN", "POSTHOG_API_KEY", "POSTHOG_PROJECT_API_KEY", "AI_CONTENT_CAPTURE"]) process.env[name] = "";
   process.env.EMAIL_DELIVERY_MODE = "disabled";
   process.env.DATABASE_URL = databaseUrl;
-  if (!key) throw new Error("ANTHROPIC_API_KEY is not in .env");
+  if (!key) throw new Error("INTAKE_EVAL_ANTHROPIC_KEY is not set");
   process.env.ANTHROPIC_API_KEY = key;
 }
 
@@ -120,7 +121,6 @@ async function main() {
   isolateEnv(databaseUrl);
 
   // Modules load only now, with the environment above.
-  const { default: Anthropic } = await import("@anthropic-ai/sdk");
   const { PrismaClient } = await import("@prisma/client");
   const { AiEventParserService, EXTRACTION_MODEL } = await import("../ai-parser/ai-event-parser.service");
   const { DuplicatesService } = await import("../duplicates/duplicates.service");
@@ -128,35 +128,13 @@ async function main() {
   const { AdminService } = await import("../admin/admin.service");
   const { OrganizerService } = await import("../organizers/organizer.service");
   const { AiIntakeService } = await import("../ai-intake/ai-intake.service");
-  const { estimateCostUsd, MODEL_PRICING_USD_PER_MTOK } = await import("../observability/ai-trace");
+  const { MODEL_PRICING_USD_PER_MTOK } = await import("../observability/ai-trace");
 
   // ---- budget, enforced before each request
   const price = MODEL_PRICING_USD_PER_MTOK[EXTRACTION_MODEL];
-  let spent = 0;
-  let requests = 0;
-  let blocked = 0;
-  let current: { input: number; output: number; cacheWrite: number; cacheRead: number; costUsd: number; calls: number } = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, costUsd: 0, calls: 0 };
-  const messages = Object.getPrototypeOf(new Anthropic({ apiKey: "unused" }).messages) as { create: (...args: unknown[]) => Promise<unknown>; countTokens: (...args: unknown[]) => Promise<{ input_tokens: number }> };
-  const originalCreate = messages.create;
-  messages.create = async function (this: typeof messages, body: { model: string; max_tokens: number; system?: unknown; messages: unknown }, ...rest: unknown[]) {
-    const counted = await this.countTokens({ model: body.model, system: body.system, messages: body.messages });
-    // The structured-output format adds an undisclosed prompt; 1,500 tokens is generous.
-    const worst = ((counted.input_tokens + 1500) * price.cacheWrite + body.max_tokens * price.output) / 1e6;
-    if (spent + worst > maxUsd) {
-      blocked += 1;
-      throw new Error(`budget: this request could cost up to $${worst.toFixed(4)}; $${spent.toFixed(4)} spent of $${maxUsd}`);
-    }
-    requests += 1;
-    const response = await originalCreate.call(this, body, ...rest) as { usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number } };
-    const cost = estimateCostUsd(body.model, response.usage)?.total ?? worst;
-    spent += cost;
-    current = {
-      input: current.input + (response.usage?.input_tokens ?? 0), output: current.output + (response.usage?.output_tokens ?? 0),
-      cacheWrite: current.cacheWrite + (response.usage?.cache_creation_input_tokens ?? 0), cacheRead: current.cacheRead + (response.usage?.cache_read_input_tokens ?? 0),
-      costUsd: current.costUsd + cost, calls: current.calls + 1,
-    };
-    return response;
-  } as typeof messages.create;
+  const { budgetedFetch } = await import("../evals/budget-fetch");
+  const budget = budgetedFetch(globalThis.fetch, price, maxUsd);
+  globalThis.fetch = budget.fetch;
 
   // ---- services, as the API wires them, with nothing that leaves the machine but the model call
   const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
@@ -199,7 +177,7 @@ async function main() {
   const results: unknown[] = [];
   const fieldTotals: Record<string, { checked: number; correct: number }> = {};
   for (const testCase of cases) {
-    current = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, costUsd: 0, calls: 0 };
+    const before = { ...budget.spent };
     const started = Date.now();
     const screenshots = (testCase.input.images ?? []).map((name) => ({ base64: readFileSync(join(FIXTURES, name)).toString("base64"), mediaType: "image/jpeg" }));
     const pdf = testCase.input.pdf ? readFileSync(join(FIXTURES, testCase.input.pdf)) : undefined;
@@ -236,6 +214,8 @@ async function main() {
       if (c.ok) total.correct += 1;
     }
     const run = source?.intakeRuns.at(-1);
+    const used = (key: keyof typeof before) => budget.spent[key] - before[key];
+    if ((run?.modelCalls ?? 0) > used("requests") + used("blocked")) throw new Error(`${testCase.id}: ${run?.modelCalls} model calls, but the budget guard saw ${used("requests")}; stopping, the limit is not being enforced.`);
     const result = {
       id: testCase.id, covers: testCase.covers,
       inputKind: testCase.input.pdf ? `pdf (${source?.document?.readMode ?? "?"}, ${source?.document?.pageCount ?? "?"} p.)` : testCase.input.images ? `image x${testCase.input.images.length}` : "text",
@@ -244,11 +224,11 @@ async function main() {
       missedEvents: missed, extraEvents: extras, fieldErrors: errors, matched,
       passed: !error && view?.state === "ready" && countOk && !missed.length && !extras.length && !errors.length,
       durationMs, run: run ? { status: run.status, errorCode: run.errorCode, modelCalls: run.modelCalls, durationMs: run.durationMs, costUsd: run.costUsd } : null,
-      tokens: { input: current.input, output: current.output, cacheWrite: current.cacheWrite, cacheRead: current.cacheRead }, requests: current.calls, costUsd: Number(current.costUsd.toFixed(5)),
+      tokens: { input: used("input"), output: used("output"), cacheWrite: used("cacheWrite"), cacheRead: used("cacheRead") }, requests: used("requests"), costUsd: Number(used("usd").toFixed(5)),
       sourceId: view?.id,
     };
     results.push(result);
-    console.log(`${result.passed ? "PASS" : "FAIL"} ${testCase.id}: ${candidates.length} candidates, ${errors.length} field errors, ${missed.length} missed, ${extras.length} extra, ${durationMs} ms, $${result.costUsd} (total $${spent.toFixed(4)})${result.error ? ` — ${result.error}` : ""}`);
+    console.log(`${result.passed ? "PASS" : "FAIL"} ${testCase.id}: ${candidates.length} candidates, ${errors.length} field errors, ${missed.length} missed, ${extras.length} extra, ${durationMs} ms, $${result.costUsd} (total $${budget.spent.usd.toFixed(4)})${result.error ? ` — ${result.error}` : ""}`);
   }
 
   // The rest of the path, with no model call: a reviewed candidate becomes a draft event.
@@ -266,14 +246,14 @@ async function main() {
   }
 
   const summary = {
-    ranAt: new Date().toISOString(), model: EXTRACTION_MODEL, maxUsd, spentUsd: Number(spent.toFixed(5)), requests, requestsBlockedByBudget: blocked,
+    ranAt: new Date().toISOString(), model: EXTRACTION_MODEL, maxUsd, spentUsd: Number(budget.spent.usd.toFixed(5)), requests: budget.spent.requests, requestsBlockedByBudget: budget.spent.blocked,
     cases: results.length, passedCases: (results as { passed: boolean }[]).filter((r) => r.passed).length,
     fieldAccuracy: Object.fromEntries(Object.entries(fieldTotals).map(([field, t]) => [field, `${t.correct}/${t.checked}`])),
     submitCheck, results,
   };
   const out = arg("--out") ?? `intake-eval-${Date.now()}.json`;
   writeFileSync(out, JSON.stringify(summary, null, 2));
-  console.log(`${summary.passedCases}/${summary.cases} cases passed; ${requests} requests; ~$${summary.spentUsd} spent of $${maxUsd}. Written to ${out}.`);
+  console.log(`${summary.passedCases}/${summary.cases} cases passed; ${budget.spent.requests} requests; ~$${summary.spentUsd} spent of $${maxUsd}. Written to ${out}.`);
   await prisma.$disconnect();
 }
 
