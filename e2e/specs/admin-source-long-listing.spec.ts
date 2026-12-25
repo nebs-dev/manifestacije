@@ -64,7 +64,7 @@ test("@critical a listing page past one model call still reaches the editor, onc
   const label = unique("E2E dugi kalendar");
   // 90 days of programme already over, then 40 still to come — the shape that
   // hid every upcoming event behind the old prefix.
-  const url = calendar({ past: 90, upcoming: 40 });
+  const url = calendar({ past: 90, upcoming: 40, tag: label });
 
   // The long-running exhibition the page repeats under every single day. The
   // stub answers with it for every window it is given, so the only thing
@@ -96,7 +96,10 @@ test("@critical a listing page past one model call still reaches the editor, onc
   expect(first.listing!.windowsTotal).toBeGreaterThan(1);
   expect(first.listing!.windowsParsed).toBeGreaterThan(1);
   // Bounded: a longer page must not buy an unbounded number of calls.
-  expect(first.listing!.windowsParsed).toBeLessThanOrEqual(3);
+  // Each of these windows announces something, and every one of them is read:
+  // the money per check is the limit (ai-budget.ts), past MAX_LISTING_WINDOWS
+  // the check says "partial".
+  expect(first.listing!.windowsParsed).toBeLessThanOrEqual(24);
   expect(first.listing!.charsRecovered).toBeGreaterThan(0);
 
   // One model call per window read, and no more.

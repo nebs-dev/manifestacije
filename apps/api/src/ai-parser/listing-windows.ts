@@ -48,6 +48,8 @@ export type ListingWindow = {
   upcoming: number;
   /** Distinct dates in it that have. */
   past: number;
+  /** Days of the coming months it names without a year. Set only where the choice needed them. */
+  soon?: number;
 };
 
 export type WindowSelection = {
@@ -55,6 +57,8 @@ export type WindowSelection = {
   windows: ListingWindow[];
   /** How many windows the text came to in total. */
   total: number;
+  /** Windows that also announce something and did not fit under `maxWindows`. */
+  beyond: number;
   /** Characters chosen that lie beyond the old prefix, i.e. what the previous
    *  single-slice read could not have seen. */
   recovered: number;
@@ -115,6 +119,29 @@ export function statedDates(text: string): string[] {
   for (const m of folded.matchAll(SLASHED)) add(+m[3], +m[2], +m[1]);
   for (const m of folded.matchAll(WRITTEN)) add(+m[3], MONTHS[m[2]], +m[1]);
   return [...found].sort();
+}
+
+const SOON_DAYS = 150;
+const DAY_MONTH = /\b(\d{1,2})\s*\.\s*(\d{1,2})\s*\.(?!\s*\d)/g;
+const DAY_MONTH_NAME = new RegExp(`\\b(\\d{1,2})\\s*\\.?\\s*(${Object.keys(MONTHS).join("|")})\\b(?!\\s*,?\\s*20\\d{2})`, "g");
+
+/**
+ * Days named without a year that fall within the coming months. They say
+ * less than a dated one, so they count only for a window that states no past
+ * date: there "25. siječnja" is this winter's, while beside last year's dates
+ * it is part of the archive.
+ */
+export function daysAhead(text: string, today: string): number {
+  const folded = fold(text), start = Date.parse(`${today}T12:00:00Z`);
+  const found = new Set<string>();
+  const add = (d: number, m: number) => {
+    if (m < 1 || m > 12 || d < 1 || d > 31) return;
+    const year = Number(today.slice(0, 4));
+    if ([year, year + 1].some((y) => { const days = (Date.UTC(y, m - 1, d, 12) - start) / 86_400_000; return days >= 0 && days <= SOON_DAYS; })) found.add(`${m}-${d}`);
+  };
+  for (const m of folded.matchAll(DAY_MONTH)) add(+m[1], +m[2]);
+  for (const m of folded.matchAll(DAY_MONTH_NAME)) add(+m[1], MONTHS[m[2]]);
+  return found.size;
 }
 
 /** Paragraph blocks, with any single block too big for one window hard-split
@@ -178,7 +205,7 @@ export function selectListingWindows(input: {
   const today = zagrebDateKey(now);
   const text = input.text;
 
-  if (!text.trim()) return { windows: [], total: 0, recovered: 0, reason: "fits" };
+  if (!text.trim()) return { windows: [], total: 0, beyond: 0, recovered: 0, reason: "fits" };
 
   // A page that fits is handed over whole, exactly as before. This is the
   // common case and it must cost nothing extra: one window, one model call,
@@ -187,6 +214,7 @@ export function selectListingWindows(input: {
     return {
       windows: [{ text, at: 0, upcoming: 0, past: 0 }],
       total: 1,
+      beyond: 0,
       recovered: 0,
       reason: "fits",
     };
@@ -195,10 +223,12 @@ export function selectListingWindows(input: {
   const raw = packed(blocksOf(text, budget), budget);
   const scored = raw.map((window) => {
     const dates = statedDates(window.text);
+    const past = dates.filter((date) => date < today).length;
     return {
       ...window,
       upcoming: dates.filter((date) => date >= today).length,
-      past: dates.filter((date) => date < today).length,
+      past,
+      soon: past ? 0 : daysAhead(window.text, today),
     };
   });
 
@@ -209,7 +239,7 @@ export function selectListingWindows(input: {
   const withHeader = (window: ListingWindow): ListingWindow =>
     window.at === 0 || !header ? window : { ...window, text: `${header}\n\n${window.text}` };
 
-  const promising = scored.filter((window) => window.upcoming > 0);
+  const promising = scored.filter((window) => window.upcoming > 0 || window.soon > 0);
 
   // Nothing datable anywhere: the scoring has no opinion, so do not let it
   // have one. Read the prefix, which is what the previous code did.
@@ -217,6 +247,7 @@ export function selectListingWindows(input: {
     return {
       windows: [scored[0]],
       total: scored.length,
+      beyond: scored.length - 1,
       recovered: 0,
       reason: "no-dates",
     };
@@ -225,7 +256,7 @@ export function selectListingWindows(input: {
   // Most upcoming dates first, page order deciding ties, then back into page
   // order so the model reads the page the way the page is written.
   const chosen = [...promising]
-    .sort((a, b) => b.upcoming - a.upcoming || a.at - b.at)
+    .sort((a, b) => b.upcoming - a.upcoming || b.soon - a.soon || a.at - b.at)
     .slice(0, maxWindows)
     .sort((a, b) => a.at - b.at)
     .map(withHeader);
@@ -234,5 +265,5 @@ export function selectListingWindows(input: {
     .filter((window) => window.at >= budget)
     .reduce((sum, window) => sum + window.text.length, 0);
 
-  return { windows: chosen, total: scored.length, recovered, reason: "selected" };
+  return { windows: chosen, total: scored.length, beyond: promising.length - chosen.length, recovered, reason: "selected" };
 }

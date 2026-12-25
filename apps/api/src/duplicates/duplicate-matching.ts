@@ -21,12 +21,14 @@ export function titleSimilarity(a: string, b: string) {
   return [...left].filter(token => right.has(token)).length / Math.max(left.size, right.size, 1);
 }
 const stopWords = new Set("u i na za od do the a an".split(" "));
-const generic = new Set([..."koncert koncerti vecer festival predstava radionica radionice kviz party live dj jazz rock glazba glazbeni glazbena nastup program sajam izlozba kino film ulaz besplatno presents powered by".split(" "), ...stopWords]);
+const generic = new Set([..."koncert koncerti vecer festival predstava radionica radionice kviz party live dj jazz rock glazba glazbeni glazbena nastup program sajam izlozba kino film opera opereta balet drama mjuzikl ulaz besplatno presents powered by".split(" "), ...stopWords]);
 /** A year says which edition, never which event: "Advent u Našicama 2026". */
 const YEAR = /^20\d{2}$/;
 /** The town in any case: "Đakovo", "u Đakovu", "iz Našica". */
 const isTown = (token: string, city: Set<string>) => [...city].some(name => name === token
   || (name.length >= 5 && token.length >= 4 && token.length <= name.length + 3 && token.slice(0, name.length - 1) === name.slice(0, -1)));
+/** The words of a title that tell which event it is. */
+const distinctive = (title: string, city: Set<string>) => new Set([...tokens(title)].filter(token => !generic.has(token) && !YEAR.test(token) && !isTown(token, city)));
 const isSubset = (small: Set<string>, large: Set<string>) => [...small].every(token => large.has(token));
 /**
  * Similarity of the distinctive part of two titles: without generic words
@@ -39,13 +41,25 @@ const isSubset = (small: Set<string>, large: Set<string>) => [...small].every(to
  */
 export function coreTitleSimilarity(a: string, b: string, cityName = "") {
   const city = tokens(cityName);
-  const core = (value: string) => new Set([...tokens(value)].filter(token => !generic.has(token) && !YEAR.test(token) && !isTown(token, city)));
   const kinds = (value: string) => new Set([...tokens(value)].filter(token => generic.has(token) && !stopWords.has(token)));
   const kindA = kinds(a), kindB = kinds(b);
   if (!isSubset(kindA, kindB) && !isSubset(kindB, kindA)) return 0;
-  const left = core(a), right = core(b);
+  const left = distinctive(a, city), right = distinctive(b, city);
   if (!left.size || !right.size) return 0;
   return [...left].filter(token => right.has(token)).length / Math.max(left.size, right.size);
+}
+/**
+ * Whether two titles can be one name, one of them only saying more. A word
+ * that matters on each side ("Snježna kraljica", "Snježna družina") or one
+ * more number ("Shrek 2", "2. grupa") makes them two, however alike the
+ * rest is. Asked before anything is settled without a person.
+ */
+export function sameName(a: string, b: string, cityName = "") {
+  const city = tokens(cityName);
+  const left = distinctive(a, city), right = distinctive(b, city);
+  if (!left.size || !right.size) return titleSimilarity(a, b) === 1;
+  const [small, large] = left.size <= right.size ? [left, right] : [right, left];
+  return isSubset(small, large) && ![...large].some(token => !small.has(token) && /\d/.test(token));
 }
 export const CORE_TITLE_REASON = "Naslov se podudara bez općenitih riječi (npr. „koncert”)";
 /** How alike two titles are, on the whole title or on its distinctive part, and how to say why. */
@@ -53,6 +67,12 @@ export function titleMatch(a: string, b: string, cityName = "") {
   const whole = titleSimilarity(a, b);
   const core = coreTitleSimilarity(a, b, cityName);
   return { similarity: Math.max(whole, core), reason: whole === 1 ? "Podudaranje naslova" : core > whole ? CORE_TITLE_REASON : "Sličan naslov" };
+}
+/** "HNK Osijek" and "Hrvatsko narodno kazalište u Osijeku": initials on one side, the words on the other, and nothing else but the town. A vowel makes it a word ("Klub"). */
+function sameByInitials(short: string, long: string, city: string) {
+  const town = tokens(city), words = (value: string) => value.split(" ").filter(token => !stopWords.has(token) && !isTown(token, town));
+  const [initials, ...rest] = words(short), full = words(long);
+  return !rest.length && !!initials && /^[^aeiou]{3,}$/.test(initials) && full.length === initials.length && full.map(word => word[0]).join("") === initials;
 }
 /** One page behind two addresses: tracking parameters, "www.", a trailing slash. */
 const samePage = (a?: string | null, b?: string | null) => {
@@ -101,7 +121,7 @@ export function matchDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   const addressA = normalizeDuplicateText(input.address || ""), addressB = normalizeDuplicateText(event.venue?.address || event.address || "");
   const sameAddress = !!(addressA && addressA === addressB);
   const sameVenue = venueA && venueB
-    ? venueA === venueB || titleSimilarity(venueA, venueB) >= 0.8
+    ? venueA === venueB || titleSimilarity(venueA, venueB) >= 0.8 || sameByInitials(venueA, venueB, cityA || cityB) || sameByInitials(venueB, venueA, cityA || cityB)
     : sameAddress;
   if (venueA && venueB && !sameVenue) return null;
   if (!venueA && !venueB && addressA && addressB && !sameAddress) return null;
@@ -187,7 +207,7 @@ export type DuplicateKind = "same" | "place_conflict" | "programme";
 /** Everything worth showing a person before they create one more event; the strictest reading first. */
 export function probableDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   const same = matchDuplicate(input, event);
-  if (same) return { ...same, kind: "same" as DuplicateKind };
+  if (same) return { ...same, kind: "same" as DuplicateKind, sameName: sameName(input.title || "", event.title, input.cityName || event.city?.name || event.cityName || "") };
   if (event.status === "REJECTED" || (event.status === "ARCHIVED" && !event.publishedAt)) return null;
   const conflict = placeConflict(input, event);
   if (conflict) return { ...conflict, kind: "place_conflict" as DuplicateKind };

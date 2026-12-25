@@ -95,6 +95,11 @@ export const apiServerEnv: Record<string, string> = {
   // The pool organizers share one day across every spec and project; the
   // limit itself is proven in apps/api/test/ai-intake.integration.spec.ts.
   ORGANIZER_AI_DAILY_LIMIT: "1000",
+  // Source checks: the stub's pages need no pause between them, and what the
+  // stubbed replies "cost" must not put a check off.
+  POLITE_FETCH_GAP_MS: "0",
+  DISCOVERY_AI_DAILY_USD: "1000",
+  DISCOVERY_AI_CHECK_USD: "1000",
 
   // Email: recorded, never sent.
   EMAIL_PROVIDER: "resend",

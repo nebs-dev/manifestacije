@@ -31,6 +31,7 @@ function harness(consecutiveFailures: number, failure: Error, trigger?: "cron" |
     checkingSince: null, consecutiveFailures, organizerId: null,
   };
   const prisma = {
+    $queryRaw: async () => [{ spent: 0 }],
     ingestionJob: { create: async () => ({ id: 42 }), update: async () => ({}) },
     monitoredSource: {
       findUniqueOrThrow: async () => ({ ...sourceRow }),

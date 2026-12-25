@@ -28,6 +28,8 @@ const EXPECTED: Record<string, string> = {
   "monitored_source.subpages": '"automated"',
   "monitored_source.event_page": '"automated"',
   "monitored_source.enrich": '"automated"',
+  "monitored_source.pdf": '"automated"',
+  "monitored_source.poster": '"automated"',
   "eval.extraction": '"automated"',
 };
 

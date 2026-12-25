@@ -1,9 +1,13 @@
+import { AiBudget } from "../src/monitored-sources/ai-budget";
 import { flagAlreadyImported } from "../src/ai-parser/candidate-filters";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { AdminService } from "../src/admin/admin.service";
 import { DuplicatesService } from "../src/duplicates/duplicates.service";
 import { MonitoredSourcesService } from "../src/monitored-sources/monitored-sources.service";
+import { politeFetch } from "../src/monitored-sources/source-fetch";
 import { normalizeUrl } from "../src/monitored-sources/url-normalize";
+
+jest.mock("../src/monitored-sources/source-fetch", () => ({ ...jest.requireActual("../src/monitored-sources/source-fetch"), politeFetch: jest.fn(async () => ({ outcome: "error", error: "no network in this test" })) }));
 
 // Every case below is a regression from a real Croatian source that shipped
 // broken data. None of them touch the network.
@@ -433,19 +437,28 @@ describe("listing re-check deduplication", () => {
       }
     };
 
-    return {
+    const transaction = { $queryRaw: async () => [], $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(fake.prisma) };
+    const fake = {
       state: { discoveredEvents, eventSources },
       prisma: {
-        event: { findMany: async () => [] },
+        ...transaction,
+        // Published event 42, as an editor approved the first candidate.
+        event: { findMany: async () => [], findUnique: async () => ({ startsAt: new Date(candidateFor(1).startsAt), priceText: "10 €", isFree: false, address: "Trg slobode 1", venue: { name: "Dom kulture", address: null }, occurrences: [] }) },
+        city: { findMany: async () => [] },
         discoveredSourceItem: {
           upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(1) }),
           updateMany: async () => ({ count: 0 }),
           findUnique: async () => null,
+          findMany: async () => [],
+          deleteMany: async () => ({ count: 0 }),
         },
         discoveredEvent: {
+          update: async ({ where, data }: { where: { identityKey: string }; data: Record<string, unknown> }) => bump(discoveredEvents.get(where.identityKey)!, data),
           // Two shapes are asked for: the identity lookup, and the
           // same-title-already-published lookup that spots a moved date.
           findMany: async ({ where }: { where: { identityKey?: { in: string[] }; titleKey?: { in: string[] }; sourceScope?: string; importedEventId?: unknown } }) => {
+            // Cards waiting from other sources: none here.
+            if (where.identityKey && !where.identityKey.in) return [];
             if (where.identityKey) return where.identityKey.in.map((key) => discoveredEvents.get(key)).filter(Boolean);
             const titles = new Set(where.titleKey?.in ?? []);
             return [...discoveredEvents.values()].filter(
@@ -470,6 +483,8 @@ describe("listing re-check deduplication", () => {
           },
         },
         eventSource: {
+          findUnique: async ({ where }: { where: { id: number } }) => eventSources.find((row) => row.id === where.id) ?? null,
+          update: async ({ where, data }: { where: { id: number }; data: Record<string, unknown> }) => Object.assign(eventSources.find((row) => row.id === where.id)!, data),
           create: async ({ data }: { data: Record<string, unknown> }) => {
             const row = { id: nextSourceId++, parsedJson: data.parsedJson };
             eventSources.push(row);
@@ -480,6 +495,7 @@ describe("listing re-check deduplication", () => {
         },
       },
     };
+    return fake;
   }
 
   /** A parser that returns a fixed listing and never calls a model. */
@@ -499,14 +515,16 @@ describe("listing re-check deduplication", () => {
         stats: { windowsTotal: 1, windowsParsed: 1, charsRead: 0, charsRecovered: 0, reason: "fits", mergedDuplicates: 0 },
       }),
       crawlListingSubPages: async () => ({ subTexts: [], totalFound: 0, fetched: 0 }),
+      textForFingerprint: (html: string) => html,
     };
   }
 
   type Outcome = { candidatesFound: number; candidatesCreated: number; candidatesSkipped: number; eventSourceId?: number };
 
-  const check = (service: MonitoredSourcesService, html: string) =>
-    (service as never as { processListingPage(s: { id: number; url: string }, h: string): Promise<Outcome> })
-      .processListingPage({ id: 1, url: LISTING }, html);
+  const check = (service: MonitoredSourcesService, html: string, id = 1) => {
+    return (service as never as { processListingPage(s: { id: number; url: string }, h: string, b: AiBudget): Promise<Outcome> })
+      .processListingPage({ id, url: LISTING }, html, new AiBudget(0));
+  };
 
   function build(candidates: () => Record<string, unknown>[]) {
     const fake = fakePrisma();
@@ -526,12 +544,12 @@ describe("listing re-check deduplication", () => {
     const recording = {
       ...parser,
       extractEventSubLinks: () => ["/a", "/b", "/c"].map((path) => new URL(path, LISTING).href),
-      crawlListingSubPages: async () => ({ subTexts: ["Koncert 20.12. u 19h"], totalFound: 3, fetched: 3 }),
       parseBatchWithLlm: async (input: { telemetry: { operation?: string } }) => { telemetry.push(input.telemetry); return parser.parseBatchWithLlm(); },
       parseListingWithLlm: async (input: { telemetry: { operation?: string } }) => { telemetry.push(input.telemetry); return parser.parseListingWithLlm(); },
     };
     const service = new MonitoredSourcesService(fakePrisma().prisma as never, recording as never, new DuplicatesService(null as never));
 
+    (politeFetch as jest.Mock).mockResolvedValue({ outcome: "ok", httpStatus: 200, body: "<p>Koncert 20.12. u 19h</p>", etag: null, lastModified: null, finalUrl: LISTING });
     await check(service, "<html>program</html>");
 
     expect(telemetry.map((call) => call.operation)).toEqual(["monitored_source.listing", "monitored_source.subpages"]);
@@ -600,6 +618,17 @@ describe("listing re-check deduplication", () => {
     expect((second as Outcome & { skipReasons: Record<string, number> }).skipReasons).toEqual({ unchanged: 2 });
   });
 
+  it("does not queue a published event again for what does not contradict it", async () => {
+    let roster = [candidateFor(1)];
+    const { service, state } = build(() => roster.map((c) => ({ ...c })));
+
+    await check(service, "<html>v1</html>");
+    for (const row of state.discoveredEvents.values()) row.importedEventId = 42;
+    roster = [candidateFor(1, { ticketUrl: "https://ulaznice.example/1" })];
+
+    expect((await check(service, "<html>v2</html>")).candidatesCreated).toBe(0);
+  });
+
   it("re-queues a changed event once an editor has published it", async () => {
     let roster = [candidateFor(1)];
     const { service, state } = build(() => roster.map((c) => ({ ...c })));
@@ -614,6 +643,7 @@ describe("listing re-check deduplication", () => {
       parsedJson: { candidates: { warnings: string[]; _existingEventId?: number }[] };
     }).parsedJson.candidates[0];
     expect(card._existingEventId).toBe(42);
+    expect(card.warnings.join(" ")).toContain("cijena „25 €”");
     expect(card.warnings.join(" ")).toMatch(/#42/);
   });
 
@@ -628,15 +658,19 @@ describe("listing re-check deduplication", () => {
     expect(first.candidatesCreated).toBe(4);
   });
 
-  it("queues an undated candidate on every check rather than risk merging two events", async () => {
-    const undated = [candidateFor(1, { startsAt: "", missingFields: ["startsAt"] })];
+  it("queues an undated candidate once, and again when its date becomes known", async () => {
+    let undated = [candidateFor(1, { startsAt: "", missingFields: ["startsAt"] })];
     const { service } = build(() => undated.map((c) => ({ ...c })));
 
     const first = await check(service, "<html>v1</html>");
     const second = await check(service, "<html>v2</html>");
 
+    undated = [candidateFor(1)];
+    const dated = await check(service, "<html>v3</html>");
+
     expect(first.candidatesCreated).toBe(1);
-    expect(second.candidatesCreated).toBe(1);
+    expect(second.candidatesCreated).toBe(0);
+    expect(dated.candidatesCreated).toBe(1);
   });
 
   it("stops asking about an event an editor has already published", async () => {
@@ -722,9 +756,7 @@ describe("listing re-check deduplication", () => {
     const { service, state } = build(() => six.map((c) => ({ ...c })));
 
     await check(service, "<html>v1</html>");
-    const readded = await (service as never as {
-      processListingPage(s: { id: number; url: string }, h: string): Promise<Outcome>;
-    }).processListingPage({ id: 99, url: LISTING }, "<html>v1 again, new source row</html>");
+    const readded = await check(service, "<html>v1 again, new source row</html>", 99);
 
     expect(readded.candidatesCreated).toBe(0);
     expect(state.eventSources).toHaveLength(1);

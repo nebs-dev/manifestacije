@@ -1,3 +1,4 @@
+import { stampCandidates } from "../src/monitored-sources/discovery-identity";
 import {
   decideDiscovery,
   discoveryContentHash,
@@ -279,5 +280,16 @@ describe("decideDiscovery", () => {
   it("still skips a decided event whose review row has been deleted", () => {
     expect(decideDiscovery("k", "h", record({ lastEventSourceId: 999, importedEventId: 55 }), live))
       .toEqual({ action: "skip", reason: "imported" });
+  });
+});
+
+describe("an address that is not an event's own", () => {
+  const at = { startsAt: "2027-01-16T17:00:00.000Z", city: "Osijek" };
+  const keys = (...candidates: { title: string; sourceUrl?: string }[]) => stampCandidates(candidates.map((candidate) => ({ ...at, ...candidate })), "https://tz.example/kalendar").map((candidate) => candidate._discoveryKey);
+  it("a programme file, or one page given for several events", () => {
+    for (const sourceUrl of ["https://tz.example/program.pdf", "https://tz.example/preuzmi?id=5"]) expect(new Set(keys({ title: "Izložba", sourceUrl }, { title: "Turnir", sourceUrl })).size).toBe(2);
+  });
+  it("a cancelled event keeps the identity it had", () => {
+    expect(keys({ title: "OTKAZANO: Koncert u parku" })).toEqual(keys({ title: "Koncert u parku" }));
   });
 });

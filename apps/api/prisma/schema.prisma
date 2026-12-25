@@ -641,6 +641,12 @@ model MonitoredSource {
   /// what makes a stale source parse again anyway.
   lastFullParseAt      DateTime?
   consecutiveFailures  Int       @default(0)
+  /// Checks in a row that parsed the page and found no upcoming event. Three
+  /// or more stretch the wait before the next check (source-pacing.ts).
+  emptyChecks          Int       @default(0)
+  /// The town, and the hall, of a source whose programme does not name them.
+  cityName             String?
+  venueName            String?
   lastError            String?
   /// Overlap-prevention lock — set when a check claims this row, cleared when
   /// it finishes. A stale value (older than a few check intervals) is treated
@@ -753,6 +759,8 @@ model IngestionJob {
   error     String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([type, createdAt])
 }
 
 // Small notification ledger. Workflow truth remains in the related domain row.

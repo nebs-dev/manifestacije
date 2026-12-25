@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { lookup } from "node:dns/promises";
 import { safeFetch } from "../src/common/ssrf";
 import { politeFetch } from "../src/monitored-sources/source-fetch";
+import { forgetRobotsForTests } from "../src/monitored-sources/robots";
 
 jest.mock("node:dns/promises", () => ({ lookup: jest.fn() }));
 
@@ -18,10 +19,13 @@ describe("politeFetch", () => {
   let port: number;
   let handler: (req: IncomingMessage, res: ServerResponse) => void;
   const seen: IncomingMessage[] = [];
+  const noRobots = (res: ServerResponse) => { res.writeHead(404); res.end(); };
+  let robots = noRobots;
   const originalNodeEnv = process.env.NODE_ENV;
 
   beforeAll(async () => {
     server = createServer((req, res) => {
+      if (req.url === "/robots.txt") { robots(res); return; }
       seen.push(req);
       handler(req, res);
     });
@@ -36,6 +40,9 @@ describe("politeFetch", () => {
 
   beforeEach(() => {
     seen.length = 0;
+    robots = noRobots;
+    forgetRobotsForTests();
+    process.env.POLITE_FETCH_GAP_MS = "0";
     lookupSpy.mockReset();
     process.env.NODE_ENV = "test";
     // The local server stands in for a public site; only these names may be private.
@@ -45,7 +52,38 @@ describe("politeFetch", () => {
   afterEach(() => {
     delete process.env.SSRF_ALLOW_PRIVATE_HOSTS;
     process.env.NODE_ENV = originalNodeEnv;
+    delete process.env.POLITE_FETCH_GAP_MS;
   });
+
+  it("asks robots.txt first and leaves a closed page alone", async () => {
+    robots = (res) => { res.writeHead(200); res.end("User-agent: *\nDisallow: /program"); };
+    handler = (_req, res) => { res.writeHead(200); res.end("x"); };
+
+    expect(await politeFetch(`http://127.0.0.1:${port}/program`)).toEqual({ outcome: "error", error: "robots.txt ne dopušta čitanje ove stranice", forbidden: true });
+    expect(seen).toHaveLength(0);
+    expect((await politeFetch(`http://127.0.0.1:${port}/dogadanja`)).outcome).toBe("ok");
+  }, 15_000);
+
+  it("does not read a site whose robots.txt answers with a server error", async () => {
+    robots = (res) => { res.writeHead(503); res.end(); };
+    expect(await politeFetch(`http://127.0.0.1:${port}/program`)).toMatchObject({ outcome: "error", error: expect.stringContaining("robots.txt") });
+    expect(seen).toHaveLength(0);
+  }, 15_000);
+
+  it("keeps two reads of one site apart", async () => {
+    process.env.POLITE_FETCH_GAP_MS = "300";
+    const at: number[] = [];
+    handler = (_req, res) => { at.push(performance.now()); res.writeHead(200); res.end("x"); };
+    await Promise.all([politeFetch(`http://127.0.0.1:${port}/a`), politeFetch(`http://127.0.0.1:${port}/b`)]);
+    expect(at[1] - at[0]).toBeGreaterThanOrEqual(250);
+  }, 15_000);
+
+  it("hands over a PDF as bytes", async () => {
+    handler = (_req, res) => { res.writeHead(200, { "content-type": "application/pdf" }); res.end("%PDF-1.7 x"); };
+    const file = await politeFetch(`http://127.0.0.1:${port}/program.pdf`);
+    expect(file).toMatchObject({ outcome: "ok", body: "" });
+    expect(file.outcome === "ok" && file.bytes?.toString()).toBe("%PDF-1.7 x");
+  }, 15_000);
 
   // DNS rebinding: the guard resolved the name, then plain fetch resolved it
   // again when connecting, so a resolver answering differently the second
@@ -59,7 +97,7 @@ describe("politeFetch", () => {
     const result = await politeFetch(`http://feed.example.test:${port}/program`);
 
     expect(result).toMatchObject({ outcome: "ok", httpStatus: 200, body: "<h1>Program</h1>" });
-    expect(lookupSpy.mock.calls.map((call) => call[0])).toEqual(["feed.example.test"]);
+    expect(lookupSpy.mock.calls.map((call) => call[0])).toEqual(["feed.example.test", "feed.example.test"]); // robots.txt, then the page
   }, 15_000);
 
   it("sends the conditional headers and reports an unchanged page as not modified", async () => {
@@ -83,7 +121,7 @@ describe("politeFetch", () => {
 
     const result = await politeFetch(`http://127.0.0.1:${port}/old`);
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       outcome: "ok", httpStatus: 200, body: "moved here", etag: '"v2"',
       lastModified: "Thu, 02 Jan 2099 00:00:00 GMT", finalUrl: `http://127.0.0.1:${port}/new`,
     });

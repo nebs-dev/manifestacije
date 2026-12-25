@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { authedFetch } from "@/lib/admin/api"
 import { adaptMonitoredSource, adaptMonitoredSourceRun } from "@/lib/admin/adapters"
+import { runSummary } from "@/lib/admin/source-checks"
 import type { MonitoredSource, MonitoredSourceRun, MonitoredSourceType } from "@/lib/admin/types"
 
 const SOURCE_TYPE_ITEMS = [
@@ -30,21 +31,13 @@ function formatDateTime(iso: string | null): string {
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("hr-HR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
 }
 
-function runSummary(run: MonitoredSourceRun): string {
-  if (run.status === "FAILED") return run.error ?? "Nepoznata greška"
-  if (!run.result) return "—"
-  if (run.result.outcome === "not-modified" || run.result.outcome === "unchanged") return "Bez promjena (304 / isti sadržaj)"
-  if (run.result.outcome === "changed") {
-    return `${run.result.itemsFound ?? 0} stavki, ${run.result.itemsNew ?? 0} novih, ${run.result.candidatesCreated ?? 0} kandidata kreirano`
-  }
-  return "—"
-}
-
 function EditSourceForm({ source, onSaved, onCancel }: { source: MonitoredSource; onSaved: () => void; onCancel: () => void }) {
   const [name, setName] = useState(source.name)
   const [url, setUrl] = useState(source.url)
   const [sourceType, setSourceType] = useState<MonitoredSourceType>(source.sourceType)
   const [checkIntervalDays, setCheckIntervalDays] = useState(String(Math.round(source.checkIntervalMinutes / 1440) || 1))
+  const [cityName, setCityName] = useState(source.cityName ?? "")
+  const [venueName, setVenueName] = useState(source.venueName ?? "")
   const [saving, setSaving] = useState(false)
 
   async function save() {
@@ -58,6 +51,8 @@ function EditSourceForm({ source, onSaved, onCancel }: { source: MonitoredSource
           url,
           sourceType,
           checkIntervalMinutes: (Number(checkIntervalDays) || 1) * 1440,
+          cityName,
+          venueName,
         }),
       })
       if (!res.ok) { toast.error("Spremanje neuspješno", { description: await apiErrorText(res) }); return }
@@ -93,6 +88,14 @@ function EditSourceForm({ source, onSaved, onCancel }: { source: MonitoredSource
       <Field>
         <FieldLabel htmlFor="edit-ms-interval">Provjera svakih (dana)</FieldLabel>
         <Input id="edit-ms-interval" type="number" min={1} step={1} value={checkIntervalDays} onChange={(e) => setCheckIntervalDays(e.target.value)} disabled={saving} />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="edit-ms-city">Grad (ako ga stranica ne navodi)</FieldLabel>
+        <Input id="edit-ms-city" placeholder="npr. Vinkovci" value={cityName} onChange={(e) => setCityName(e.target.value)} disabled={saving} />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="edit-ms-venue">Mjesto održavanja (ako ga stranica ne navodi)</FieldLabel>
+        <Input id="edit-ms-venue" placeholder="npr. Gradsko kazalište" value={venueName} onChange={(e) => setVenueName(e.target.value)} disabled={saving} />
       </Field>
       <Field orientation="horizontal" className="justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>Odustani</Button>

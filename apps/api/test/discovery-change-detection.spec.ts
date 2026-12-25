@@ -4,6 +4,7 @@ import { DuplicatesService } from "../src/duplicates/duplicates.service";
 import { MonitoredSourcesService } from "../src/monitored-sources/monitored-sources.service";
 
 jest.mock("../src/monitored-sources/source-fetch", () => ({
+  ...jest.requireActual("../src/monitored-sources/source-fetch"),
   politeFetch: jest.fn(),
   imageIsReachable: jest.fn().mockResolvedValue(false),
 }));
@@ -111,7 +112,10 @@ describe("a monitored source check, end to end", () => {
     };
 
     const prisma = {
+      // Nothing spent on the model today.
+      $queryRaw: async () => [{ spent: 0 }],
       event: { findMany: async () => [] },
+      city: { findMany: async () => [] },
       ingestionJob: {
         create: async ({ data }: { data: Row }) => { const j = { id: jobs.length + 1, ...data }; jobs.push(j); return j; },
         update: async ({ where, data }: { where: { id: number }; data: Row }) => {
@@ -128,10 +132,15 @@ describe("a monitored source check, end to end", () => {
         upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(1) }),
         updateMany: async () => ({ count: 0 }),
         findUnique: async () => null,
+        findMany: async () => [],
+        deleteMany: async () => ({ count: 0 }),
       },
       discoveredEvent: {
+        update: async ({ where, data }: { where: { identityKey: string }; data: Row }) => bump(discoveredEvents.get(where.identityKey)!, data),
         findMany: async ({ where }: { where: Row }) => {
           const w = where as { identityKey?: { in: string[] }; titleKey?: { in: string[] }; OR?: unknown };
+          // Cards waiting from other sources: none here.
+          if (w.identityKey && !w.identityKey.in) return [];
           if (w.identityKey) return w.identityKey.in.map((k) => discoveredEvents.get(k)).filter(Boolean);
           const titles = new Set(w.titleKey?.in ?? []);
           return [...discoveredEvents.values()].filter((r) => titles.has(r.titleKey as string)
@@ -153,7 +162,10 @@ describe("a monitored source check, end to end", () => {
         create: async ({ data }: { data: Row }) => { const r = { id: nextId++, parsedJson: data.parsedJson }; eventSources.push(r); return r; },
         findMany: async ({ where }: { where: { id: { in: number[] } } }) =>
           eventSources.filter((r) => where.id.in.includes(r.id)).map((r) => ({ id: r.id })),
+        findUnique: async ({ where }: { where: { id: number } }) => eventSources.find((r) => r.id === where.id) ?? null,
+        update: async ({ where, data }: { where: { id: number }; data: Row }) => Object.assign(eventSources.find((r) => r.id === where.id)!, data),
       },
+      $transaction: async (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(prisma),
     };
 
     const realParser = new AiEventParserService();

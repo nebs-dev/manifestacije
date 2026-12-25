@@ -1,3 +1,4 @@
+import { NO_STATS } from "@/lib/admin/source-checks"
 import { safeExternalUrl } from "@/lib/safe-url"
 import type { EventSource, ParsedCandidate, AdminEvent, DuplicateCandidate, MonitoredSource, MonitoredSourceRun } from "./types"
 import { toUiEventStatus } from "./status"
@@ -98,6 +99,8 @@ export function adaptEventSourceCandidates(src: BE): ParsedCandidate[] {
     _enriched: c._enriched === true,
     _proposal: c._proposal && typeof c._proposal === "object" ? c._proposal as ParsedCandidate["_proposal"] : undefined,
     _fromSupplement: c._fromSupplement === true,
+    _fromSource: Array.isArray(c._fromSource) ? c._fromSource as ParsedCandidate["_fromSource"] : undefined,
+    _alsoAt: Array.isArray(c._alsoAt) ? (c._alsoAt as string[]).filter((url) => /^https?:\/\//i.test(url)) : undefined,
   }))
 }
 
@@ -210,6 +213,10 @@ export function adaptMonitoredSource(src: BE): MonitoredSource {
     lastStatus: (src.lastStatus as MonitoredSource["lastStatus"]) ?? null,
     consecutiveFailures: (src.consecutiveFailures as number) ?? 0,
     lastError: (src.lastError as string | null) ?? null,
+    lastSuccessAt: (src.lastSuccessAt as string | null) ?? null,
+    cityName: (src.cityName as string | null) ?? null,
+    venueName: (src.venueName as string | null) ?? null,
+    stats: { ...NO_STATS, ...(src.stats as Partial<MonitoredSource["stats"]> | undefined) },
   }
 }
 
