@@ -1,4 +1,4 @@
-import { parseZagrebWallTime } from "../common/zagreb-time";
+import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
 import type { PoliteFetchResult } from "./source-fetch";
 
 /**
@@ -14,10 +14,45 @@ export function formatOf({ body, contentType = "", bytes }: Pick<Fetched, "body"
   if (bytes?.subarray(0, 5).toString("latin1") === "%PDF-" || /^application\/pdf/i.test(contentType)) return "pdf";
   if (/^image\/(?:jpe?g|png|webp|gif)/i.test(contentType)) return "image";
   const start = body.slice(0, 1000).trimStart();
+  const root = afterProlog(body.slice(0, 20_000));
   if (start.startsWith("BEGIN:VCALENDAR")) return "calendar";
-  if (/^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*|<\?[^>]*\?>\s*)*<(?:rss|feed|rdf:RDF)\b/i.test(start)) return "feed";
+  if (/^<(?:rss|feed|rdf:RDF)\b/i.test(root)) return "feed";
   if (start.startsWith("{") && /"events"\s*:\s*\[/.test(body)) { try { return tribeEvents(body).length || /"events"\s*:\s*\[\s*\]/.test(body) ? "events-api" : "html"; } catch { return "html"; } }
   return "html";
+}
+
+/** What follows the declarations and comments a document opens with. */
+function afterProlog(text: string): string {
+  for (let rest = text.trimStart(); ;) {
+    const close = rest.startsWith("<!--") ? "-->" : rest.startsWith("<?") ? "?>" : null;
+    if (!close) return rest;
+    const end = rest.indexOf(close, 2);
+    if (end < 0) return "";
+    rest = rest.slice(end + close.length).trimStart();
+  }
+}
+
+/** The contents of `<name …>…</name>`, one after another. An element left open ends the reading: a search for its end from every start would never finish on a hostile page. */
+function elements(text: string, names: string[]): { inner: string; before: string }[] {
+  const found: { inner: string; before: string }[] = [];
+  const opening = new RegExp(`<(${names.join("|")})(?=[\\s>/])`, "gi");
+  let from = 0;
+  for (let match = opening.exec(text); match; match = opening.exec(text)) {
+    const start = text.indexOf(">", match.index);
+    const end = start < 0 ? -1 : indexOfClosing(text, match[1], start);
+    if (end < 0) break;
+    found.push({ inner: text.slice(start + 1, end), before: text.slice(from, match.index) });
+    from = text.indexOf(">", end) + 1;
+    if (!from) break;
+    opening.lastIndex = from;
+  }
+  found.push({ inner: "", before: text.slice(from) });
+  return found;
+}
+function indexOfClosing(text: string, name: string, from: number): number {
+  const closing = new RegExp(`</${name}\\s*>`, "gi");
+  closing.lastIndex = from;
+  return closing.exec(text)?.index ?? -1;
 }
 
 const escape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -35,10 +70,10 @@ export function feedAsHtml(xml: string): string {
     }
     return "";
   };
-  return [...xml.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(([, , item]) => {
+  return elements(xml, ["item", "entry"]).filter(({ inner }) => inner).map(({ inner: item }) => {
     const link = field(item, "link") || decode(/<link\b[^>]*\bhref=["']([^"']+)["']/i.exec(item)?.[1] ?? "");
-    const text = field(item, "content:encoded", "content", "description", "summary").replace(/<script[\s\S]*?<\/script>/gi, "");
-    return `<article><h2><a href="${escape(link)}">${escape(field(item, "title"))}</a></h2><p>Objavljeno: ${escape(field(item, "pubDate", "published", "updated"))}</p><div>${text}</div></article>`;
+    const text = field(item, "content:encoded", "content", "description", "summary");
+    return `<article><h2><a href="${escape(link)}">${escape(field(item, "title"))}</a></h2><p>Objavljeno: ${escape(field(item, "pubDate", "published", "updated"))}</p><div>${elements(text, ["script"]).map(({ before }) => before).join("")}</div></article>`;
   }).join("\n");
 }
 
@@ -55,21 +90,77 @@ export function calendarAsHtml(ics: string): string {
     else if (line === "END:VEVENT") { const event = calendarEvent(current); if (event) events.push(event); current = null; }
     else if (line.startsWith("END:")) nested -= 1;
     else if (!nested) {
-      const match = /^([A-Z-]+)((?:;[^:"]*(?:"[^"]*")?[^:"]*)*):(.*)$/i.exec(line);
-      if (match) current[match[1].toUpperCase()] ??= { params: match[2], value: match[3] };
+      const field = calendarField(line);
+      if (!field) continue;
+      const held = current[field.name];
+      if (held && field.name === "EXDATE") held.value += `,${field.value}`;
+      else current[field.name] ??= field;
     }
   }
   return structured(events);
 }
 
+/** "NAME;PARAM="a:b":value": the first colon outside quotes ends the name. */
+function calendarField(line: string): { name: string; params: string; value: string } | null {
+  let quoted = false;
+  for (let at = 0; at < line.length; at++) {
+    if (line[at] === '"') quoted = !quoted;
+    else if (line[at] === ":" && !quoted) {
+      const [name, ...params] = line.slice(0, at).split(";");
+      return /^[A-Z-]+$/i.test(name) ? { name: name.toUpperCase(), params: params.join(";"), value: line.slice(at + 1) } : null;
+    }
+  }
+  return null;
+}
+
+const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+const dayNumber = (day: string) => Math.round(Date.parse(`${day}T12:00:00Z`) / 86_400_000 - 0.5);
+const dayOf = (number: number) => new Date(number * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The first day from `today` on that a repeating entry falls on. Reads the
+ * rules calendars write in practice; one it does not know leaves the entry at
+ * its first day rather than at a guessed one. Null once the series is over.
+ */
+export function nextRepeat(first: string, rule: string, skipped: string[], today: string): string | null {
+  const parts = Object.fromEntries(rule.toUpperCase().split(";").map((part) => part.split("=") as [string, string]));
+  if (Object.keys(parts).some((name) => !["FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "WKST"].includes(name))) return first;
+  const every = Math.max(1, Number(parts.INTERVAL) || 1);
+  const until = /^(\d{4})(\d{2})(\d{2})/.exec(parts.UNTIL ?? "")?.slice(1).join("-");
+  const byDay = (parts.BYDAY ?? "").split(",").filter(Boolean).map((value) => ({ nth: parseInt(value, 10) || 0, day: WEEKDAYS.indexOf(value.slice(-2)) }));
+  const byMonthDay = (parts.BYMONTHDAY ?? "").split(",").filter(Boolean).map(Number), byMonth = (parts.BYMONTH ?? "").split(",").filter(Boolean).map(Number);
+  const start = dayNumber(first), [year, month, date] = first.split("-").map(Number), weekday = (start + 3) % 7;
+  let left = Number(parts.COUNT) || Infinity;
+  for (let number = start; number < start + 366 * 30; number++) {
+    const day = dayOf(number);
+    if ((until && day > until) || left <= 0) return null;
+    const [y, m, d] = day.split("-").map(Number), on = (number + 3) % 7, months = (y - year) * 12 + m - month;
+    const lastDate = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const listed = !byDay.length || byDay.some(({ nth, day: wanted }) => wanted === on && (!nth || nth === Math.ceil(d / 7) || nth === -Math.ceil((lastDate - d + 1) / 7)));
+    const dated = byMonthDay.length ? byMonthDay.some((value) => value === d || value === d - lastDate - 1) : null;
+    if (byMonth.length && !byMonth.includes(m)) continue;
+    const falls = parts.FREQ === "DAILY" ? (number - start) % every === 0 && listed && dated !== false
+      : parts.FREQ === "WEEKLY" ? Math.floor((number - start + weekday) / 7) % every === 0 && (byDay.length ? listed : on === weekday)
+      : parts.FREQ === "MONTHLY" ? months % every === 0 && (dated ?? (byDay.length ? listed : d === date))
+      : parts.FREQ === "YEARLY" ? (y - year) % every === 0 && (byMonth.length || m === month) && (dated ?? (byDay.length ? listed : d === date)) : number === start;
+    if (!falls) continue;
+    left -= 1;
+    if (day >= today && !skipped.includes(day)) return day;
+  }
+  return null;
+}
+
 function calendarEvent(fields: Record<string, { value: string; params: string }>): Record<string, unknown> | null {
   const text = (name: string) => (fields[name]?.value ?? "").replace(/\\n/gi, "\n").replace(/\\([,;\\])/g, "$1").trim();
-  if (/^CANCELLED$/i.test(text("STATUS"))) return null;
+  const firstDay = /^(\d{4})(\d{2})(\d{2})/.exec(fields.DTSTART?.value ?? "")?.slice(1).join("-");
+  const skipped = (fields.EXDATE?.value ?? "").split(",").map((value) => value.slice(0, 8).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3"));
+  const repeat = firstDay && fields.RRULE ? nextRepeat(firstDay, fields.RRULE.value, skipped, zagrebDateKey()) : null;
+  const shift = repeat ? dayNumber(repeat) - dayNumber(firstDay!) : 0;
   const time = (name: string, endOfDay = false) => {
     const match = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(fields[name]?.value ?? "");
     if (!match) return undefined;
-    const day = `${match[1]}-${match[2]}-${match[3]}`;
-    if (match[4]) return match[7] ? `${day}T${match[4]}:${match[5]}:00Z` : parseZagrebWallTime(day, `${match[4]}:${match[5]}`) || undefined;
+    const day = dayOf(dayNumber(`${match[1]}-${match[2]}-${match[3]}`) + shift);
+    if (match[4]) return match[7] || /TZID="?(?:Etc\/)?(?:UTC|GMT)"?/i.test(fields[name].params) ? `${day}T${match[4]}:${match[5]}:00Z` : parseZagrebWallTime(day, `${match[4]}:${match[5]}`) || undefined;
     // An all-day end names the day after the last one.
     if (!endOfDay) return day;
     const last = new Date(`${day}T12:00:00Z`);
@@ -80,7 +171,8 @@ function calendarEvent(fields: Record<string, { value: string; params: string }>
   if (!name || !startDate) return null;
   const [venue, ...rest] = place.split(",").map((part) => part.trim()).filter(Boolean);
   return {
-    "@type": "Event", name, startDate, endDate: endDate && endDate !== startDate ? endDate : undefined,
+    // Still handed on: an event we have has to hear that it is off.
+    "@type": "Event", name: /^CANCELLED$/i.test(text("STATUS")) ? `OTKAZANO: ${name}` : name, startDate, endDate: endDate && endDate !== startDate ? endDate : undefined,
     description: [text("DESCRIPTION"), fields.RRULE ? "Događaj se ponavlja; termini se mogu provjeriti na izvoru." : ""].filter(Boolean).join("\n\n"),
     url: text("URL") || undefined, location: venue ? { name: venue, address: rest.join(", ") || undefined } : undefined,
   };
@@ -109,7 +201,7 @@ export function nextPageUrl(format: SourceFormat, body: string, url: string): st
   let next: string | undefined;
   if (format === "events-api") next = (JSON.parse(body) as { next_rest_url?: string }).next_rest_url;
   else if (format === "html") {
-    const tags = (body.match(/<(?:a|link)\b[^>]*>/gi) ?? []).filter((tag) => /\bhref=/i.test(tag));
+    const tags = (body.match(/<(?:a|link)\b[^<>]*>/gi) ?? []).filter((tag) => /\bhref=/i.test(tag));
     const tag = tags.find((item) => /\brel=["'][^"']*\bnext\b/i.test(item)) ?? tags.find((item) => /\bclass=["'](?:[^"']*[\s_-])?next(?:[\s_-][^"']*)?["']/i.test(item) && !/slid|swiper|carousel|arrow-next/i.test(item));
     next = tag && decode(/\bhref=["']([^"'#]+)/i.exec(tag)?.[1] ?? "");
   }
@@ -125,7 +217,7 @@ const PROGRAMME = /program|raspored|repertoar|kalendar|najav|manifestacij|do[gđ
 /** Programmes a page offers as PDF, the ones about another year left out. */
 export function programmePdfs(html: string, url: string, year: number): string[] {
   const found: string[] = [];
-  for (const [, href, label] of html.matchAll(/<a\b[^>]*\bhref=["']([^"']+?\.pdf(?:\?[^"']*)?)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+  for (const [, href, label] of html.matchAll(/<a\b[^<>]*?\bhref=["']([^"'<>]{1,2000}?\.pdf(?:\?[^"'<>]*)?)["'][^<>]*>([\s\S]{0,500}?)<\/a>/gi)) {
     let target: URL;
     try { target = new URL(decode(href.trim()), url); } catch { continue; }
     const name = `${decodeURIComponentSafe(target.pathname.split("/").pop() ?? "")} ${label.replace(/<[^>]+>/g, " ")}`;

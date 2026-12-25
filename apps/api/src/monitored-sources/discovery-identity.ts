@@ -22,10 +22,12 @@ import { normalizeUrl } from "./url-normalize";
  *  - **The date is part of the key.** A weekly programme lists the same title
  *    on four nights, and those are four events. Two candidates only share an
  *    identity when they share a term.
- *  - **No date or no title means no identity.** 710 of those production
- *    candidates had no `startsAt` and 84 no title. Guessing an identity for
- *    them would merge events that merely read alike, so they are queued every
- *    time instead. Over-queueing costs a click; a wrong merge loses an event.
+ *  - **No title means no identity, and no date means a weak one.** 710 of
+ *    those production candidates had no `startsAt` and 84 no title. The
+ *    untitled are queued every time. An undated one is dated from its own page
+ *    where that is possible (`stampDated`); what stays undated is remembered by
+ *    title and town only for a while, so an open card is not repeated and next
+ *    month's edition is not hidden by this month's.
  */
 
 export type IdentifiableCandidate = {
@@ -56,6 +58,8 @@ export function discoveryScope(sourceUrl: string): string {
 }
 
 const squash = (value: string | undefined | null) => normalizeDuplicateText(value ?? "").replace(/\s+/g, " ").trim();
+/** "OTKAZANO: Koncert" is news about "Koncert", not another event. */
+const nameOf = (title: string | undefined | null) => { const whole = squash(title); return whole.replace(/^(?:otkazan[aeio]?|odgoden[aeio]?) | (?:otkazan[aeio]?|odgoden[aeio]?)$/g, "") || whole; };
 
 /**
  * Title reduced to a comparable form, stored alongside the identity.
@@ -67,7 +71,7 @@ const squash = (value: string | undefined | null) => normalizeDuplicateText(valu
  * date. Empty for a titleless candidate, which is then never matched.
  */
 export function discoveryTitleKey(title: string | undefined | null): string {
-  return squash(title);
+  return nameOf(title);
 }
 
 /** The candidate's first term, as an instant, or null when it has none. */
@@ -121,7 +125,8 @@ export function termKey(candidate: IdentifiableCandidate): string {
  * URL itself is not a detail page and must not key anything.
  */
 function ownDetailUrl(candidate: IdentifiableCandidate, listingUrl: string): string | null {
-  if (!candidate.sourceUrl) return null;
+  // A programme or a poster is one file for many events, never one event's page.
+  if (!candidate.sourceUrl || /\.(?:pdf|jpe?g|png|webp|gif)(?:[?#]|$)/i.test(candidate.sourceUrl)) return null;
   const normalized = normalizeUrl(candidate.sourceUrl, listingUrl);
   if (!normalized) return null;
   // Both sides go through normalizeUrl: comparing a normalized candidate URL
@@ -159,7 +164,7 @@ export function discoveryIdentityKey(
   // network; `stampCandidates` is what guarantees that, by running first.
   if (detailUrl) return `${scope}|url|${detailUrl}|${term}`;
 
-  const title = squash(candidate.title);
+  const title = nameOf(candidate.title);
   if (!title) return null;
   if (!term) return null;
 
@@ -226,21 +231,42 @@ export type IdentityStamp = { _discoveryKey?: string; _discoveryHash: string };
  * Stamping here makes those stages free to improve a card without being able
  * to change what event it is, or whether it counts as changed.
  */
+const UNDATED = "|undated|";
+export const isUndatedKey = (key: string | null | undefined) => Boolean(key?.includes(UNDATED));
 const undatedKey = (candidate: IdentifiableCandidate, scope: string) => {
-  const title = squash(candidate.title);
-  return title ? `${scope}|undated|${title}|${squash(candidate.city)}` : undefined;
+  const title = nameOf(candidate.title);
+  return title ? `${scope}${UNDATED}${title}|${squash(candidate.city)}` : undefined;
 };
 export function stampCandidates<T extends IdentifiableCandidate>(
   candidates: T[],
   listingUrl: string,
   scope = discoveryScope(listingUrl),
 ): (T & IdentityStamp)[] {
-  return candidates.map((candidate) => ({
-    ...candidate,
-    _discoveryKey: discoveryIdentityKey(candidate, listingUrl, scope) ?? undatedKey(candidate, scope),
-    _discoveryHash: discoveryContentHash(candidate),
-  }));
+  // One address given to several events is the list they stand in, not the page of any of them.
+  const titles = new Map<string, Set<string>>();
+  for (const { sourceUrl, title } of candidates) if (sourceUrl) titles.set(sourceUrl, (titles.get(sourceUrl) ?? new Set()).add(nameOf(title)));
+  return candidates.map((candidate) => {
+    const known = (titles.get(candidate.sourceUrl ?? "")?.size ?? 0) > 1 ? { ...candidate, sourceUrl: undefined } : candidate;
+    return {
+      ...candidate,
+      _discoveryKey: discoveryIdentityKey(known, listingUrl, scope) ?? undatedKey(candidate, scope),
+      _discoveryHash: discoveryContentHash(candidate),
+    };
+  });
 }
+
+/**
+ * A listing that gives no date says too little to remember an event by: next
+ * month's "Pub kviz" reads the same as this month's. Such a candidate is
+ * looked up on its own page every time, and gets its identity from the date
+ * found there, together with what the listing itself said.
+ */
+export function stampDated<T extends IdentifiableCandidate & Partial<IdentityStamp>>(extracted: T, dated: T, listingUrl: string, scope = discoveryScope(listingUrl)): T {
+  const facts = { ...extracted, startsAt: dated.startsAt, endsAt: dated.endsAt, isAllDay: dated.isAllDay, occurrences: dated.occurrences, sourceUrl: undefined };
+  const key = discoveryIdentityKey(facts, listingUrl, scope);
+  return key ? { ...dated, _discoveryKey: key, _discoveryHash: discoveryContentHash(facts) } : dated;
+}
+
 
 /** What is already on record for one identity key. */
 export type DiscoveryRecord = {

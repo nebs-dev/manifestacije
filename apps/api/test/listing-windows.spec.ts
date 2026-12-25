@@ -172,3 +172,20 @@ describe("selectListingWindows on the real audit pages", () => {
     expect(selection.windows[0].upcoming).toBeGreaterThan(0);
   });
 });
+
+describe("days named without a year", () => {
+  const long = (line: string) => `${line} ${"Program i opis događanja. ".repeat(900)}`;
+  const now = new Date("2026-12-25T10:00:00Z");
+  it("chooses a part that announces the coming weeks, and not an archive", () => {
+    const text = [long("Zima u gradu"), long("Koncert 16. siječnja u 19 h"), long("Arhiva: 16. siječnja, održano 16.01.2025."), long("Sajam 6.2. na trgu")].join("\n\n");
+    const { windows, beyond, reason } = selectListingWindows({ text, now, maxWindows: 5 });
+    expect(reason).toBe("selected");
+    expect(windows.map((window) => /Koncert|Arhiva|Sajam/.exec(window.text)?.[0])).toEqual(["Koncert", "Sajam"]);
+    expect(beyond).toBe(0);
+  });
+  it("counts what it leaves out", () => {
+    const text = Array.from({ length: 5 }, (_, n) => long(`Koncert ${n + 5}.01.2027.`)).join("\n\n");
+    expect(selectListingWindows({ text, now, maxWindows: 2 })).toMatchObject({ beyond: 3, reason: "selected" });
+    expect(selectListingWindows({ text: [long("Dvorana"), long("Kontakt")].join("\n\n"), now })).toMatchObject({ beyond: 1, reason: "no-dates" });
+  });
+});

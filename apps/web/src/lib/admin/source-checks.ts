@@ -1,6 +1,6 @@
 import type { MonitoredSource, MonitoredSourceRun, MonitoredSourceStats } from "@/lib/admin/types"
 
-export const NO_STATS: MonitoredSourceStats = { checks: 0, failed: 0, found: 0, matched: 0, duplicates: 0, costUsd: 0, postponed: 0, accepted: 0, rejected: 0, waiting: 0 }
+export const NO_STATS: MonitoredSourceStats = { checks: 0, failed: 0, found: 0, matched: 0, duplicates: 0, costUsd: 0, postponed: 0, last: null, accepted: 0, rejected: 0, waiting: 0 }
 
 /** Model cost of a source; cents matter here, so small amounts are not rounded away. */
 export function formatCost(usd: number): string {
@@ -27,6 +27,16 @@ export function usefulness(source: Pick<MonitoredSource, "stats" | "lastCheckedA
 
 const part = (count: number | undefined, text: string) => (count ? `${count} ${text}` : "")
 
+/** What a check could not finish, and what happens with it. */
+export function leftUndone(result?: Pick<NonNullable<MonitoredSourceRun["result"]>, "outcome" | "partial" | "toRetry"> | null): string[] {
+  if (!result) return []
+  return [
+    result.partial ? "Dio popisa nije pročitan; provjerite izvor." : "",
+    result.outcome === "postponed" ? "Ostatak se čita u sljedećim provjerama." : "",
+    result.toRetry ? "Neke stranice nisu odgovorile; pokušat će se ponovno." : "",
+  ].filter(Boolean)
+}
+
 /** One line on what a check did, in the words an editor uses. */
 export function runSummary(run: MonitoredSourceRun): string {
   if (run.status === "FAILED") return run.error ?? "Nepoznata greška"
@@ -39,9 +49,6 @@ export function runSummary(run: MonitoredSourceRun): string {
     ? [part(counts.new, "za pregled"), part(counts.existing, "već objavljeno ili uneseno"), part(counts.updated, "s dopunom"), part(counts.duplicates, "iz drugog izvora"),
         part(counts.known, "već poznato"), part(counts.expired, "prošlo"), part(counts.irrelevant, "izvan teme"), part(counts.failures, "nepročitano")].filter(Boolean).join(", ") || "Nema događaja"
     : `${result.itemsFound ?? 0} stavki, ${result.itemsNew ?? 0} novih, ${result.candidatesCreated ?? 0} kandidata kreirano`
-  const notes = [
-    result.partial ? "Pročitan je samo početak popisa." : "",
-    result.outcome === "postponed" ? "Ostatak je odgođen zbog dnevnog ograničenja AI obrade." : "",
-  ].filter(Boolean)
+  const notes = leftUndone(result)
   return [`${found}${notes.length ? "." : ""}`, ...notes].join(" ")
 }

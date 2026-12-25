@@ -8,13 +8,13 @@ const DEFAULT_GAP_MS = 1_000;
 
 /** One site gets one request at a time, a second apart or as far apart as it asks. */
 const turns = new Map<string, Promise<void>>();
-async function waitForTurn(host: string, crawlDelayMs: number): Promise<void> {
+async function inTurn<T>(host: string, crawlDelayMs: number, request: () => Promise<T>): Promise<T> {
   const gap = Math.max(Number(process.env.POLITE_FETCH_GAP_MS ?? DEFAULT_GAP_MS), crawlDelayMs);
-  const before = turns.get(host) ?? Promise.resolve();
-  const mine = before.then(() => new Promise<void>((resolve) => { setTimeout(resolve, gap).unref?.(); }));
+  const result = (turns.get(host) ?? Promise.resolve()).then(request);
+  const mine = result.then(() => undefined, () => undefined).then(() => new Promise<void>((resolve) => { setTimeout(resolve, gap).unref?.(); }));
   turns.set(host, mine);
   void mine.then(() => { if (turns.get(host) === mine) turns.delete(host); });
-  await before;
+  return result;
 }
 
 /** Older Croatian sites still answer in windows-1250; read as UTF-8 they lose every č and ž. */
@@ -28,7 +28,10 @@ export function decodeText(bytes: Buffer, contentType: string): string {
 export type PoliteFetchResult =
   | { outcome: "not-modified"; httpStatus: 304 }
   | { outcome: "ok"; httpStatus: number; body: string; etag: string | null; lastModified: string | null; finalUrl: string; contentType?: string; bytes?: Buffer }
-  | { outcome: "error"; error: string; httpStatus?: number };
+  | { outcome: "error"; error: string; httpStatus?: number; forbidden?: true };
+
+/** A site that was down or busy is worth asking again; a page that is gone, or not for us, is not. */
+export const mayRecover = (result: PoliteFetchResult) => result.outcome === "error" && !result.forbidden && (result.httpStatus === undefined || result.httpStatus === 429 || result.httpStatus >= 500);
 
 // Same fetch shape AdminService.parseUrl/.reparseSource already use (bot UA,
 // 12s timeout), extended for unattended polling: conditional GET (skip parse
@@ -51,13 +54,17 @@ export async function politeFetch(
 
   let robots: Awaited<ReturnType<typeof robotsFor>>;
   try { robots = await robotsFor(url, USER_AGENT); } catch (err) { return { outcome: "error", error: err instanceof Error ? err.message : String(err) }; }
-  if (!robots.allowed) return { outcome: "error", error: robots.reason! };
-  await waitForTurn(new URL(url).host, robots.crawlDelayMs);
+  if (!robots.allowed) return { outcome: "error", error: robots.reason!, ...(robots.unread ? {} : { forbidden: true as const }) };
 
   let response: Response;
   let finalUrl: string;
   try {
-    ({ response, url: finalUrl } = await safeFetchFollowingRedirects(url, { headers, timeoutMs: TIMEOUT_MS, maxBytes: MAX_BYTES }));
+    ({ response, url: finalUrl } = await inTurn(new URL(url).host, robots.crawlDelayMs, () => safeFetchFollowingRedirects(url, { headers, timeoutMs: TIMEOUT_MS, maxBytes: MAX_BYTES })));
+    // Sent on to another site: its own rules decide whether what came back is used.
+    if (new URL(finalUrl).origin !== new URL(url).origin) {
+      const there = await robotsFor(finalUrl, USER_AGENT);
+      if (!there.allowed) return { outcome: "error", error: there.reason!, ...(there.unread ? {} : { forbidden: true as const }) };
+    }
   } catch (err) {
     if (err instanceof ResponseTooLargeError) return { outcome: "error", error: err.message, httpStatus: err.status };
     return { outcome: "error", error: err instanceof Error ? err.message : String(err) };

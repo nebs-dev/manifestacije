@@ -99,6 +99,8 @@ export function adaptEventSourceCandidates(src: BE): ParsedCandidate[] {
     _enriched: c._enriched === true,
     _proposal: c._proposal && typeof c._proposal === "object" ? c._proposal as ParsedCandidate["_proposal"] : undefined,
     _fromSupplement: c._fromSupplement === true,
+    _fromSource: Array.isArray(c._fromSource) ? c._fromSource as ParsedCandidate["_fromSource"] : undefined,
+    _alsoAt: Array.isArray(c._alsoAt) ? (c._alsoAt as string[]).filter((url) => /^https?:\/\//i.test(url)) : undefined,
   }))
 }
 

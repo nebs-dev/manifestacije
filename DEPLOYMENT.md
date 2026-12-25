@@ -52,6 +52,11 @@ event/partner writes to bust the ISR cache immediately. Without it set on
 both services (same value), admin changes silently sit stale until the
 tag's cache TTL expires (up to 1 hour).
 
+Optional, for automated event discovery (`docs/source-discovery.md`):
+`DISCOVERY_AI_DAILY_USD` (default 0.5; 0 switches the model off for sources),
+`DISCOVERY_AI_CHECK_USD` (default 0.25) and `POLITE_FETCH_GAP_MS` (default
+1000). The defaults apply when they are unset.
+
 ## Railway Postgres And API
 
 1. Create Railway project.

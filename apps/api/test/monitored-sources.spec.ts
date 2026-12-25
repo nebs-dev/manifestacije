@@ -4,7 +4,10 @@ import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { AdminService } from "../src/admin/admin.service";
 import { DuplicatesService } from "../src/duplicates/duplicates.service";
 import { MonitoredSourcesService } from "../src/monitored-sources/monitored-sources.service";
+import { politeFetch } from "../src/monitored-sources/source-fetch";
 import { normalizeUrl } from "../src/monitored-sources/url-normalize";
+
+jest.mock("../src/monitored-sources/source-fetch", () => ({ ...jest.requireActual("../src/monitored-sources/source-fetch"), politeFetch: jest.fn(async () => ({ outcome: "error", error: "no network in this test" })) }));
 
 // Every case below is a regression from a real Croatian source that shipped
 // broken data. None of them touch the network.
@@ -434,9 +437,11 @@ describe("listing re-check deduplication", () => {
       }
     };
 
-    return {
+    const transaction = { $queryRaw: async () => [], $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(fake.prisma) };
+    const fake = {
       state: { discoveredEvents, eventSources },
       prisma: {
+        ...transaction,
         // Published event 42, as an editor approved the first candidate.
         event: { findMany: async () => [], findUnique: async () => ({ startsAt: new Date(candidateFor(1).startsAt), priceText: "10 €", isFree: false, address: "Trg slobode 1", venue: { name: "Dom kulture", address: null }, occurrences: [] }) },
         city: { findMany: async () => [] },
@@ -444,11 +449,16 @@ describe("listing re-check deduplication", () => {
           upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(1) }),
           updateMany: async () => ({ count: 0 }),
           findUnique: async () => null,
+          findMany: async () => [],
+          deleteMany: async () => ({ count: 0 }),
         },
         discoveredEvent: {
+          update: async ({ where, data }: { where: { identityKey: string }; data: Record<string, unknown> }) => bump(discoveredEvents.get(where.identityKey)!, data),
           // Two shapes are asked for: the identity lookup, and the
           // same-title-already-published lookup that spots a moved date.
           findMany: async ({ where }: { where: { identityKey?: { in: string[] }; titleKey?: { in: string[] }; sourceScope?: string; importedEventId?: unknown } }) => {
+            // Cards waiting from other sources: none here.
+            if (where.identityKey && !where.identityKey.in) return [];
             if (where.identityKey) return where.identityKey.in.map((key) => discoveredEvents.get(key)).filter(Boolean);
             const titles = new Set(where.titleKey?.in ?? []);
             return [...discoveredEvents.values()].filter(
@@ -473,6 +483,8 @@ describe("listing re-check deduplication", () => {
           },
         },
         eventSource: {
+          findUnique: async ({ where }: { where: { id: number } }) => eventSources.find((row) => row.id === where.id) ?? null,
+          update: async ({ where, data }: { where: { id: number }; data: Record<string, unknown> }) => Object.assign(eventSources.find((row) => row.id === where.id)!, data),
           create: async ({ data }: { data: Record<string, unknown> }) => {
             const row = { id: nextSourceId++, parsedJson: data.parsedJson };
             eventSources.push(row);
@@ -483,6 +495,7 @@ describe("listing re-check deduplication", () => {
         },
       },
     };
+    return fake;
   }
 
   /** A parser that returns a fixed listing and never calls a model. */
@@ -531,12 +544,12 @@ describe("listing re-check deduplication", () => {
     const recording = {
       ...parser,
       extractEventSubLinks: () => ["/a", "/b", "/c"].map((path) => new URL(path, LISTING).href),
-      crawlListingSubPages: async () => ({ subTexts: ["Koncert 20.12. u 19h"], totalFound: 3, fetched: 3 }),
       parseBatchWithLlm: async (input: { telemetry: { operation?: string } }) => { telemetry.push(input.telemetry); return parser.parseBatchWithLlm(); },
       parseListingWithLlm: async (input: { telemetry: { operation?: string } }) => { telemetry.push(input.telemetry); return parser.parseListingWithLlm(); },
     };
     const service = new MonitoredSourcesService(fakePrisma().prisma as never, recording as never, new DuplicatesService(null as never));
 
+    (politeFetch as jest.Mock).mockResolvedValue({ outcome: "ok", httpStatus: 200, body: "<p>Koncert 20.12. u 19h</p>", etag: null, lastModified: null, finalUrl: LISTING });
     await check(service, "<html>program</html>");
 
     expect(telemetry.map((call) => call.operation)).toEqual(["monitored_source.listing", "monitored_source.subpages"]);

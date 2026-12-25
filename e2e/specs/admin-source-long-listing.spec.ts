@@ -96,8 +96,10 @@ test("@critical a listing page past one model call still reaches the editor, onc
   expect(first.listing!.windowsTotal).toBeGreaterThan(1);
   expect(first.listing!.windowsParsed).toBeGreaterThan(1);
   // Bounded: a longer page must not buy an unbounded number of calls.
-  // Six windows is what a source check allows (MAX_LISTING_WINDOWS).
-  expect(first.listing!.windowsParsed).toBeLessThanOrEqual(6);
+  // Each of these windows announces something, and every one of them is read:
+  // the money per check is the limit (ai-budget.ts), past MAX_LISTING_WINDOWS
+  // the check says "partial".
+  expect(first.listing!.windowsParsed).toBeLessThanOrEqual(24);
   expect(first.listing!.charsRecovered).toBeGreaterThan(0);
 
   // One model call per window read, and no more.

@@ -1,4 +1,4 @@
-import { calendarAsHtml, eventsApiAsHtml, feedAsHtml, formatOf, nextPageUrl, programmePdfs } from "../src/monitored-sources/source-formats";
+import { calendarAsHtml, eventsApiAsHtml, feedAsHtml, formatOf, nextPageUrl, nextRepeat, programmePdfs } from "../src/monitored-sources/source-formats";
 import { detailFacts } from "../src/monitored-sources/detail-page";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 
@@ -32,8 +32,36 @@ describe("a calendar feed", () => {
     expect(days.isAllDay).toBe(true);
     expect(calendarAsHtml(ics("SUMMARY:Sajam\r\nDTSTART;VALUE=DATE:20270108\r\nDTEND;VALUE=DATE:20270111"))).toContain('"endDate":"2027-01-10"');
   });
-  it("leaves out what was cancelled", () => { expect(calendarAsHtml(ics("SUMMARY:A\r\nSTATUS:CANCELLED\r\nDTSTART:20270108T190000Z"))).toContain("[]"); });
+  it("says that an entry was cancelled, so an event we have can be corrected", () => {
+    expect(read(calendarAsHtml(ics("SUMMARY:A\r\nSTATUS:CANCELLED\r\nDTSTART:20270108T190000Z")))[0].title).toBe("OTKAZANO: A");
+  });
+  it("offers the next term of a series that began long ago, and keeps its length", () => {
+    const [event] = read(calendarAsHtml(ics("SUMMARY:Pub kviz\r\nDTSTART;TZID=Europe/Zagreb:20240104T200000\r\nDTEND;TZID=Europe/Zagreb:20240104T220000\r\nRRULE:FREQ=WEEKLY")));
+    expect(Date.parse(event.startsAt)).toBeGreaterThan(Date.now() - 86_400_000);
+    expect(Date.parse(event.startsAt)).toBeLessThan(Date.now() + 8 * 86_400_000);
+    expect(Date.parse(event.endsAt) - Date.parse(event.startsAt)).toBe(2 * 3_600_000);
+  });
+  it.each([
+    ["every other Friday", "2026-12-04", "FREQ=WEEKLY;INTERVAL=2", [], "2026-12-20", "2027-01-01"],
+    ["Tuesdays and Thursdays", "2026-12-01", "FREQ=WEEKLY;BYDAY=TU,TH", [], "2026-12-23", "2026-12-24"],
+    ["with a day left out", "2026-12-04", "FREQ=WEEKLY", ["2026-12-25"], "2026-12-20", "2027-01-01"],
+    ["the last Friday of a month", "2026-01-30", "FREQ=MONTHLY;BYDAY=-1FR", [], "2026-12-26", "2027-01-29"],
+    ["the second Saturday", "2026-01-10", "FREQ=MONTHLY;BYDAY=2SA", [], "2026-12-20", "2027-01-09"],
+    ["once a year", "2020-02-06", "FREQ=YEARLY", [], "2026-12-20", "2027-02-06"],
+    ["until a day now past", "2026-01-02", "FREQ=WEEKLY;UNTIL=20260601T000000Z", [], "2026-12-20", null],
+    ["a number of times, all over", "2026-12-01", "FREQ=DAILY;COUNT=3", [], "2026-12-20", null],
+    ["by a rule not read here", "2026-12-01", "FREQ=MONTHLY;BYSETPOS=1;BYDAY=MO", [], "2026-12-20", "2026-12-01"],
+  ])("a series %s", (_name, first, rule, skipped, today, next) => { expect(nextRepeat(first, rule, skipped, today)).toBe(next); });
 });
+
+describe("a page made to keep the server busy", () => {
+  const within = (work: () => unknown) => { const from = Date.now(); work(); expect(Date.now() - from).toBeLessThan(500); };
+  it("opens with a hundred comments", () => within(() => expect(formatOf(page(`${"<!---->".repeat(130)}<html>`))).toBe("html")));
+  it("is a calendar line of parameters without an end", () => within(() => calendarAsHtml(ics2(`X${";a".repeat(20_000)}`))));
+  it("is a feed of items never closed", () => within(() => feedAsHtml(`<rss>${"<item><title>a".repeat(100_000)}</rss>`)));
+  it("is a million links never closed", () => within(() => { nextPageUrl("html", "<a href='x' ".repeat(100_000), "https://tz.example/"); programmePdfs("<a href='program.pdf'>".repeat(20_000), "https://tz.example/", 2027); }));
+});
+const ics2 = (line: string) => `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n${line}\r\nEND:VEVENT\r\nEND:VCALENDAR`;
 
 it("reads the public events API of a WordPress calendar", () => {
   const body = JSON.stringify({ events: [{ title: "Maškare", description: "<p>Povorka</p>", url: "https://tz.example/maskare", start_date: "2027-02-06 14:00:00", end_date: "2027-02-06 18:00:00", all_day: false, venue: { venue: "Korzo", address: "Korzo 1", city: "Đakovo" }, image: { url: "https://tz.example/m.jpg" }, cost: "" }], next_rest_url: "https://tz.example/wp-json/tribe/events/v1/events?page=2" });

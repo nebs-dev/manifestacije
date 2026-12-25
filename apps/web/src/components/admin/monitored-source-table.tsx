@@ -12,7 +12,7 @@ import { StatusBadge } from "@/components/admin/status-badge"
 import { EmptyState, DeleteButton } from "@/components/admin/states"
 import { formatRelative } from "@/lib/admin/format"
 import { authedFetch } from "@/lib/admin/api"
-import { formatCost, usefulness } from "@/lib/admin/source-checks"
+import { formatCost, leftUndone, usefulness } from "@/lib/admin/source-checks"
 import type { MonitoredSource } from "@/lib/admin/types"
 
 function hostname(url: string): string {
@@ -117,6 +117,7 @@ export function MonitoredSourceTable({ sources, onChange }: { sources: Monitored
                     Neuspjelih zaredom: {s.consecutiveFailures}{s.lastError ? ` — ${s.lastError}` : ""}
                   </span>
                 )}
+                {leftUndone(s.stats.last).map((note) => <span key={note} className="mt-1 block max-w-[220px] text-xs text-muted-foreground">{note}</span>)}
               </TableCell>
               <TableCell className="text-right tabular-nums">{s.stats.found}</TableCell>
               <TableCell className="text-right tabular-nums">{s.stats.matched}</TableCell>

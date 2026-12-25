@@ -62,3 +62,10 @@ it("reads an old site's windows-1250 text", () => {
   expect(decodeText(bytes, "text/html; charset=windows-1250")).toBe("Šetnja č");
   expect(decodeText(Buffer.from("Šetnja č"), "text/html")).toBe("Šetnja č");
 });
+
+it("a robots.txt rule of many asterisks is matched at once", () => {
+  const from = Date.now();
+  expect(robotsAllow(parseRobots("User-agent: *\nDisallow: /*a*a*a*a*a*a*a*b"), `https://tz.example/${"a".repeat(2000)}`)).toBe(true);
+  expect(robotsAllow(parseRobots("User-agent: *\nDisallow: /*kalendar*2020$"), "https://tz.example/hr/kalendar/godina-2020")).toBe(false);
+  expect(Date.now() - from).toBeLessThan(500);
+});

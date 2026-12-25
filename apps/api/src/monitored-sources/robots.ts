@@ -42,14 +42,27 @@ export function parseRobots(text: string, robot = ROBOT_NAME): Rules {
   return { rules: chosen.flatMap((group) => group.rules), crawlDelayMs: Math.max(0, ...chosen.map((group) => group.crawlDelayMs)) };
 }
 
+/** Matched piece by piece: as a regular expression, a line of many asterisks could keep the server busy for minutes. */
+function matches(rule: string, path: string): boolean {
+  const toTheEnd = rule.endsWith("$");
+  const [head, ...rest] = (toTheEnd ? rule.slice(0, -1) : rule).split("*");
+  if (!path.startsWith(head)) return false;
+  let at = head.length;
+  const last = toTheEnd ? rest.pop() : undefined;
+  for (const part of rest) {
+    const found = path.indexOf(part, at);
+    if (found < 0) return false;
+    at = found + part.length;
+  }
+  return !toTheEnd || (last === undefined ? at === path.length : path.length - last.length >= at && path.endsWith(last));
+}
+
 export function robotsAllow({ rules }: Rules, url: string): boolean {
   const { pathname, search } = new URL(url);
   const path = pathname + search;
   let best = { length: -1, allow: true };
   for (const rule of rules) {
-    const end = rule.path.endsWith("$");
-    const pattern = (end ? rule.path.slice(0, -1) : rule.path).split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
-    if (!new RegExp(`^${pattern}${end ? "$" : ""}`).test(path)) continue;
+    if (!matches(rule.path, path)) continue;
     if (rule.path.length > best.length || (rule.path.length === best.length && rule.allow)) best = { length: rule.path.length, allow: rule.allow };
   }
   return best.allow;
@@ -69,9 +82,9 @@ async function read(origin: string, userAgent: string): Promise<Rules | null> {
 }
 
 /** Whether this page may be read, and how long to wait between two pages of its site. */
-export async function robotsFor(url: string, userAgent: string): Promise<{ allowed: boolean; reason?: string; crawlDelayMs: number }> {
+export async function robotsFor(url: string, userAgent: string): Promise<{ allowed: boolean; reason?: string; unread?: true; crawlDelayMs: number }> {
   const rules = await read(new URL(url).origin, userAgent);
-  if (!rules) return { allowed: false, reason: "robots.txt nije moguće pročitati", crawlDelayMs: 0 };
+  if (!rules) return { allowed: false, reason: "robots.txt nije moguće pročitati", unread: true, crawlDelayMs: 0 };
   return robotsAllow(rules, url) ? { allowed: true, crawlDelayMs: rules.crawlDelayMs } : { allowed: false, reason: "robots.txt ne dopušta čitanje ove stranice", crawlDelayMs: 0 };
 }
 

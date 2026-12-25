@@ -18,9 +18,20 @@ import type { DocumentBlockParam, ImageBlockParam, TextBlockParam } from "@anthr
 const UNREADABLE_AI_OUTPUT = "AI nije vratio čitljiv rezultat. Pokušajte ponovno ili unesite događaj ručno.";
 
 /** What one listing read cost and recovered, for the run log. */
+/**
+ * Who pays for reading a window, and whether now: the caller answers from what
+ * it has stored, or lets the model be asked, or puts the window off (null).
+ */
+export type WindowReader = (text: string, ask: () => Promise<ParsedEventCandidate[]>) => Promise<ParsedEventCandidate[] | null>;
+
+/** On every candidate of a reply that was cut short: what is missing cannot be seen from any one of them. */
+export const CUT_OFF_REPLY = "AI odgovor je prekinut prije kraja (predug izvor); neki događaji ili polja možda nedostaju. Provjerite izvor.";
+
 export type ListingParseStats = {
   windowsTotal: number;
   windowsParsed: number;
+  /** Windows that announce something and were not even chosen. */
+  beyond: number;
   charsRead: number;
   charsRecovered: number;
   reason: WindowSelection["reason"];
@@ -573,8 +584,7 @@ export class AiEventParserService {
     };
   }
 
-  /** `fetchPage` lets an unattended caller read the pages by its own rules. */
-  async crawlListingSubPages(html: string, baseUrl: string, fetchPage?: (url: string) => Promise<string>): Promise<{
+  async crawlListingSubPages(html: string, baseUrl: string): Promise<{
     subTexts: string[];
     totalFound: number;
     fetched: number;
@@ -586,7 +596,6 @@ export class AiEventParserService {
     const toFetch = links.slice(0, MAX);
     const results = await Promise.allSettled(
       toFetch.map(async (url) => {
-        if (fetchPage) return this.htmlToText(await fetchPage(url)).slice(0, 2000);
         // The sub-links come out of a page the submitter controls, so each of
         // them is as untrusted as the URL they sent. Their text is stored in
         // rawText, which GET /api/organizer/sources returns to them verbatim.
@@ -1087,7 +1096,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     // Said on every candidate, because the editor reviews them one by one and
     // a missing event is invisible from any single one of them.
     const replyWarning = cutOff
-      ? "AI odgovor je prekinut prije kraja (predug izvor); neki događaji ili polja možda nedostaju. Provjerite izvor."
+      ? CUT_OFF_REPLY
       : salvagedBrokenReply
         ? "Dio AI odgovora nije bio čitljiv; provjerite jesu li preuzeti svi događaji iz izvora."
         : "";
@@ -1130,6 +1139,7 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     maxWindows?: number;
     now?: Date;
     telemetry?: AiTelemetry;
+    read?: WindowReader;
   }): Promise<{ result: ParsedSourceResult; stats: ListingParseStats }> {
     const text = this.textForFingerprint(input.rawHtml);
     const selection = selectListingWindows({
@@ -1139,14 +1149,18 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     });
 
     const groups: ParsedEventCandidate[][] = [];
+    const read = input.read ?? ((_text, ask) => ask());
+    const taken: typeof selection.windows = [];
     for (const window of selection.windows) {
-      const parsed = await this.parseBatchWithLlm({
+      const candidates = await read(window.text, async () => (await this.parseBatchWithLlm({
         preparedText: window.text,
         rawHtml: input.rawHtml,
         sourceUrl: input.sourceUrl,
         telemetry: input.telemetry,
-      });
-      groups.push(parsed.candidates);
+      })).candidates);
+      if (!candidates) continue;
+      taken.push(window);
+      groups.push(candidates);
     }
 
     const { candidates, merged } = this.mergeWindowCandidates(groups, input.sourceUrl);
@@ -1158,8 +1172,9 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       },
       stats: {
         windowsTotal: selection.total,
-        windowsParsed: selection.windows.length,
-        charsRead: selection.windows.reduce((sum, w) => sum + w.text.length, 0),
+        windowsParsed: taken.length,
+        beyond: selection.beyond,
+        charsRead: taken.reduce((sum, w) => sum + w.text.length, 0),
         charsRecovered: selection.recovered,
         reason: selection.reason,
         mergedDuplicates: merged,
@@ -1187,14 +1202,15 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
    * bounds the number of windows and refuses what does not fit; nothing here
    * shortens the text.
    */
-  async parseTextWindowsWithLlm(input: { windows: string[]; supplementText?: string; contextHint?: string; telemetry?: AiTelemetry }): Promise<ParsedSourceResult> {
-    if (input.windows.length === 1) {
+  async parseTextWindowsWithLlm(input: { windows: string[]; supplementText?: string; contextHint?: string; telemetry?: AiTelemetry; read?: WindowReader }): Promise<ParsedSourceResult> {
+    if (input.windows.length === 1 && !input.read) {
       return this.parseBatchWithLlm({ preparedText: input.windows[0], supplementText: input.supplementText, contextHint: input.contextHint, telemetry: input.telemetry });
     }
     const groups: ParsedEventCandidate[][] = [];
+    const read = input.read ?? ((_text, ask) => ask());
     for (const window of input.windows) {
-      const parsed = await this.parseBatchWithLlm({ preparedText: window, supplementText: input.supplementText, contextHint: input.contextHint, telemetry: input.telemetry });
-      groups.push(parsed.candidates);
+      const candidates = await read(window, async () => (await this.parseBatchWithLlm({ preparedText: window, supplementText: input.supplementText, contextHint: input.contextHint, telemetry: input.telemetry })).candidates);
+      if (candidates) groups.push(candidates);
     }
     const { candidates } = this.mergeWindowCandidates(groups, "");
     return { sourceUrl: "", sourceType: candidates.length > 1 ? "batch" : "single", candidates };

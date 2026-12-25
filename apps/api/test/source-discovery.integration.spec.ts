@@ -2,10 +2,11 @@ import { PrismaClient } from "@prisma/client";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { DuplicatesService } from "../src/duplicates/duplicates.service";
 import { EnrichmentService } from "../src/enrichment/enrichment.service";
+import { forgetSpendingForTests } from "../src/monitored-sources/ai-budget";
 import { MonitoredSourcesService } from "../src/monitored-sources/monitored-sources.service";
 import { politeFetch } from "../src/monitored-sources/source-fetch";
 
-jest.mock("../src/monitored-sources/source-fetch", () => ({ politeFetch: jest.fn(), imageIsReachable: jest.fn(async () => true) }));
+jest.mock("../src/monitored-sources/source-fetch", () => ({ ...jest.requireActual("../src/monitored-sources/source-fetch"), politeFetch: jest.fn(), imageIsReachable: jest.fn(async () => true) }));
 
 /** Opt-in PostgreSQL test of automated discovery: from a public page to the review queue, never past it. */
 const databaseUrl = process.env.REVISION_TEST_DATABASE_URL;
@@ -20,11 +21,13 @@ const [ONE, TWO] = ["https://qa-otkri-jedan.example.test/dogadanja/", "https://q
 integration("discovering events from public sources, in PostgreSQL", () => {
   const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl || "postgresql://unused" } } });
   const parser = new AiEventParserService();
+  const readListing = parser.parseListingWithLlm.bind(parser);
   const model = { listing: jest.spyOn(parser, "parseListingWithLlm"), batch: jest.spyOn(parser, "parseBatchWithLlm"), windows: jest.spyOn(parser, "parseTextWindowsWithLlm") };
   const enrichment = new EnrichmentService(prisma as never, {} as never, { revalidate: jest.fn(async () => true) } as never, parser);
   const service = new MonitoredSourcesService(prisma as never, parser, new DuplicatesService(prisma as never), undefined, enrichment);
   const pages = new Map<string, { body: string; contentType?: string; bytes?: Buffer }>();
   const fetched: string[] = [];
+  const down = new Set<string>();
 
   const day = (days: number, hour = "19:00") => `${new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)}T${hour}:00`;
   const event = (name: string, startDate: string, over: object = {}) => ({ "@type": "Event", name, startDate, url: `${new URL(ONE).origin}/${encodeURIComponent(name)}`, description: `${name} u organizaciji grada, s bogatim programom za sve posjetitelje.`,
@@ -35,10 +38,11 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     await prisma.monitoredSource.update({ where: { id }, data: { contentFingerprint: null } });
     await service.runNow(id);
     const job = await prisma.ingestionJob.findFirstOrThrow({ where: { type: "SOURCE_CHECK", payload: { path: ["monitoredSourceId"], equals: id } }, orderBy: { id: "desc" } });
-    return { status: job.status, error: job.error, result: job.result as { outcome: string; counts: Record<string, number>; partial: boolean; ai: { calls: number; postponed: number }; eventSourceId?: number } };
+    if (job.status !== "DONE") throw new Error(`the check failed: ${job.error}`);
+    return { status: job.status, error: job.error, result: job.result as { outcome: string; counts: Record<string, number>; partial: boolean; unread: number; toRetry: number; ai: { calls: number; postponed: number }; eventSourceId?: number } };
   };
   const cards = async () => (await prisma.eventSource.findMany({ where: { type: "SCRAPE_DISCOVERY", sourceUrl: { startsWith: "https://qa-otkri-" } }, orderBy: { id: "asc" } }))
-    .flatMap((row) => (row.parsedJson as { candidates: { title: string; priceText: string; warnings: string[]; _existingEventId?: number; venueName: string; city: string; _alsoAt?: string[] }[] }).candidates);
+    .flatMap((row) => (row.parsedJson as { candidates: { title: string; startsAt: string; description: string; priceText: string; warnings: string[]; _existingEventId?: number; venueName: string; city: string; _alsoAt?: string[] }[] }).candidates);
   let place: { cityId: number; countyId: number; regionId: number; categoryId: number };
   const published = (title: string, startsAt: string, over: object = {}) => prisma.event.create({ data: { title, slug: `qa-otkri-${Math.random().toString(36).slice(2)}`, description: "Opis.", startsAt: new Date(`${startsAt}+01:00`), status: "PUBLISHED", publishedAt: new Date(), cityName: TOWN, address: "Trg 1", ...place, ...over } as never });
 
@@ -64,16 +68,18 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     await clean();
   });
   beforeEach(() => {
-    pages.clear(); fetched.length = 0;
+    pages.clear(); down.clear(); fetched.length = 0;
     process.env.DISCOVERY_AI_DAILY_USD = "1000";
+    forgetSpendingForTests();
     for (const spy of Object.values(model)) spy.mockReset().mockRejectedValue(new Error("a model call this test did not expect"));
     (politeFetch as jest.Mock).mockReset().mockImplementation(async (url: string) => {
       fetched.push(url);
+      if (down.has(url)) return { outcome: "error", error: "HTTP 503", httpStatus: 503 };
       const page = pages.get(url);
       return page ? { outcome: "ok", httpStatus: 200, contentType: "text/html", etag: null, lastModified: null, finalUrl: url, ...page } : { outcome: "error", error: "HTTP 404", httpStatus: 404 };
     });
   });
-  afterEach(async () => { delete process.env.DISCOVERY_AI_DAILY_USD; await clean(); });
+  afterEach(async () => { delete process.env.DISCOVERY_AI_DAILY_USD; delete process.env.DISCOVERY_AI_CHECK_USD; await clean(); });
   afterAll(async () => {
     await prisma.city.deleteMany({ where: { slug: { in: ["qa-otkrigrad", "qa-dalekograd"] } } });
     await prisma.county.deleteMany({ where: { slug: { startsWith: "qa-otkri" } } });
@@ -159,6 +165,7 @@ integration("discovering events from public sources, in PostgreSQL", () => {
 
   it("puts reading off when the budget is spent, without calling it a failure or read", async () => {
     process.env.DISCOVERY_AI_DAILY_USD = "0";
+    model.listing.mockImplementation(readListing);
     pages.set(ONE, { body: `<html><body><main>Koncert 8. siječnja 2027. u 19:00, ${TOWN}.</main></body></html>` });
     const { id } = await watch(ONE);
     expect(await check(id)).toMatchObject({ status: "DONE", result: { outcome: "postponed", counts: { new: 0 }, ai: { calls: 0 } } });
@@ -176,6 +183,166 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     await check(id);
     expect(model.batch).toHaveBeenCalledTimes(1);
     expect(await cards()).toMatchObject([{ title: "Seoska zabava", city: TOWN }]);
+  });
+
+  const read = (title: string, startsAt: string, over: object = {}) => ({ title, description: `${title} u organizaciji grada.`, startsAt: startsAt && new Date(`${startsAt}+01:00`).toISOString(), endsAt: "", venueName: "Dom kulture", address: "Trg 1", city: TOWN, county: "", region: "", category: "zabava", isFree: null, priceText: "", ticketUrl: "", sourceUrl: "", organizerName: "", imageUrl: "", confidence: 0.8, missingFields: startsAt ? [] : ["startsAt"], warnings: [], ...over });
+  const poster = (n: number) => ({ body: "", contentType: "image/jpeg", bytes: Buffer.from([0xff, 0xd8, n]) });
+  const decide = (title: string, data: object) => prisma.discoveredEvent.updateMany({ where: { title, sourceScope: { startsWith: "qa-otkri-" } }, data });
+  const source = (id: number) => prisma.monitoredSource.findUniqueOrThrow({ where: { id } });
+
+  it("keeps the events of one programme apart, and shows the one added to it later", async () => {
+    pages.set(ONE, poster(1));
+    model.batch.mockResolvedValueOnce({ sourceType: "batch", candidates: [read("Izložba keramike", day(18, "18:00")), read("Turnir u šahu", day(18, "18:00"))] } as never);
+    const { id } = await watch(ONE);
+    expect((await check(id)).result.counts).toMatchObject({ new: 2 });
+    const own = await published("Izložba keramike", day(18, "18:00"));
+    await decide("Izložba keramike", { importedEventId: own.id });
+    pages.set(ONE, poster(2));
+    model.batch.mockResolvedValueOnce({ sourceType: "batch", candidates: [read("Izložba keramike", day(18, "18:00")), read("Turnir u šahu", day(18, "18:00")), read("Večer poezije", day(18, "18:00"))] } as never);
+    expect((await check(id)).result.counts).toMatchObject({ new: 1, known: 2 });
+    expect((await cards()).map((card) => card.title)).toEqual(["Izložba keramike", "Turnir u šahu", "Večer poezije"]);
+  });
+
+  it("dates an undated entry from its own page, and does not take the next edition for the last one", async () => {
+    const own = `${new URL(ONE).origin}/pub-kviz-u-gradu`;
+    pages.set(ONE, jsonLd(event("Pub kviz u gradu", "", { startDate: undefined, url: own })));
+    pages.set(own, jsonLd(event("Pub kviz u gradu", day(6), { url: own })));
+    const { id } = await watch(ONE);
+    expect((await check(id)).result.counts).toMatchObject({ new: 1 });
+    expect((await check(id)).result.counts).toMatchObject({ new: 0, known: 1 });
+    expect(fetched.filter((url) => url === own)).toHaveLength(1);
+
+    await decide("Pub kviz u gradu", { ignoredAt: new Date() });
+    pages.set(own, jsonLd(event("Pub kviz u gradu", day(36), { url: own })));
+    await prisma.discoveredSourceItem.updateMany({ where: { monitoredSourceId: id }, data: { parsedDetail: { startsAt: new Date(Date.now() - 86_400_000).toISOString(), title: "Pub kviz u gradu", _readAt: new Date().toISOString() } } });
+    expect((await check(id)).result.counts).toMatchObject({ new: 1 });
+  });
+
+  it("holds an undated entry back while its own page is down, and comes back for it", async () => {
+    const own = `${new URL(ONE).origin}/pub-kviz-u-gradu`;
+    pages.set(ONE, jsonLd(event("Pub kviz u gradu", "", { startDate: undefined, url: own })));
+    const { id } = await watch(ONE);
+    down.add(own);
+    expect((await check(id)).result).toMatchObject({ counts: { new: 0, failures: 1, expired: 0, irrelevant: 0 }, toRetry: 1 });
+    expect(await source(id)).toMatchObject({ contentFingerprint: null, lastFullParseAt: null });
+    down.clear();
+    pages.set(own, jsonLd(event("Pub kviz u gradu", day(6), { url: own })));
+    expect((await check(id)).result.counts).toMatchObject({ new: 1 });
+    expect(await source(id)).toMatchObject({ contentFingerprint: expect.any(String) });
+  });
+
+  it("reads a list longer than one check may pay for over several, each part once", async () => {
+    model.listing.mockImplementation(readListing);
+    const names = ["Prvi", "Drugi", "Treći", "Četvrti", "Peti", "Šesti", "Sedmi"].map((name) => `${name} seoski sijelo`);
+    const paragraphs = names.map((name, n) => `<p>${name}, ${day(10 + n).slice(0, 10)} u 19 sati. ${"Program traje cijelu večer. ".repeat(800)}</p>`);
+    pages.set(ONE, { body: `<html><body><main>${paragraphs.join("")}</main></body></html>` });
+    process.env.DISCOVERY_AI_CHECK_USD = "0.15";
+    model.batch.mockImplementation(async (input) => {
+      const { preparedText, telemetry } = input as unknown as { preparedText: string; telemetry: { onUsage: (use: object) => void } };
+      telemetry.onUsage({ model: "claude-haiku-4-5", usage: { input_tokens: 0, output_tokens: 10_000 } });
+      return { sourceType: "batch", candidates: names.flatMap((name, n) => (preparedText.includes(name) ? [read(name, day(10 + n))] : [])) } as never;
+    });
+    const { id } = await watch(ONE);
+    const first = (await check(id)).result;
+    expect(first).toMatchObject({ outcome: "postponed", counts: { new: 3 } });
+    expect((await source(id)).nextCheckAt.getTime() - Date.now()).toBeLessThanOrEqual(6 * 3_600_000);
+    expect((await service.list()).find((row) => row.id === id)?.stats.last).toMatchObject({ outcome: "postponed", partial: false });
+    await check(id);
+    expect((await check(id)).result).toMatchObject({ outcome: "changed", partial: false });
+    expect((await cards()).map((card) => card.title).sort()).toEqual([...names].sort());
+    expect(model.batch).toHaveBeenCalledTimes(names.length);
+  });
+
+  it("shows an editor what a source changed about an event we have", async () => {
+    const [a, b] = [day(9), day(16)];
+    const own = await published("Ježeva kućica", a, { occurrences: { create: [{ startsAt: new Date(`${a}+01:00`) }, { startsAt: new Date(`${b}+01:00`) }] } });
+    const show = (days: string[], over: object = {}) => jsonLd(event("Ježeva kućica", days[0], { subEvent: days.map((startDate) => ({ startDate })), ...over }));
+    pages.set(ONE, show([a, b]));
+    const { id } = await watch(ONE);
+    expect((await check(id)).result.counts).toMatchObject({ existing: 1, new: 0 });
+    pages.set(ONE, show([a, b, day(23)]));
+    expect((await check(id)).result.counts).toMatchObject({ new: 1 });
+    pages.set(ONE, show([a, b, day(23)], { name: "OTKAZANO: Ježeva kućica" }));
+    expect((await check(id)).result.counts).toMatchObject({ new: 1 });
+    const shown = await cards();
+    expect(shown.map((card) => card._existingEventId)).toEqual([own.id, own.id]);
+    expect(shown[0].warnings.join(" ")).toContain(`Razlika prema događaju #${own.id}: termin.`);
+    expect(shown[1].warnings.join(" ")).toContain("otkazano");
+    // Told once.
+    expect((await check(id)).result.counts).toMatchObject({ new: 0 });
+  });
+
+  it("tells a waiting card what changed at its source", async () => {
+    pages.set(ONE, jsonLd(event("Zimski sajam", day(12), { offers: { price: "5" } })));
+    const { id } = await watch(ONE);
+    await check(id);
+    pages.set(ONE, jsonLd(event("Zimski sajam", day(12), { offers: { price: "8" }, name: "Zimski sajam - OTKAZANO" })));
+    await check(id);
+    const [card, ...more] = await cards();
+    expect(more).toEqual([]);
+    expect(card.warnings.join(" ")).toContain("Izvor je u međuvremenu promijenio podatke: prema izvoru je otkazano; cijena „8");
+  });
+
+  it("does not take a second showing for the one we have, nor a day for an hour", async () => {
+    await published("Čudesna šuma", day(9, "18:00"), { address: "Trg 1" });
+    pages.set(ONE, jsonLd(event("Čudesna šuma", day(9, "18:00")), event("Čudesna šuma", day(9, "18:30"), { url: `${ONE}drugo` })));
+    const { id } = await watch(ONE);
+    expect((await check(id)).result.counts).toMatchObject({ existing: 1, new: 1 });
+    expect(await cards()).toMatchObject([{ startsAt: `${day(9, "18:30")}+01:00` }]);
+  });
+
+  it("brings back what was set aside for an entry that was then turned down", async () => {
+    const own = await published("Zimski sajam", day(12), { status: "PENDING_REVIEW", publishedAt: null });
+    pages.set(ONE, jsonLd(event("Zimski sajam", day(12))));
+    const { id } = await watch(ONE);
+    expect((await check(id)).result.counts).toMatchObject({ existing: 1, new: 0 });
+    await prisma.event.update({ where: { id: own.id }, data: { status: "REJECTED" } });
+    expect((await check(id)).result.counts).toMatchObject({ new: 1 });
+  });
+
+  it("does not hide an event behind an unfinished draft", async () => {
+    await published("Zimski sajam", day(12), { status: "DRAFT", publishedAt: null });
+    pages.set(ONE, jsonLd(event("Zimski sajam", day(12))));
+    expect((await check((await watch(ONE)).id)).result.counts).toMatchObject({ new: 1, existing: 0 });
+    expect((await cards())[0].warnings.join(" ")).toContain("Možda isti kao događaj #");
+  });
+
+  it("shows an event once that a page lists twice, completed from both", async () => {
+    pages.set(ONE, jsonLd(event("Zimski sajam", day(12), { description: "" }), event("Zimski sajam", day(12), { url: `${ONE}program`, offers: { price: "5" } })));
+    expect((await check((await watch(ONE)).id)).result.counts).toMatchObject({ new: 1, duplicates: 1 });
+    expect(await cards()).toMatchObject([{ priceText: expect.stringContaining("5"), description: expect.stringContaining("Zimski sajam") }]);
+  });
+
+  it("reads a programme or a further page again when it did not answer", async () => {
+    const pdf = `${new URL(ONE).origin}/program.pdf`;
+    pages.set(ONE, { body: jsonLd(event("Zimski sajam", day(12))).body.replace("</h1>", `</h1><a href="${pdf}">Program događanja</a>`) });
+    const { id } = await watch(ONE);
+    down.add(pdf);
+    expect((await check(id)).result).toMatchObject({ counts: { failures: 1 }, toRetry: 1 });
+    expect((await source(id)).contentFingerprint).toBeNull();
+    pages.set(ONE, { body: jsonLd(event("Zimski sajam", day(12))).body.replace("</h1>", `</h1><a rel="next" href="/dogadanja/page/2/">»</a>`) });
+    down.add(`${ONE}page/2/`);
+    expect((await check(id)).result).toMatchObject({ partial: true });
+    expect((await source(id)).contentFingerprint).toBeNull();
+  });
+
+  it("knows its events again after the source is given a town", async () => {
+    pages.set(ONE, jsonLd(event("Zimski sajam", day(12), { url: undefined, location: { name: "Dom kulture" } })));
+    const { id } = await watch(ONE);
+    await check(id);
+    await prisma.monitoredSource.update({ where: { id }, data: { cityName: TOWN } });
+    expect((await check(id)).result.counts).toMatchObject({ new: 0, known: 1 });
+  });
+
+  it("reads every linked page of a bare list, some at each check", async () => {
+    const links = Array.from({ length: 12 }, (_, n) => `${new URL(ONE).origin}/dogadanja/veliki-dogadaj-broj-${n + 1}/`);
+    pages.set(ONE, { body: `<html><body><main>${links.map((url, n) => `<a href="${url}">Događaj ${n + 1}</a>`).join("")}</main></body></html>` });
+    links.forEach((url, n) => pages.set(url, jsonLd(event(`Smotra ${"abcdefghijkl"[n].repeat(4)}`, day(8 + n), { url }))));
+    model.listing.mockResolvedValue({ result: { sourceUrl: ONE, sourceType: "batch", candidates: [] }, stats: { windowsTotal: 1, windowsParsed: 1, beyond: 0, charsRead: 1, charsRecovered: 0, reason: "fits", mergedDuplicates: 0 } } as never);
+    const { id } = await watch(ONE);
+    expect((await check(id)).result).toMatchObject({ outcome: "postponed", unread: 2, counts: { new: 10 } });
+    expect((await check(id)).result).toMatchObject({ outcome: "changed", unread: 0, counts: { new: 2, known: 10 } });
+    expect(fetched.filter((url) => links.includes(url))).toHaveLength(12);
   });
 
   it("refuses to watch one page twice", async () => {

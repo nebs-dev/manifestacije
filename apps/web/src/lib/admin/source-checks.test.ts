@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { formatCost, NO_STATS, runSummary, usefulness } from "./source-checks"
+import { formatCost, leftUndone, NO_STATS, runSummary, usefulness } from "./source-checks"
 import type { MonitoredSourceRun } from "./types"
 
 const run = (result: MonitoredSourceRun["result"], over: Partial<MonitoredSourceRun> = {}): MonitoredSourceRun => ({ id: "1", status: "DONE", createdAt: "2026-12-25T10:00:00Z", error: null, result, ...over })
@@ -9,8 +9,10 @@ describe("what a check of a source did", () => {
     expect(runSummary(run({ outcome: "changed", counts: { new: 4, existing: 2, updated: 0, duplicates: 1, known: 0, expired: 9, irrelevant: 0, failures: 0 } })))
       .toBe("4 za pregled, 2 već objavljeno ili uneseno, 1 iz drugog izvora, 9 prošlo")
   })
-  it("says when a list was not read to the end, and when the budget put it off", () => {
-    expect(runSummary(run({ outcome: "postponed", partial: true, counts: { new: 1 } }))).toBe("1 za pregled. Pročitan je samo početak popisa. Ostatak je odgođen zbog dnevnog ograničenja AI obrade.")
+  it("says what was not read, and what happens with it", () => {
+    expect(runSummary(run({ outcome: "postponed", partial: true, counts: { new: 1 } }))).toBe("1 za pregled. Dio popisa nije pročitan; provjerite izvor. Ostatak se čita u sljedećim provjerama.")
+    expect(leftUndone({ outcome: "changed", toRetry: 2 })).toEqual(["Neke stranice nisu odgovorile; pokušat će se ponovno."])
+    expect(leftUndone(null)).toEqual([])
   })
   it("still reads checks from before the counts existed", () => {
     expect(runSummary(run({ outcome: "changed", itemsFound: 5, itemsNew: 2, candidatesCreated: 1 }))).toBe("5 stavki, 2 novih, 1 kandidata kreirano")

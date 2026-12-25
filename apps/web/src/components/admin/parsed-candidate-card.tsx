@@ -551,6 +551,12 @@ export function ParsedCandidateCard({
               )}
             </div>
           )}
+          {Boolean(candidate._fromSource?.length || candidate._alsoAt?.length) && (
+            <p className="sm:col-span-2 text-xs text-muted-foreground">
+              {candidate._fromSource?.length ? `${candidate._fromSource.map((field) => (field === "city" ? "Grad" : "Mjesto")).join(" i ")} iz postavki izvora, ne sa stranice. ` : ""}
+              {candidate._alsoAt?.length ? <>Najavljeno i na: {candidate._alsoAt.map((url, n) => <span key={url}>{n > 0 && ", "}<a className="underline" href={url} target="_blank" rel="noopener noreferrer">{new URL(url).hostname}</a></span>)}</> : null}
+            </p>
+          )}
           <Field label="Grad" htmlFor={fid("city")}>
             <Input id={fid("city")} value={form.city} disabled={!isPending} onChange={(e) => setField("city", e.target.value)} placeholder="npr. Osijek" />
           </Field>

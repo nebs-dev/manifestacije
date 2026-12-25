@@ -59,7 +59,7 @@ describe("politeFetch", () => {
     robots = (res) => { res.writeHead(200); res.end("User-agent: *\nDisallow: /program"); };
     handler = (_req, res) => { res.writeHead(200); res.end("x"); };
 
-    expect(await politeFetch(`http://127.0.0.1:${port}/program`)).toEqual({ outcome: "error", error: "robots.txt ne dopušta čitanje ove stranice" });
+    expect(await politeFetch(`http://127.0.0.1:${port}/program`)).toEqual({ outcome: "error", error: "robots.txt ne dopušta čitanje ove stranice", forbidden: true });
     expect(seen).toHaveLength(0);
     expect((await politeFetch(`http://127.0.0.1:${port}/dogadanja`)).outcome).toBe("ok");
   }, 15_000);

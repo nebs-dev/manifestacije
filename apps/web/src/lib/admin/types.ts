@@ -101,6 +101,10 @@ export interface ParsedCandidate {
   _proposal?: CandidateProposal
   /** Added by a supplemental parse rather than the original one. */
   _fromSupplement?: boolean
+  /** What the page itself did not say and the settings of its source did. */
+  _fromSource?: ("city" | "venueName")[]
+  /** Other pages that announce the same event. */
+  _alsoAt?: string[]
 }
 
 export interface AdminEvent {
@@ -194,6 +198,8 @@ export interface MonitoredSourceStats {
   duplicates: number
   costUsd: number
   postponed: number
+  /** What the last check left undone. */
+  last?: Pick<NonNullable<MonitoredSourceRun["result"]>, "outcome" | "partial" | "toRetry"> | null
   accepted: number
   rejected: number
   waiting: number
@@ -204,7 +210,7 @@ export interface MonitoredSourceRun {
   status: "QUEUED" | "RUNNING" | "DONE" | "FAILED"
   createdAt: string
   error: string | null
-  result: { outcome?: string; itemsFound?: number; itemsNew?: number; candidatesCreated?: number; eventSourceId?: number; partial?: boolean; pages?: number
+  result: { outcome?: string; itemsFound?: number; itemsNew?: number; candidatesCreated?: number; eventSourceId?: number; partial?: boolean; pages?: number; unread?: number; toRetry?: number
     counts?: Partial<Record<"new" | "incomplete" | "existing" | "updated" | "duplicates" | "known" | "expired" | "irrelevant" | "failures", number>>
     ai?: { calls: number; costUsd: number; postponed: number } } | null
 }
