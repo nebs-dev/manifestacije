@@ -6,7 +6,7 @@ import { DiscoveredEvent, DiscoveredItemStatus, EventSourceType, MonitoredSource
 import { PrismaService } from "../prisma/prisma.service";
 import { AiEventParserService, ListingParseStats, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
 import { DuplicatesService } from "../duplicates/duplicates.service";
-import { dropPastCandidates, flagAlreadyImported } from "../ai-parser/candidate-filters";
+import { settleCandidates, flagAlreadyImported } from "../ai-parser/candidate-filters";
 import { imageIsReachable, politeFetch } from "./source-fetch";
 import { LocationsService } from "../locations/locations.service";
 import { zagrebDateKey } from "../common/zagreb-time";
@@ -461,7 +461,7 @@ export class MonitoredSourcesService {
     // crawlListingSubPages so this stays a bounded, polite number of extra
     // fetches per check rather than one per candidate.
     parsed = await this.enrichThinCandidates(source.id, parsed, allPageLinks);
-    parsed = dropPastCandidates(parsed);
+    parsed = settleCandidates(parsed);
     parsed = this.stripGenericImages(parsed);
     parsed = await this.verifyImages(parsed, source.url);
     parsed = await flagAlreadyImported(this.prisma, this.duplicates, parsed);
@@ -782,7 +782,7 @@ export class MonitoredSourcesService {
       this.duplicates,
       await this.verifyImages(
         this.stripGenericImages(
-          dropPastCandidates(detailParsed)
+          settleCandidates(detailParsed)
         ),
         source.url,
       ),

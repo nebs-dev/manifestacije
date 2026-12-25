@@ -400,6 +400,8 @@ model Event {
   discoveredEvents     DiscoveredEvent[]
   duplicatesA          EventDuplicateCandidate[] @relation("DuplicateA")
   duplicatesB          EventDuplicateCandidate[] @relation("DuplicateB")
+  slugRedirects        EventSlugRedirect[]
+  contentFindings      ContentFinding[]
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
@@ -436,6 +438,52 @@ model EventDeletion {
   @@index([deletedAt])
   @@index([deletedByUserId])
   @@index([eventId])
+}
+
+/// An address a published event used to have. It keeps leading to the event
+/// (301 on the web), and no other event can take it.
+model EventSlugRedirect {
+  slug      String   @id
+  eventId   Int
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([eventId])
+}
+
+enum ContentFindingStatus {
+  /// Found in a source, waiting for a person.
+  SUGGESTED
+  /// Written to the event; `previous` holds what was there.
+  APPLIED
+  /// A person said no. The same finding is never shown again.
+  DISMISSED
+}
+
+/// What the automation found out about one event: a value with the evidence
+/// for it, or a verdict on a finding. One row per event, finding and content,
+/// so an unchanged finding is recorded once and a decision on it stands.
+model ContentFinding {
+  id              Int                  @id @default(autoincrement())
+  eventId         Int
+  event           Event                @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// The issue code (content-quality.ts) or "field" for a missing value.
+  code            String
+  field           String               @default("")
+  fingerprint     String
+  status          ContentFindingStatus @default(SUGGESTED)
+  proposal        Json?
+  previous        Json?
+  /// The source's own words.
+  evidence        String?
+  /// Where they come from: "description", "source:123", an address.
+  source          String?
+  decidedByUserId Int?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@unique([eventId, code, field, fingerprint])
+  @@index([status, updatedAt])
 }
 
 model EventOccurrence {

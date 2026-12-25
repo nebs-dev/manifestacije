@@ -8,7 +8,7 @@ import { assertManualTitle, EventsService } from "../events/events.service";
 import { recordEventDeletion } from "../events/event-deletion";
 import { AiEventParserService, MAX_PARSE_IMAGES, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
 import { candidateNeedsReview } from "../ai-parser/date-evidence";
-import { dropPastCandidates, flagAlreadyImported } from "../ai-parser/candidate-filters";
+import { settleCandidates, flagAlreadyImported } from "../ai-parser/candidate-filters";
 import { parseFailureReason, parsedWithEvidence, pendingSourceJson, readEvidence, SCREENSHOT_MEDIA_TYPES, submissionKey, withoutInlinePoster } from "../ai-parser/source-evidence";
 import { DuplicatesService } from "../duplicates/duplicates.service";
 import { EmailService } from "../email/email.service";
@@ -289,7 +289,7 @@ export class OrganizerService {
               telemetry: { operation: "organizer.submission", ids: { event_source_id: stored.id }, contentOrigin: sourceUrl ? "third_party" : "request_input" },
             })
           : await this.parser.parseBatch({ rawText, rawHtml, sourceUrl }));
-      result = dropPastCandidates(result);
+      result = settleCandidates(result);
       result = await flagAlreadyImported(this.prisma, this.duplicates, result);
       result = (await this.locations?.placeCandidates(result)) ?? result;
 

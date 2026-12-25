@@ -1,5 +1,5 @@
 import { expect, test, unique } from "../support/fixtures";
-import { futureDate, localIso } from "../support/dates";
+import { futureDate, zagrebIso } from "../support/dates";
 import { API_URL } from "../support/env";
 
 /**
@@ -17,7 +17,7 @@ test("an admin compares a probable duplicate, opens the editor, and marks the pa
   const categoryId = ((await (await adminApi.get("/api/public/categories")).json()) as { id: number; slug: string }[]).find((category) => category.slug === "glazba")!.id;
   const create = async (title: string, time: string, description: string) => {
     const response = await adminApi.post("/api/admin/events", {
-      data: { title, description, startsAt: localIso(date, time), cityName: "Đakovo", venueName: "Gradski trg", status: "PUBLISHED", categoryId },
+      data: { title, description, startsAt: zagrebIso(date, time), cityName: "Đakovo", venueName: "Gradski trg", status: "PUBLISHED", categoryId },
     });
     expect(response.ok(), await response.text()).toBe(true);
     return (await response.json()) as { id: number; title: string; status: string };
@@ -70,4 +70,40 @@ test("the content quality report and its decision are closed to organizers and t
   const anonymous = await playwright.request.newContext({ baseURL: API_URL });
   expect((await anonymous.get("/api/admin/content-quality")).status()).toBe(401);
   await anonymous.dispose();
+});
+
+test("a published event's new address answers under the old one with a 301, and only one step away", async ({ adminApi, request }) => {
+  const title = unique("E2E selidba adrese");
+  const categoryId = ((await (await adminApi.get("/api/public/categories")).json()) as { id: number; slug: string }[]).find((category) => category.slug === "glazba")!.id;
+  const created = await adminApi.post("/api/admin/events", { data: { title, description: "Sintetički događaj za end-to-end test.", startsAt: zagrebIso(futureDate(41), "20:00"), cityName: "Đakovo", status: "PUBLISHED", categoryId } });
+  const event = (await created.json()) as { id: number; slug: string };
+  for (const slug of [`${event.slug}-druga`, `${event.slug}-treca`]) {
+    const res = await adminApi.put(`/api/admin/events/${event.id}`, { data: { slug } });
+    expect(res.ok(), await res.text()).toBe(true);
+  }
+  for (const former of [event.slug, `${event.slug}-druga`]) {
+    await expect.poll(async () => {
+      const res = await request.get(`/eventi/${former}?from=mapa`, { maxRedirects: 0 });
+      return [res.status(), res.headers().location];
+    }, { timeout: 20_000 }).toEqual([301, expect.stringMatching(new RegExp(`/eventi/${event.slug}-treca\\?from=mapa$`))]);
+  }
+  expect((await request.get(`/eventi/${event.slug}-treca`, { maxRedirects: 0 })).status()).toBe(200);
+});
+
+test("entering an event that exists completes it instead, and an exhibition gets its days", async ({ adminPage: page, adminApi }) => {
+  const act = unique("E2E izložba slika");
+  const categoryId = ((await (await adminApi.get("/api/public/categories")).json()) as { id: number; slug: string }[]).find((category) => category.slug === "glazba")!.id;
+  const created = await adminApi.post("/api/admin/events", { data: {
+    title: act, description: "Sintetička izložba za end-to-end test.", startsAt: zagrebIso(futureDate(20), "18:00"), endsAt: zagrebIso(futureDate(60), "18:00"), cityName: "Đakovo", venueName: "Gradska galerija", status: "PUBLISHED", categoryId } });
+  const event = (await created.json()) as { id: number };
+  const filled = await adminApi.post(`/api/admin/content-quality/events/${event.id}/fill`, { data: { priceText: "5 €", isFree: false, venueName: "Druga galerija" } });
+  expect(await filled.json()).toEqual({ filled: ["isFree", "priceText"] });
+
+  await page.goto("/admin/content-quality");
+  await page.getByRole("searchbox", { name: "Traži po naslovu, gradu ili broju" }).fill(act);
+  const row = page.getByRole("listitem", { name: act, exact: true });
+  await expect(row).toContainText("Izložba upisana kao jedan termin");
+  await row.getByRole("button", { name: "Pretvori u raspon dana" }).click();
+  await expect(row).not.toContainText("Izložba upisana kao jedan termin");
+  expect(await (await adminApi.get(`/api/admin/events/${event.id}`)).json()).toMatchObject({ isAllDay: true, priceText: "5 €", description: expect.stringContaining("u 18:00.") });
 });

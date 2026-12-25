@@ -94,6 +94,8 @@ export function adaptEventSourceCandidates(src: BE): ParsedCandidate[] {
     _status: c._status as "pending" | "created" | "ignored" | undefined,
     _eventId: c._eventId as number | undefined,
     _existingEventId: c._existingEventId as number | undefined,
+    _existingMatch: c._existingMatch as ParsedCandidate["_existingMatch"],
+    _enriched: c._enriched === true,
     _proposal: c._proposal && typeof c._proposal === "object" ? c._proposal as ParsedCandidate["_proposal"] : undefined,
     _fromSupplement: c._fromSupplement === true,
   }))

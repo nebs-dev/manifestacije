@@ -49,6 +49,7 @@ function fixture(organizerStatus: "CLAIMED" | "VERIFIED" | "TRUSTED" = "CLAIMED"
     cityId: 1, regionId: 1, startsAt: new Date("2099-09-05T12:00:00Z"), endsAt: new Date("2099-09-05T14:00:00Z"), occurrences: [],
   };
   const prisma: any = {
+    eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
     event: {
       findUnique: jest.fn().mockImplementation(async ({ where }) => where.id ? current : null),
       findFirst: jest.fn().mockImplementation(async ({ where }) =>
@@ -151,7 +152,9 @@ describe("organizer event update authorization", () => {
     expect(prisma.event.findFirst).toHaveBeenCalledWith({ where: { id: 1, organizerId: OWN_ORGANIZER_ID } });
     const data = prisma.event.update.mock.calls[0][0].data;
     expect(data).toMatchObject({ title: "Novi naslov", endsAt: null, status: EventStatus.PENDING_REVIEW });
-    for (const key of ["organizerId", "isFeatured", "slug", "publishedAt", "createdByUserId", "sourceType"]) {
+    // Until it is published the address follows the title; it is never the one sent.
+    expect(data.slug).toBe("novi-naslov");
+    for (const key of ["organizerId", "isFeatured", "publishedAt", "createdByUserId", "sourceType"]) {
       expect(key in data).toBe(false);
     }
   });

@@ -8,9 +8,10 @@ function fixture(status: EventStatus = EventStatus.PUBLISHED) {
     cityId: 1, cityName: "Osijek", city: { id: 1, name: "Osijek", lat: null, lng: null }, regionId: 1, startsAt: new Date("2099-09-05T12:00:00Z"), endsAt: null, occurrences: [],
     createdAt: new Date("2026-11-01T00:00:00Z"), createdByUserId: 7 };
   const prisma: any = {
+    eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
     event: {
       findUnique: jest.fn().mockImplementation(async ({ where }) => where.id ? current : null),
-      findFirst: jest.fn().mockResolvedValue(current),
+      findFirst: jest.fn().mockImplementation(async ({ where }) => (where.OR ? null : current)),
       findMany: jest.fn().mockResolvedValue([current]),
       count: jest.fn().mockResolvedValue(status === EventStatus.PUBLISHED ? 1 : 0),
       create: jest.fn().mockImplementation(async ({ data }) => ({ ...current, ...data })),
@@ -27,6 +28,7 @@ function fixture(status: EventStatus = EventStatus.PUBLISHED) {
     eventDeletion: { create: jest.fn().mockResolvedValue({ id: 1 }) },
     organizer: { findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 1, name: "Organizer", status: "TRUSTED" }) },
   };
+  prisma.$queryRaw = jest.fn(async () => [current]);
   prisma.$transaction = jest.fn(async (fn: any) => typeof fn === "function" ? fn(prisma) : Promise.all(fn));
   const cache = { revalidate: jest.fn().mockResolvedValue(true) };
   const events = new EventsService(prisma, { detectForEvent: jest.fn() } as never, cache as never);
@@ -59,6 +61,22 @@ describe("public event mutation invalidation", () => {
     await admin.updateEvent(1, dto as never);
     expect(cache.revalidate).toHaveBeenCalledTimes(1);
     expect(prisma.event.update.mock.invocationCallOrder[0]).toBeLessThan(cache.revalidate.mock.invocationCallOrder[0]);
+  });
+  it("a published event's old address and its new one change hands in one transaction", async () => {
+    const { admin, prisma } = fixture();
+    let inside = false;
+    prisma.$transaction = jest.fn(async (fn: any) => { inside = true; try { return await fn(prisma); } finally { inside = false; } });
+    const seen: boolean[] = [];
+    prisma.eventSlugRedirect.upsert.mockImplementation(async () => { seen.push(inside); });
+    prisma.event.update.mockImplementation(async ({ data }: any) => { seen.push(inside); return data; });
+    await admin.updateEvent(1, { slug: "changed" } as never);
+    expect(seen).toEqual([true, true]);
+  });
+  it("an untitled event is not published, whatever address it was given", async () => {
+    const { admin, current, prisma } = fixture(EventStatus.DRAFT);
+    Object.assign(current, { title: "Novi događaj", slug: "novi-dogadaj-3" });
+    await expect(admin.updateEvent(1, { status: EventStatus.PUBLISHED, slug: "nesto-drugo" } as never)).rejects.toThrow("Unesite naziv");
+    expect(prisma.event.update).not.toHaveBeenCalled();
   });
   it("private draft edit does not invalidate", async () => {
     const { admin, cache } = fixture(EventStatus.DRAFT);

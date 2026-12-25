@@ -1,10 +1,16 @@
+import { repairCandidateSchedule } from "../schedule/schedule-rules";
 import { EventStatus } from "@prisma/client";
 import { ParsedSourceResult } from "./ai-event-parser.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { DuplicatesService } from "../duplicates/duplicates.service";
 
-import { duplicateSlots, matchDuplicate, normalizeDuplicateText } from "../duplicates/duplicate-matching";
+import { duplicateSlots, matchDuplicate, normalizeDuplicateText, probableDuplicate } from "../duplicates/duplicate-matching";
 import { zagrebDateKey } from "../common/zagreb-time";
+
+/** What every freshly read source goes through: certain schedule repairs, then what is over is left out. */
+export function settleCandidates<T extends ParsedSourceResult>(parsed: T): T {
+  return dropPastCandidates({ ...parsed, candidates: parsed.candidates.map(repairCandidateSchedule) }) as T;
+}
 
 /** Nobody reviewing parsed candidates wants events that already happened —
  *  drop anything clearly over. Uses endsAt when present so a still-running
@@ -49,10 +55,10 @@ export async function flagAlreadyImported(prisma: PrismaService, _duplicates: Du
   }, include: { venue: true, city: true, occurrences: true } });
   return { ...parsed, candidates: parsed.candidates.map((candidate, index) => {
     if (candidate._status === "created" || candidate._status === "ignored") return candidate;
-    const { _existingEventId: _oldHint, ...rest } = candidate;
-    const match = existing.map(event => ({ event, match: matchDuplicate(inputs[index], event) }))
+    const { _existingEventId: _oldHint, _existingMatch: _oldMatch, ...rest } = candidate;
+    const match = existing.map(event => ({ event, match: probableDuplicate(inputs[index], event) }))
       .filter(row => row.match).sort((a, b) => b.match!.score - a.match!.score || a.event.id - b.event.id)[0];
-    return match ? { ...rest, _existingEventId: match.event.id } : rest;
+    return match ? { ...rest, _existingEventId: match.event.id, _existingMatch: { kind: match.match!.kind, score: match.match!.score, reasons: match.match!.reasons } } : rest;
   }) };
 }
 

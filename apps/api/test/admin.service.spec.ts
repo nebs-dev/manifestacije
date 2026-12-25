@@ -149,7 +149,8 @@ describe("AdminService ingestion workflow", () => {
 
   it("orders the full admin events query by startsAt before limiting results", async () => {
     const prisma = {
-      event: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
       // Listing runs the page query and its count in one transaction; the
       // stub just resolves whatever the two calls already returned.
       $transaction: jest.fn().mockImplementation((ops: unknown[]) => Promise.all(ops)),
@@ -168,7 +169,8 @@ describe("AdminService ingestion workflow", () => {
 
   it("orders pending events by startsAt by default", async () => {
     const prisma = {
-      event: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
       // Listing runs the page query and its count in one transaction; the
       // stub just resolves whatever the two calls already returned.
       $transaction: jest.fn().mockImplementation((ops: unknown[]) => Promise.all(ops)),
@@ -206,7 +208,8 @@ describe("AdminService ingestion workflow", () => {
   it("adds fetch warning when URL fetch fails", async () => {
     const result = parsedResult([candidate({ startsAt: "2099-07-04T18:00:00.000Z" })]);
     const prisma = {
-      event: { findMany: jest.fn().mockResolvedValue([]) },
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
       eventSource: { create: jest.fn().mockResolvedValue({ id: 1 }) },
     };
     const parser = { parseBatch: jest.fn().mockResolvedValue(result) };
@@ -428,7 +431,8 @@ describe("AdminService ingestion workflow", () => {
 
   it("deletes an organizer's linked User accounts too, so the email can register again", async () => {
     const prisma = {
-      event: { count: jest.fn().mockResolvedValue(0) },
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(0) },
       user: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
       organizer: { delete: jest.fn().mockResolvedValue({ id: 7 }) },
       $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
@@ -444,7 +448,8 @@ describe("AdminService ingestion workflow", () => {
 
   it("refuses to delete an organizer that still has events", async () => {
     const prisma = {
-      event: { count: jest.fn().mockResolvedValue(3) },
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(3) },
       organizer: { delete: jest.fn() },
       $transaction: jest.fn(),
     };
@@ -459,7 +464,8 @@ describe("AdminService ingestion workflow", () => {
     const tx = {
       eventSource: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       eventDuplicateCandidate: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
-      event: {
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null),
         delete: jest.fn().mockResolvedValue({ id: 9 }),
         // Read inside the transaction for the deletion record.
         findUnique: jest.fn().mockResolvedValue({ id: 9, title: "Događaj", slug: "dogadaj", startsAt: new Date("2099-01-01T00:00:00Z"),
@@ -511,7 +517,8 @@ describe("AdminService ingestion workflow", () => {
       categories: [{ categoryId: 6, source: "MANUAL", confidence: null }],
     };
     const prisma = {
-      event: {
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null),
         findUnique: jest.fn()
           .mockResolvedValueOnce(current)
           .mockResolvedValueOnce(null),
@@ -551,9 +558,10 @@ describe("AdminService.setEventStatus organizer notifications", () => {
       organizer: { email: "scraped@example.hr", users: [{ id: 7, email: "organizer@example.hr" }] },
     };
     return {
-      event: {
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null),
         findUnique: jest.fn()
-          .mockResolvedValueOnce({ status: overrides.currentStatus })
+          .mockResolvedValueOnce({ id: 5, title: "Ljetni koncert", slug: "ljetni-koncert", status: overrides.currentStatus })
           .mockResolvedValueOnce(event),
         update: jest.fn().mockResolvedValue({ id: event.id, organizerId: 1 }),
       },
@@ -594,7 +602,7 @@ describe("AdminService.setEventStatus organizer notifications", () => {
   it("does not re-announce an event that was published before, unpublished and published again", async () => {
     const prisma = makePrisma({ currentStatus: EventStatus.ARCHIVED });
     prisma.event.findUnique.mockReset()
-      .mockResolvedValueOnce({ status: EventStatus.ARCHIVED, publishedAt: new Date("2026-09-01T10:00:00Z") });
+      .mockResolvedValueOnce({ id: 5, title: "Ljetni koncert", slug: "ljetni-koncert", status: EventStatus.ARCHIVED, publishedAt: new Date("2026-09-01T10:00:00Z") });
     const email = makeEmail();
     const service = new AdminService(prisma as never, {} as never, {} as never, {} as never, { revalidate: jest.fn() } as never, email as never, uploadsStub as never);
 
@@ -744,7 +752,8 @@ describe("AdminService.deleteUser", () => {
 describe("AdminService.deleteCity", () => {
   it("blocks deleting a city that still has direct events", async () => {
     const prisma = {
-      event: {
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null),
         count: jest.fn()
           .mockResolvedValueOnce(2)
           .mockResolvedValueOnce(0),
@@ -759,7 +768,8 @@ describe("AdminService.deleteCity", () => {
 
   it("blocks deleting a city that has events through venues", async () => {
     const prisma = {
-      event: {
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null),
         count: jest.fn()
           .mockResolvedValueOnce(0)
           .mockResolvedValueOnce(1),
@@ -778,7 +788,8 @@ describe("AdminService.deleteCity", () => {
       city: { delete: jest.fn().mockResolvedValue({ id: 518, name: "Podravlje" }) },
     };
     const prisma = {
-      event: {
+      eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+      event: { findFirst: jest.fn().mockResolvedValue(null),
         count: jest.fn()
           .mockResolvedValueOnce(0)
           .mockResolvedValueOnce(0),

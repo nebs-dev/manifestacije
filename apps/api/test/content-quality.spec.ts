@@ -78,6 +78,14 @@ describe("content quality: dates", () => {
     expect(codes(event({ isAllDay: true, startsAt: new Date("2026-12-18T23:00:00Z"), endsAt: new Date("2027-01-05T22:59:00Z") }))).not.toContain("timed_long_range");
   });
 
+  it("an end before the start does not hide that the text names another day", () => {
+    const wrong = event({ endsAt: new Date("2026-12-27T10:00:00Z"), description: `${LONG} Koncert je 3. veljače 2027. u 19 sati.` });
+    const alone = codes({ ...wrong, endsAt: null } as never);
+    const doubted = alone.filter((code) => code.startsWith("date_"));
+    expect(doubted.length).toBeGreaterThan(0);
+    expect(codes(wrong)).toEqual(expect.arrayContaining(["end_before_start", ...doubted]));
+  });
+
   it("flags a midnight start on an event that is not all-day, and an end before the start", () => {
     expect(codes(event({ startsAt: new Date("2026-12-26T23:00:00Z"), endsAt: null }))).toContain("midnight_start");
     expect(codes(event({ endsAt: new Date("2026-12-27T10:00:00Z") }))).toContain("end_before_start");
@@ -186,7 +194,7 @@ describe("content quality: the admin endpoint", () => {
   function prismaWith(rows: QualityEvent[], dismissed: { eventAId: number; eventBId: number }[] = []) {
     const prisma = {
       event: { findMany: jest.fn().mockResolvedValue(rows), count: jest.fn().mockResolvedValue(2), findUniqueOrThrow: jest.fn().mockResolvedValue({ status: "PUBLISHED" }), update: jest.fn(), delete: jest.fn() },
-      eventDuplicateCandidate: { findMany: jest.fn().mockResolvedValue(dismissed), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}) },
+      contentFinding: { findMany: jest.fn().mockResolvedValue([]) }, eventDuplicateCandidate: { findMany: jest.fn().mockResolvedValue(dismissed), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}) },
       // Decisions run in a transaction on the same client; the race itself is
       // proven in PostgreSQL (content-quality.integration.spec.ts).
       $executeRaw: jest.fn(),

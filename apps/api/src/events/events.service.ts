@@ -2,7 +2,8 @@ import { sanitizeDescriptionInput } from "../common/rich-text";
 import { BadRequestException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { EventStatus, EventSourceKind, OrganizerStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { slugify, uniqueSlug } from "../common/slug";
+import { slugify } from "../common/slug";
+import { assertTitled, freeSlug, recordSlugChange, slugAtPublication, slugTaken, UNTITLED } from "./event-slugs";
 import { findOrCreateCity } from "../common/city-resolver";
 import { LocationsService, placeOf } from "../locations/locations.service";
 import { cleanAddress, farFromTown, normalizeText, placeMoved, samePoint, validPoint, type Place, type Point } from "../locations/place";
@@ -38,7 +39,7 @@ export class EventsService {
   async createFromDto(dto: EventUpsertDto, opts: { organizerId?: number | null; status?: EventStatus; sourceType?: EventSourceKind; createdByUserId?: number }, transaction?: Prisma.TransactionClient) {
     const db = transaction ?? this.prisma;
     const urls = this.safeUrlFields(dto);
-    const title = dto.title?.trim() || "Novi događaj";
+    const title = dto.title?.trim() || UNTITLED;
     // Covers AI imports and every other write path, not only DTO-validated bodies (EVT-03).
     const description = (sanitizeDescriptionInput(dto.description) as string | undefined)?.trim() || title;
     const city = await this.resolveCityForWrite(dto, undefined, db, Boolean(transaction));
@@ -46,7 +47,8 @@ export class EventsService {
     const category = await this.resolveCategory(dto.categoryId ?? undefined, db);
     const located = await this.locate(db, { venueName: dto.venueName, address: dto.address, given: Boolean(dto.address?.trim()), city, cityName: dto.cityName, confirmed: this.suppliedPoint(dto) ?? null });
     const { point, address, venueId } = located;
-    const slug = await uniqueSlug(title, async (s) => !!(await db.event.findUnique({ where: { slug: s } })));
+    if (opts.status === EventStatus.PUBLISHED && title === UNTITLED) throw new BadRequestException("Unesite naziv događaja prije objave.");
+    const slug = await freeSlug(db, title);
     const occurrences = dto.occurrences ? this.normalizeOccurrences(dto.occurrences) : undefined;
     const schedule = occurrences ? this.summarizeOccurrences(occurrences) : null;
     const event = await db.event.create({
@@ -123,11 +125,15 @@ export class EventsService {
       const normalized = slugify(dto.slug);
       if (!normalized) throw new BadRequestException("Slug ne može biti prazan.");
       if (normalized !== current.slug) {
-        const taken = await db.event.findUnique({ where: { slug: normalized } });
-        if (taken && taken.id !== id) throw new BadRequestException("Taj slug je već zauzet.");
+        if (await slugTaken(db, normalized, id)) throw new BadRequestException("Taj slug je već zauzet.");
         slug = normalized;
       }
     }
+    // Until it is published, the address follows the title it was made from.
+    const title = dto.title?.trim() || current.title;
+    if (!slug && !current.publishedAt && title !== current.title && current.slug.replace(/-\d+$/, "") === slugify(current.title).replace(/-\d+$/, "")) slug = await freeSlug(db, title, id);
+    if (!slug && dto.status === EventStatus.PUBLISHED) slug = await slugAtPublication(db, { ...current, title });
+    if (dto.status === EventStatus.PUBLISHED && !current.publishedAt) assertTitled({ title, slug: slug ?? current.slug });
 
     const data: Record<string, unknown> = {
       title: dto.title,
@@ -192,6 +198,7 @@ export class EventsService {
     let event;
     if (occurrences) {
       const writeSchedule = async (tx: Prisma.TransactionClient) => {
+        if (slug && current.publishedAt) await recordSlugChange(tx, id, slug);
         const retainedIds = occurrences.flatMap((item) => item.id ? [item.id] : []);
         await tx.eventOccurrence.deleteMany({
           where: { eventId: id, ...(retainedIds.length ? { id: { notIn: retainedIds } } : {}) },
@@ -216,7 +223,12 @@ export class EventsService {
       };
       event = transaction ? await writeSchedule(transaction) : await this.prisma.$transaction(writeSchedule);
     } else {
-      event = await db.event.update({ where: { id }, data });
+      const save = async (tx: Prisma.TransactionClient) => {
+        if (slug && current.publishedAt) await recordSlugChange(tx, id, slug);
+        return tx.event.update({ where: { id }, data });
+      };
+      // The old address and the new one change hands together, or not at all.
+      event = slug && current.publishedAt && !transaction ? await this.prisma.$transaction(save) : await save(db as Prisma.TransactionClient);
     }
 
     // If categoryIds supplied, replace EventCategory rows
@@ -537,7 +549,8 @@ export class EventsService {
     const cities = await db.city.findMany({ include: { county: true } });
     return cities
       .sort((a, b) => b.name.length - a.name.length)
-      .find((city) => text.split(",").map((part) => part.trim()).includes(this.normalizeKey(city.name)) || text.includes(` ${this.normalizeKey(city.name)}`) || text.endsWith(this.normalizeKey(city.name)))
+      // As a whole word: "Ulica grada Vukovara" is a street in many towns.
+      .find((city) => new RegExp(`(?:^|[\\s,])${this.normalizeKey(city.name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(text))
       ?? null;
   }
 

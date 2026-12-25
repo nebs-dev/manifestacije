@@ -1,5 +1,6 @@
 import { shiftZagrebCalendarDays } from "../common/weekend";
 import { zagrebDateKey } from "../common/zagreb-time";
+import { normalizeUrl } from "../monitored-sources/url-normalize";
 
 export type DuplicateInput = {
   title?: string; startsAt?: string | Date | null; endsAt?: string | Date | null; isAllDay?: boolean;
@@ -8,7 +9,7 @@ export type DuplicateInput = {
   sourceUrl?: string | null; organizerId?: number | null; repeatWeeklyUntil?: string;
 };
 export type DuplicateRecord = DuplicateInput & {
-  id: number; title: string; slug: string; status: string; publishedAt?: Date | null;
+  id: number; title: string; slug: string; status: string; publishedAt?: Date | null; description?: string | null;
   venue?: { name: string; address?: string | null } | null; city?: { name: string } | null;
 };
 export function normalizeDuplicateText(value?: string | null) {
@@ -21,6 +22,11 @@ export function titleSimilarity(a: string, b: string) {
 }
 const stopWords = new Set("u i na za od do the a an".split(" "));
 const generic = new Set([..."koncert koncerti vecer festival predstava radionica radionice kviz party live dj jazz rock glazba glazbeni glazbena nastup program sajam izlozba kino film ulaz besplatno presents powered by".split(" "), ...stopWords]);
+/** A year says which edition, never which event: "Advent u Našicama 2026". */
+const YEAR = /^20\d{2}$/;
+/** The town in any case: "Đakovo", "u Đakovu", "iz Našica". */
+const isTown = (token: string, city: Set<string>) => [...city].some(name => name === token
+  || (name.length >= 5 && token.length >= 4 && token.length <= name.length + 3 && token.slice(0, name.length - 1) === name.slice(0, -1)));
 const isSubset = (small: Set<string>, large: Set<string>) => [...small].every(token => large.has(token));
 /**
  * Similarity of the distinctive part of two titles: without generic words
@@ -33,7 +39,7 @@ const isSubset = (small: Set<string>, large: Set<string>) => [...small].every(to
  */
 export function coreTitleSimilarity(a: string, b: string, cityName = "") {
   const city = tokens(cityName);
-  const core = (value: string) => new Set([...tokens(value)].filter(token => !generic.has(token) && !city.has(token)));
+  const core = (value: string) => new Set([...tokens(value)].filter(token => !generic.has(token) && !YEAR.test(token) && !isTown(token, city)));
   const kinds = (value: string) => new Set([...tokens(value)].filter(token => generic.has(token) && !stopWords.has(token)));
   const kindA = kinds(a), kindB = kinds(b);
   if (!isSubset(kindA, kindB) && !isSubset(kindB, kindA)) return 0;
@@ -48,6 +54,11 @@ export function titleMatch(a: string, b: string, cityName = "") {
   const core = coreTitleSimilarity(a, b, cityName);
   return { similarity: Math.max(whole, core), reason: whole === 1 ? "Podudaranje naslova" : core > whole ? CORE_TITLE_REASON : "Sličan naslov" };
 }
+/** One page behind two addresses: tracking parameters, "www.", a trailing slash. */
+const samePage = (a?: string | null, b?: string | null) => {
+  const key = (value?: string | null) => value ? normalizeUrl(value, value)?.replace(/^https?:\/\/(www\.)?/, "") : undefined;
+  return Boolean(a && key(a) !== undefined && key(a) === key(b));
+};
 const instant = (value?: string | Date | null) => {
   if (!value || (typeof value === "string" && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value))) return null;
   const date = new Date(value); return Number.isFinite(date.getTime()) ? date : null;
@@ -95,7 +106,7 @@ export function matchDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   if (venueA && venueB && !sameVenue) return null;
   if (!venueA && !venueB && addressA && addressB && !sameAddress) return null;
   const shared = [...tokens(input.title || "")].filter(token => tokens(event.title).has(token) && token.length > 2 && !generic.has(token) && !tokens(cityA).has(token));
-  const sameSource = !!(input.sourceUrl && input.sourceUrl === event.sourceUrl);
+  const sameSource = samePage(input.sourceUrl, event.sourceUrl);
   let temporal: { reason: string; exact: boolean; start: Date; end: Date; allDay: boolean } | null = null;
   for (const a of duplicateSlots(input)) for (const b of duplicateSlots(event)) {
     const close = Math.abs(a.start.getTime() - b.start.getTime()) <= 30 * 60000;
@@ -115,4 +126,71 @@ export function matchDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   const score = Math.min(1, similarity * 0.6 + (temporal.exact ? 0.2 : 0.15) + (sameVenue ? 0.15 : sameCity ? 0.05 : 0) + (sameSource ? 0.05 : 0));
   return { score, startsAt: temporal.start, endsAt: temporal.end, isAllDay: temporal.allDay,
     reasons: [title.reason, temporal.reason, ...(sameVenue ? ["Podudaranje mjesta"] : sameCity ? ["Isti grad"] : []), ...(sameSource ? ["Ista poveznica izvora"] : [])] };
+}
+
+const SAME_START_MS = 30 * 60_000;
+const PLACE_CONFLICT_SIMILARITY = 0.85;
+/** Days a slot may span and still be one performance rather than a run. */
+const PERFORMANCE_MS = 86_400_000;
+
+const recordCity = (event: DuplicateRecord) => normalizeDuplicateText(event.city?.name || event.cityName || "");
+function sameTown(input: DuplicateInput, event: DuplicateRecord) {
+  const a = normalizeDuplicateText(input.cityName || ""), b = recordCity(event);
+  return Boolean((input.cityId && input.cityId === event.cityId) || (a && a === b));
+}
+
+/**
+ * The same act at the same start in the same town, with two spellings of the
+ * place ("Korzo", "Ulica pape Ivana Pavla II."), is far likelier one event
+ * entered twice than two events. Only for a near-identical title, and the
+ * conflict is spelled out for the person deciding.
+ */
+function placeConflict(input: DuplicateInput, event: DuplicateRecord) {
+  if (!sameTown(input, event)) return null;
+  const title = titleMatch(input.title || "", event.title, input.cityName || event.city?.name || event.cityName || "");
+  if (title.similarity < PLACE_CONFLICT_SIMILARITY) return null;
+  // Two halls can each hold a "Koncert" at eight.
+  if (!coreTitleSimilarity(input.title || "", event.title, input.cityName || event.city?.name || event.cityName || "")) return null;
+  for (const a of duplicateSlots(input)) for (const b of duplicateSlots(event)) {
+    if (Math.abs(a.start.getTime() - b.start.getTime()) > SAME_START_MS) continue;
+    const venues = Boolean(input.venueName?.trim() && (event.venue?.name || event.venueName));
+    return { score: Math.round(title.similarity * 80) / 100, startsAt: b.start, endsAt: b.end, isAllDay: b.allDay,
+      reasons: [title.reason, "Isti grad i početak", venues ? "Mjesto održavanja se razlikuje: provjerite je li isto mjesto" : "Adresa se razlikuje: provjerite je li isto mjesto"] };
+  }
+  return null;
+}
+
+/**
+ * A performance that a longer event already lists: "Kune" on the 30th while
+ * "Advent u Đakovu" runs and its description names Kune. The whole
+ * distinctive part of the title has to stand in the description, as written.
+ */
+function inProgramme(input: DuplicateInput, event: DuplicateRecord) {
+  if (!event.description || !sameTown(input, event)) return null;
+  const slots = duplicateSlots(event);
+  const runs = slots.length > 1 || slots.some(slot => slot.end.getTime() - slot.start.getTime() > PERFORMANCE_MS);
+  if (!runs) return null;
+  const town = tokens(input.cityName || event.city?.name || event.cityName || "");
+  const core = normalizeDuplicateText(input.title).split(" ").filter(token => !generic.has(token) && !YEAR.test(token) && !isTown(token, town));
+  if (core.join("").length < 4) return null;
+  const words = normalizeDuplicateText(event.description).split(" ").filter(token => !stopWords.has(token));
+  if (!` ${words.join(" ")} `.includes(` ${core.join(" ")} `)) return null;
+  const [a] = duplicateSlots(input);
+  if (!a || a.end.getTime() - a.start.getTime() > PERFORMANCE_MS) return null;
+  const day = zagrebDateKey(a.start);
+  const within = slots.find(slot => zagrebDateKey(slot.start) <= day && day <= zagrebDateKey(slot.end));
+  return within ? { score: 0.72, startsAt: within.start, endsAt: within.end, isAllDay: within.allDay, reasons: ["Već je naveden u programu tog događaja"] } : null;
+}
+
+export type DuplicateKind = "same" | "place_conflict" | "programme";
+
+/** Everything worth showing a person before they create one more event; the strictest reading first. */
+export function probableDuplicate(input: DuplicateInput, event: DuplicateRecord) {
+  const same = matchDuplicate(input, event);
+  if (same) return { ...same, kind: "same" as DuplicateKind };
+  if (event.status === "REJECTED" || (event.status === "ARCHIVED" && !event.publishedAt)) return null;
+  const conflict = placeConflict(input, event);
+  if (conflict) return { ...conflict, kind: "place_conflict" as DuplicateKind };
+  const listed = inProgramme(input, event);
+  return listed && { ...listed, kind: "programme" as DuplicateKind };
 }

@@ -15,6 +15,12 @@ export class PublicFeedController {
     return this.feed.pastEvents(query);
   }
 
+  /** Former addresses of public events, for the web's redirects. */
+  @Get("event-redirects")
+  eventRedirects() {
+    return this.feed.eventRedirects();
+  }
+
   @Get("events/:slug")
   event(@Param("slug") slug: string, @Query("preview") preview?: string) {
     return this.feed.event(slug, preview);

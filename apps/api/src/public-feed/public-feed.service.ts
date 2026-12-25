@@ -154,6 +154,15 @@ export class PublicFeedService {
     return { items, total, page, pageSize, pageCount: Math.max(1, Math.ceil(total / pageSize)) };
   }
 
+  /** Former address → present one, for events that have a public page. */
+  async eventRedirects(): Promise<Record<string, string>> {
+    const rows = await this.prisma.eventSlugRedirect.findMany({
+      where: { event: { OR: [{ status: EventStatus.PUBLISHED }, { status: EventStatus.ARCHIVED, publishedAt: { not: null } }] } },
+      select: { slug: true, event: { select: { slug: true } } },
+    });
+    return Object.fromEntries(rows.filter((row) => row.slug !== row.event.slug).map((row) => [row.slug, row.event.slug]));
+  }
+
   /** `previewToken` is an admin-issued, short-lived link for one event; with a
    *  valid one the event is served whatever its status, so an admin can read a
    *  draft on its real page. */

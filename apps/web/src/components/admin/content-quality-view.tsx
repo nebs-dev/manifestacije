@@ -8,20 +8,25 @@ import { Button, ButtonLink } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { EmptyState } from "@/components/admin/states"
 import { authedFetch } from "@/lib/admin/api"
+import { fieldLabel } from "@/lib/admin/complete-event"
 import { apiErrorText } from "@/lib/api-error"
 import {
   DEFAULT_FILTER,
   GROUP_LABELS,
+  STATE_LABELS,
   ISSUE_LABELS,
   filterDuplicates,
   filterEvents,
+  suggestionText,
   zagrebWhen,
+  type AutoCorrection,
   type ContentQualityReport,
   type DuplicatePairRow,
   type IssueGroup,
   type QualityEventRow,
   type QualityEventSummary,
   type QualityFilter,
+  type QualityIssue,
 } from "@/lib/admin/content-quality"
 
 const STATUS_LABELS: Record<string, string> = { PUBLISHED: "Objavljen", PENDING_REVIEW: "Na čekanju" }
@@ -131,7 +136,33 @@ function DuplicatePairCard({ pair, onResolved }: { pair: DuplicatePairRow; onRes
   )
 }
 
-function EventIssuesRow({ event }: { event: QualityEventRow }) {
+async function postDecision(path: string, body?: object): Promise<Response | null> {
+  try {
+    const res = await authedFetch(`/api/admin/content-quality/${path}`, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) })
+    if (res.ok) return res
+    toast.error("Odluka nije spremljena.", { description: await apiErrorText(res) })
+  } catch {
+    toast.error("Greška pri spajanju na server")
+  }
+  return null
+}
+
+const FIX_LABELS = { slug: "Napravi adresu od naslova", exhibition_range: "Pretvori u raspon dana" } as const
+
+function EventIssuesRow({ event, onSettled }: { event: QualityEventRow; onSettled: (key: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  async function decide(key: string, path: string, body: object | undefined, message: string) {
+    setBusy(true)
+    if (await postDecision(path, body)) {
+      toast.success(message)
+      onSettled(key)
+    }
+    setBusy(false)
+  }
+  const fix = (issue: QualityIssue) => {
+    if (issue.fix === "slug" && !window.confirm(`Promijeniti adresu /eventi/${event.slug} u adresu prema naslovu? Stara adresa trajno će voditi na novu.`)) return
+    void decide(`${event.id}:${issue.code}`, "issues/fix", { eventId: event.id, code: issue.code }, `Ispravljeno: #${event.id}`)
+  }
   return (
     <li aria-labelledby={`cq-event-${event.id}`} className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="flex min-w-0 flex-col gap-1">
@@ -151,7 +182,29 @@ function EventIssuesRow({ event }: { event: QualityEventRow }) {
               </span>
               {issue.evidence === "in_text" ? <Badge variant="outline" className="ml-2">u opisu</Badge> : null}
               {issue.evidence === "address_known" ? <Badge variant="outline" className="ml-2">adresa upisana</Badge> : null}
+              {issue.state && issue.state !== "review" ? <Badge variant={issue.state === "failed" ? "destructive" : "secondary"} className="ml-2">{STATE_LABELS[issue.state]}</Badge> : null}
               <span className="text-muted-foreground"> — {issue.message}</span>
+              {issue.fix ? (
+                <Button type="button" size="sm" variant="outline" className="ml-2" disabled={busy} onClick={() => fix(issue)}>{FIX_LABELS[issue.fix]}</Button>
+              ) : null}
+              {issue.fingerprint && issue.state !== "processing" ? (
+                <Button type="button" size="sm" variant="ghost" className="ml-1" disabled={busy} aria-label={`U redu je ovako: ${ISSUE_LABELS[issue.code] ?? issue.code}, #${event.id}`}
+                  onClick={() => void decide(`${event.id}:${issue.code}`, "issues/dismiss", { eventId: event.id, code: issue.code, fingerprint: issue.fingerprint }, "Više se neće prikazivati")}>
+                  U redu je ovako
+                </Button>
+              ) : null}
+            </li>
+          ))}
+          {event.suggestions?.map((suggestion) => (
+            <li key={`s-${suggestion.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <Badge variant="secondary">Prijedlog iz izvora</Badge>
+              <span className="min-w-0 break-words">
+                {suggestion.code === "field" ? <span className="font-medium">{fieldLabel(suggestion.field)}: </span> : null}
+                {suggestionText(suggestion)}
+                {suggestion.evidence ? <span className="text-muted-foreground"> („{suggestion.evidence}”)</span> : null}
+              </span>
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void decide(`s:${suggestion.id}`, `suggestions/${suggestion.id}/accept`, undefined, `Upisano: #${event.id}`)}>Upiši</Button>
+              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void decide(`s:${suggestion.id}`, `suggestions/${suggestion.id}/refuse`, undefined, "Prijedlog je odbijen")}>Odbij</Button>
             </li>
           ))}
         </ul>
@@ -160,6 +213,31 @@ function EventIssuesRow({ event }: { event: QualityEventRow }) {
         Uredi
       </ButtonLink>
     </li>
+  )
+}
+
+function correctionText(correction: AutoCorrection): string {
+  if (correction.code === "wrong_town_point") return "točka na karti premještena u grad događaja"
+  const { value } = (correction.value ?? {}) as { value?: unknown }
+  return `${fieldLabel(correction.field)}: ${suggestionText({ code: "field", proposal: { value } })}`
+}
+
+/** What the system changed on its own, so nobody has to discover it. */
+function Corrections({ corrections }: { corrections: AutoCorrection[] }) {
+  if (!corrections.length) return null
+  return (
+    <details className="rounded-xl border border-border bg-card p-4">
+      <summary className="cursor-pointer text-sm font-medium">Automatski ispravljeno u zadnjih 30 dana ({corrections.length})</summary>
+      <ul className="mt-2 flex flex-col gap-1 text-sm">
+        {corrections.map((correction) => (
+          <li key={correction.id}>
+            <a className="underline" href={`/admin/events/${correction.eventId}`}>#{correction.eventId} {correction.title}</a>
+            <span> — {correctionText(correction)}</span>
+            {correction.evidence ? <span className="text-muted-foreground"> („{correction.evidence}”)</span> : null}
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
 
@@ -179,27 +257,33 @@ export function ContentQualityView({ report }: { report: ContentQualityReport })
     () => filterDuplicates(openPairs, filter),
     [openPairs, filter],
   )
-  // An archived event leaves the notes list and every count too, as it would on a fresh report.
-  const liveEvents = useMemo(() => report.events.filter((event) => !archived.has(event.id)), [report.events, archived])
+  // Decided on this screen: gone from the list and the counts, as they would be on a fresh report.
+  const [settled, setSettled] = useState<Set<string>>(new Set())
+  const liveEvents = useMemo(() => report.events
+    .filter((event) => !archived.has(event.id))
+    .map((event) => ({
+      ...event,
+      issues: event.issues.filter((issue) => !settled.has(`${event.id}:${issue.code}`)),
+      suggestions: event.suggestions?.filter((suggestion) => !settled.has(`s:${suggestion.id}`)),
+    })), [report.events, archived, settled])
+  // What the chips count is what they show: the same "waits for a decision" choice applies.
+  const inScope = useMemo(() => filterEvents(liveEvents, { ...DEFAULT_FILTER, decisionsOnly: filter.decisionsOnly }), [liveEvents, filter.decisionsOnly])
   const counts = useMemo(() => {
-    const next = { ...report.counts }
-    for (const event of report.events) {
-      if (!archived.has(event.id)) continue
-      for (const issue of event.issues) next[issue.code] = Math.max(0, (next[issue.code] ?? 0) - 1)
-    }
+    const next: Record<string, number> = {}
+    for (const event of inScope) for (const issue of event.issues) next[issue.code] = (next[issue.code] ?? 0) + 1
     return next
-  }, [report.counts, report.events, archived])
+  }, [inScope])
   const events = useMemo(() => filterEvents(liveEvents, filter), [liveEvents, filter])
 
-  const groupCount = (group: IssueGroup) => liveEvents.filter((event) => event.issues.some((issue) => issue.group === group)).length
+  const groupCount = (group: IssueGroup) => inScope.filter((event) => event.issues.some((issue) => issue.group === group)).length
   const codes = Object.keys(ISSUE_LABELS).filter((code) => (counts[code] ?? 0) > 0)
   const openDuplicates = openPairs.length
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        {Math.max(0, report.total - archived.size)} nadolazećih objavljenih ili poslanih događaja, {liveEvents.length} s nekom napomenom. Samo za pregled:
-        ništa se ne mijenja automatski, a nedostatak neobaveznog podatka ne sprječava objavu.
+        {Math.max(0, report.total - archived.size)} nadolazećih objavljenih ili poslanih događaja, {inScope.length} {filter.decisionsOnly ? "čeka vašu odluku" : "s nekom napomenom"}.
+        Sustav sam upisuje samo ono što opis događaja nedvosmisleno navodi, i to u prazna polja. Nedostatak neobaveznog podatka ne sprječava objavu.
         {report.truncated ? " Prikazano je prvih 1000 događaja." : ""}
       </p>
 
@@ -223,6 +307,7 @@ export function ContentQualityView({ report }: { report: ContentQualityReport })
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <FilterChip active={filter.decisionsOnly} onClick={() => set({ decisionsOnly: !filter.decisionsOnly })}>Samo što traži odluku</FilterChip>
           <FilterChip active={filter.importantOnly} onClick={() => set({ importantOnly: !filter.importantOnly })}>Samo važno</FilterChip>
           <FilterChip active={filter.enteredElsewhere} onClick={() => set({ enteredElsewhere: !filter.enteredElsewhere })}>
             Podatak postoji, nije upisan
@@ -258,10 +343,12 @@ export function ContentQualityView({ report }: { report: ContentQualityReport })
         <section aria-labelledby="cq-events" className="flex flex-col gap-3">
           <h2 id="cq-events" className="text-base font-semibold">Događaji s napomenama ({events.length})</h2>
           <ul className="flex flex-col gap-2">
-            {events.map((event) => <EventIssuesRow key={event.id} event={event} />)}
+            {events.map((event) => <EventIssuesRow key={event.id} event={event} onSettled={(key) => setSettled((current) => new Set(current).add(key))} />)}
           </ul>
         </section>
       ) : null}
+
+      <Corrections corrections={report.corrected ?? []} />
 
       {duplicates.length === 0 && events.length === 0 ? (
         <EmptyState title="Ništa za ovaj odabir" description="Nijedan nadolazeći događaj nema napomenu ove vrste." />

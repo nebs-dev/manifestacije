@@ -14,7 +14,8 @@ function fixture(options: { event?: Record<string, unknown>; venue?: Record<stri
   const current = { id: 7, title: "Koncert", slug: "koncert", status: "PENDING_REVIEW", publishedAt: null, cityId: 1, cityName: "Osijek", regionId: 1, city: OSIJEK,
     address: "Kapucinska 41", lat: 45.561, lng: 18.681, venueId: null, venue: null, occurrences: [], startsAt: new Date("2099-01-01"), endsAt: null, ...options.event };
   const db = {
-    event: {
+    eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
+    event: { findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn(async ({ where }: { where: { id?: number } }) => (where.id ? current : null)),
       create: jest.fn(async ({ data }: { data: object }) => ({ id: 7, ...data })),
       update: jest.fn(async ({ data }: { data: object }) => ({ ...current, ...data })),

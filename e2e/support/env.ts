@@ -168,6 +168,8 @@ export const webServerEnv: Record<string, string> = {
   // A build directory of its own, so an E2E run never invalidates the
   // developer's `.next` (the two builds differ in NEXT_PUBLIC_API_URL).
   NEXT_DIST_DIR: ".next-e2e",
+  // Former event addresses are re-read every second instead of every minute.
+  EVENT_REDIRECT_TTL_MS: "1000",
 };
 
 export const seedEnv: Record<string, string> = {

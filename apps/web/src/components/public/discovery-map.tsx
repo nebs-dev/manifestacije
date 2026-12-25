@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { MapContainer, TileLayer, Marker, Popup, useMap, useMapEvents } from "react-leaflet"
 import L from "leaflet"
 import {
-  buildClusterIndex, CROATIA_BOUNDS, clusterAriaLabel, eventsLabel, clusterExpansionZoom, clustersIn, eventSetKey, MAP_MAX_ZOOM, siteAriaLabel, viewportFor,
+  APPROXIMATE_LOCATION, buildClusterIndex, CROATIA_BOUNDS, clusterAriaLabel, eventsLabel, clusterExpansionZoom, clustersIn, eventSetKey, isApproximate, MAP_MAX_ZOOM, siteAriaLabel, viewportFor,
   type MapItem,
 } from "@/lib/map-clusters"
 import { coordsFor, priceLabel, regionName, type CroEvent } from "@/lib/data"
@@ -18,13 +18,14 @@ if (!tileUrl) {
   console.warn("[mapa] NEXT_PUBLIC_CARTO_BASEMAP_KEY is missing; CARTO tiles are disabled.")
 }
 
-function markerIcon(active: boolean, count?: number) {
+/** A dashed, paler pin says the place in the town is not known. */
+function markerIcon(active: boolean, count?: number, approximate = false) {
   const fill = active ? "oklch(0.79 0.135 67)" : "oklch(0.38 0.088 256)"
   const scale = active ? "scale(1.15)" : "scale(1)"
   const html = `
     <div style="transform: ${scale}; transform-origin: 50% 100%; transition: transform .15s;">
       <svg width="34" height="44" viewBox="0 0 34 44" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M17 0C7.6 0 0 7.5 0 16.8 0 29.4 17 44 17 44s17-14.6 17-27.2C34 7.5 26.4 0 17 0Z" fill="${fill}"/>
+        <path d="M17 0C7.6 0 0 7.5 0 16.8 0 29.4 17 44 17 44s17-14.6 17-27.2C34 7.5 26.4 0 17 0Z" fill="${fill}"${approximate ? ' fill-opacity="0.55" stroke="' + fill + '" stroke-width="2" stroke-dasharray="4 3"' : ""}/>
         <circle cx="17" cy="16.5" r="${count ? 10 : 6}" fill="white"/>${count ? `<text x="17" y="21" text-anchor="middle" font-size="12" font-weight="700" fill="${fill}" font-family="sans-serif">${count > 99 ? "99+" : count}</text>` : ""}
       </svg>
     </div>`
@@ -141,6 +142,7 @@ function EventPopup({ e }: { e: CroEvent }) {
       <span className="block text-xs text-neutral-500">
         {e.city} · {regionName(e.region)}
       </span>
+      {isApproximate(e) && <span className="block text-xs italic text-neutral-500">{APPROXIMATE_LOCATION}</span>}
       <span className="mt-1 block text-xs font-medium">{priceLabel(e)}</span>
       <PrefetchEventLink heroImage={e.heroImage ?? e.image} href={`/eventi/${e.slug}?from=mapa`} className="mt-1 block text-xs font-semibold text-blue-700 underline">
         Pogledaj detalje
@@ -186,16 +188,19 @@ function ClusteredMarkers({ events, selected, onSelect }: { events: CroEvent[]; 
     if (list.length > 1) {
       // Several events at one place: a list popup, never a zoom the user
       // cannot finish. The label is set on add and every time the popup opens.
-      const label = siteAriaLabel(list.length)
+      // One precise event among them does not make the others precise.
+      const approximate = list.some(isApproximate)
+      const label = siteAriaLabel(list.length, approximate)
       return (
         <Marker
           key={`s-${item.slugs.join(",")}`}
           position={item.position}
-          icon={markerIcon(list.some((e) => e.slug === selected), list.length)}
+          icon={markerIcon(list.some((e) => e.slug === selected), list.length, approximate)}
           eventHandlers={{ add: (added) => setLabel(added.target as L.Marker, label) }}
         >
           <Popup>
-            <span className="block font-semibold leading-tight">{eventsLabel(list.length)} na ovoj lokaciji</span>
+            <span className="block font-semibold leading-tight">{eventsLabel(list.length)} {approximate ? `u gradu ${list[0].city}` : "na ovoj lokaciji"}</span>
+            {approximate && <span className="block text-xs italic text-neutral-500">{APPROXIMATE_LOCATION}</span>}
             <ul className="mt-1 flex max-h-48 flex-col gap-1.5 overflow-y-auto">
               {list.map((e) => (
                 <li key={e.slug}>
@@ -215,12 +220,12 @@ function ClusteredMarkers({ events, selected, onSelect }: { events: CroEvent[]; 
       <Marker
         key={e.slug}
         position={item.position}
-        icon={markerIcon(e.slug === selected)}
+        icon={markerIcon(e.slug === selected, undefined, isApproximate(e))}
         eventHandlers={{
           click: () => onSelect(e.slug),
           // Leaflet gives a keyboard-focusable marker role="button" but no
           // name; the event's title is the name (UX-005, aria-command-name).
-          add: (added) => setLabel(added.target as L.Marker, e.title),
+          add: (added) => setLabel(added.target as L.Marker, isApproximate(e) ? `${e.title} (približna lokacija)` : e.title),
         }}
       >
         <Popup><EventPopup e={e} /></Popup>
