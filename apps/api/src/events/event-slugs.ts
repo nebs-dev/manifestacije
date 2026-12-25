@@ -22,29 +22,37 @@ export function isPlaceholderSlug(slug: string, title: string): boolean {
   return own.size > 0 && titled.size > 0 && ![...own].some((word) => titled.has(word));
 }
 
+/** Whether another event has this address, or had it. One query: every save asks. */
+export async function slugTaken(db: Db, slug: string, eventId?: number): Promise<boolean> {
+  return Boolean(await db.event.findFirst({
+    where: { OR: [{ slug }, { slugRedirects: { some: { slug } } }], ...(eventId ? { NOT: { id: eventId } } : {}) },
+    select: { id: true },
+  }));
+}
+
 /** A free slug for this title. The event's own current and former addresses count as free. */
 export function freeSlug(db: Db, title: string, eventId?: number): Promise<string> {
-  return uniqueSlug(title, async (slug) => {
-    const [event, former] = [
-      await db.event.findUnique({ where: { slug }, select: { id: true } }),
-      await db.eventSlugRedirect.findUnique({ where: { slug }, select: { eventId: true } }),
-    ];
-    return Boolean((event && event.id !== eventId) || (former && former.eventId !== eventId));
-  });
+  return uniqueSlug(title, (slug) => slugTaken(db, slug, eventId));
+}
+
+export function assertTitled(event: { title: string; slug: string }): void {
+  if (event.title.trim() === UNTITLED && isPlaceholderSlug(event.slug, event.title)) throw new BadRequestException("Unesite naziv događaja prije objave.");
 }
 
 /** The slug an event gets as it is published for the first time, when the one it has will not do. */
 export async function slugAtPublication(db: Db, event: { id: number; title: string; slug: string; publishedAt: Date | null }): Promise<string | undefined> {
   if (event.publishedAt || !isPlaceholderSlug(event.slug, event.title)) return undefined;
-  if (event.title.trim() === UNTITLED) throw new BadRequestException("Unesite naziv događaja prije objave.");
+  assertTitled(event);
   return freeSlug(db, event.title, event.id);
 }
 
-/** Moves an event to another address, leaving a redirect when the old one was ever public. */
+/**
+ * Moves a published event to another address (one `slugTaken` has cleared),
+ * leaving a redirect at the old one. An event that was never public has no
+ * former address worth keeping.
+ */
 export async function recordSlugChange(db: Db, event: { id: number; slug: string; publishedAt: Date | null }, next: string): Promise<void> {
-  if (next === event.slug) return;
-  const former = await db.eventSlugRedirect.findUnique({ where: { slug: next }, select: { eventId: true } });
-  if (former && former.eventId !== event.id) throw new BadRequestException("Ta adresa vodi na drugi događaj.");
-  if (former) await db.eventSlugRedirect.delete({ where: { slug: next } });
-  if (event.publishedAt) await db.eventSlugRedirect.upsert({ where: { slug: event.slug }, update: { eventId: event.id }, create: { slug: event.slug, eventId: event.id } });
+  if (next === event.slug || !event.publishedAt) return;
+  await db.eventSlugRedirect.deleteMany({ where: { slug: next, eventId: event.id } });
+  await db.eventSlugRedirect.upsert({ where: { slug: event.slug }, update: { eventId: event.id }, create: { slug: event.slug, eventId: event.id } });
 }

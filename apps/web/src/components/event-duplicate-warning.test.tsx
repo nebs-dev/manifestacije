@@ -141,6 +141,8 @@ describe("shared advisory duplicate warning", () => {
     await render(<EventDuplicateWarning {...props} onComplete={complete} />)
     await click("Dopuni postojeći događaj")
     expect(complete).toHaveBeenCalledWith(7)
+    await render(<EventDuplicateWarning {...props} result={{ matches: [{ ...match, kind: "programme" }], hiddenMatch: false }} onComplete={complete} />)
+    expect(container.textContent).not.toContain("Dopuni postojeći događaj")
   })
   it("discloses no details for a private match and rejects unsafe record links", async () => {
     await render(<EventDuplicateWarning result={{ matches: [], hiddenMatch: true }} checking={false} confirming={false} onContinue={() => {}} onCancel={() => {}} />)

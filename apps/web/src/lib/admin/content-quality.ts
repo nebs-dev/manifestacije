@@ -171,7 +171,8 @@ export function zagrebWhen(iso: string | null, allDay = false): string {
 /** A suggestion in words: "Cijena: 7 €". */
 export function suggestionText(suggestion: Pick<QualitySuggestion, "code" | "proposal">): string {
   if (suggestion.code === "source_schedule") {
-    return `Izvor sada navodi početak ${zagrebWhen(String(suggestion.proposal.startsAt))}.`
+    const { startsAt, endsAt, isAllDay } = suggestion.proposal as { startsAt: string; endsAt?: string | null; isAllDay?: boolean }
+    return `Izvor sada navodi drugi termin: ${zagrebWhen(startsAt, isAllDay)}${endsAt ? ` – ${zagrebWhen(endsAt, isAllDay)}` : ""}.`
   }
   const { value } = suggestion.proposal
   if (typeof value === "boolean") return value ? "ulaz slobodan" : "ulaz se plaća"

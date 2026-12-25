@@ -3,7 +3,7 @@ import { BadRequestException, Injectable, NotFoundException, Optional } from "@n
 import { EventStatus, EventSourceKind, OrganizerStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { slugify } from "../common/slug";
-import { freeSlug, recordSlugChange, slugAtPublication, UNTITLED } from "./event-slugs";
+import { freeSlug, recordSlugChange, slugAtPublication, slugTaken, UNTITLED } from "./event-slugs";
 import { findOrCreateCity } from "../common/city-resolver";
 import { LocationsService, placeOf } from "../locations/locations.service";
 import { cleanAddress, farFromTown, normalizeText, placeMoved, samePoint, validPoint, type Place, type Point } from "../locations/place";
@@ -125,8 +125,7 @@ export class EventsService {
       const normalized = slugify(dto.slug);
       if (!normalized) throw new BadRequestException("Slug ne može biti prazan.");
       if (normalized !== current.slug) {
-        const taken = await db.event.findUnique({ where: { slug: normalized } });
-        if (taken && taken.id !== id) throw new BadRequestException("Taj slug je već zauzet.");
+        if (await slugTaken(db, normalized, id)) throw new BadRequestException("Taj slug je već zauzet.");
         slug = normalized;
       }
     }
@@ -544,7 +543,8 @@ export class EventsService {
     const cities = await db.city.findMany({ include: { county: true } });
     return cities
       .sort((a, b) => b.name.length - a.name.length)
-      .find((city) => text.split(",").map((part) => part.trim()).includes(this.normalizeKey(city.name)) || text.includes(` ${this.normalizeKey(city.name)}`) || text.endsWith(this.normalizeKey(city.name)))
+      // As a whole word: "Ulica grada Vukovara" is a street in many towns.
+      .find((city) => new RegExp(`(?:^|[\\s,])${this.normalizeKey(city.name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(text))
       ?? null;
   }
 

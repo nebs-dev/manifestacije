@@ -1,4 +1,4 @@
-import { freeSlug, slugAtPublication } from "../events/event-slugs";
+import { assertTitled, freeSlug, slugAtPublication } from "../events/event-slugs";
 import { candidateNeedsReview } from "../ai-parser/date-evidence";
 import { currentEventsWhere, LocationsService } from "../locations/locations.service";
 import { candidatePlace, pointAfterEdit, validPoint } from "../locations/place";
@@ -19,14 +19,6 @@ import { safeFetch } from "../common/ssrf";
 
 import { afterCommitTelemetry } from "../observability/after-commit";
 
-/** True only when the host really is our Cloudinary delivery domain. */
-function isOurCloudinary(url: string): boolean {
-  try {
-    return new URL(url).hostname === "res.cloudinary.com";
-  } catch {
-    return false;
-  }
-}
 import { assertManualTitle, EventsService } from "../events/events.service";
 import { AiEventParserService, MAX_PARSE_IMAGES, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
 import { DuplicatesService } from "../duplicates/duplicates.service";
@@ -37,7 +29,7 @@ import { formatHrDate } from "../email/format-date";
 import { AdminEventDto, CandidateOverrideDto, ManualEmailDto, OrganizerAdminDto, ParseUrlDto, SplitWeeklySeriesDto, SupplementDto, UpdateEventSourceDto } from "./admin.dto";
 import { hasPublicEventOutput, RevalidateService } from "./revalidate.service";
 import { shiftZagrebCalendarDays, zagrebLocalToUtc } from "../common/weekend";
-import { UploadsService } from "./uploads.service";
+import { keepImage, UploadsService } from "./uploads.service";
 
 import { NotificationsService } from "./notifications.service";
 
@@ -140,6 +132,8 @@ export class AdminService {
 
     if (status === EventStatus.PUBLISHED) {
       const unpublished = await this.prisma.event.findMany({ where: { id: { in: eventIds }, publishedAt: null }, select: { id: true, title: true, slug: true, publishedAt: true } });
+      // All of them, before the first is changed.
+      unpublished.forEach(assertTitled);
       for (const event of unpublished) {
         const slug = await slugAtPublication(this.prisma, event);
         if (slug) await this.prisma.event.update({ where: { id: event.id }, data: { slug } });
@@ -1145,7 +1139,7 @@ export class AdminService {
     if (categoryIds?.[0] && !category) throw new BadRequestException(`Category '${categoryIds[0]}' not found in taxonomy`);
 
     const organizerId = organizerOverride ?? source.organizerId ?? await this.findOrCreateOrganizerId(candidate.organizerName, db);
-    const imageUrl = await this.rehostCandidateImage(candidate.imageUrl);
+    const imageUrl = await keepImage(this.uploads, candidate.imageUrl);
 
     const event = await this.events.createFromDto(
       {
@@ -2052,20 +2046,6 @@ export class AdminService {
         typeof value === "string" ? value.trim() : value,
       ]).filter(([key, value]) => key !== "categoryIds" && value !== undefined)
     ) as Partial<ParsedEventCandidate>;
-  }
-
-  /** Copies a scraped image onto our own CDN at approval time, so the event
-   *  keeps its poster even after the source rotates or deletes the file.
-   *  Anything already hosted by us is left alone, and a failed copy silently
-   *  keeps the original URL rather than losing the image entirely. */
-  private async rehostCandidateImage(imageUrl?: string): Promise<string | undefined> {
-    const url = safeHttpUrlOrUndefined(imageUrl);
-    // Exact hostname, not a substring: "https://evil.example/res.cloudinary.com/x"
-    // contains the string and would have been treated as already ours, leaving
-    // an attacker-controlled URL as the stored image.
-    if (!url || isOurCloudinary(url)) return url;
-    const uploaded = await this.uploads.uploadEventImageFromUrl(url);
-    return uploaded?.imageUrl ?? url;
   }
 
   private async findOrCreateOrganizerId(name?: string, db: Prisma.TransactionClient = this.prisma): Promise<number | undefined> {

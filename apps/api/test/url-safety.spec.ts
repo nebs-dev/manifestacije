@@ -169,10 +169,10 @@ function organizerFixture() {
     publishedAt: null, cityId: 1, regionId: 1, startsAt: new Date("2099-09-05T12:00:00Z"), endsAt: null, occurrences: [],
   };
   const prisma: any = {
-    eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
+    eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
     event: {
       findUnique: jest.fn().mockImplementation(async ({ where }) => where.id ? current : null),
-      findFirst: jest.fn().mockResolvedValue(current),
+      findFirst: jest.fn().mockImplementation(async ({ where }) => (where.OR ? null : current)),
       count: jest.fn().mockResolvedValue(0),
       create: jest.fn().mockImplementation(async ({ data }) => ({ id: 2, ...data, occurrences: [] })),
       update: jest.fn().mockImplementation(async ({ data }) => ({ ...current, ...data })),

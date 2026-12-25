@@ -1,15 +1,20 @@
-import { freeSlug, isPlaceholderSlug, recordSlugChange, slugAtPublication } from "../src/events/event-slugs";
+import { freeSlug, isPlaceholderSlug, recordSlugChange, slugAtPublication, slugTaken } from "../src/events/event-slugs";
 
 /** The two tables, in memory. */
 function tables(events: { id: number; slug: string }[], redirects: Record<string, number> = {}) {
   return {
     redirects,
     db: {
-      event: { findUnique: async ({ where }: { where: { slug: string } }) => events.find((row) => row.slug === where.slug) ?? null },
+      event: {
+        findFirst: async ({ where }: { where: { OR: [{ slug: string }, unknown]; NOT?: { id: number } } }) => {
+          const { slug } = where.OR[0];
+          const holders = [...events.filter((row) => row.slug === slug), ...(slug in redirects ? [{ id: redirects[slug] }] : [])];
+          return holders.find((row) => row.id !== where.NOT?.id) ?? null;
+        },
+      },
       eventSlugRedirect: {
-        findUnique: async ({ where }: { where: { slug: string } }) => (where.slug in redirects ? { eventId: redirects[where.slug] } : null),
         upsert: async ({ create }: { create: { slug: string; eventId: number } }) => { redirects[create.slug] = create.eventId; },
-        delete: async ({ where }: { where: { slug: string } }) => { delete redirects[where.slug]; },
+        deleteMany: async ({ where }: { where: { slug: string; eventId: number } }) => { if (redirects[where.slug] === where.eventId) delete redirects[where.slug]; },
       },
     } as never,
   };
@@ -44,5 +49,6 @@ it("former addresses all lead straight to the event: no chain, no loop, and only
   expect(redirects).toEqual({ b: 5, c: 5 });
   await recordSlugChange(db, { id: 6, slug: "nacrt", publishedAt: null }, "d");
   expect(redirects.nacrt).toBeUndefined();
-  await expect(recordSlugChange(db, { id: 6, slug: "d", publishedAt: null }, "b")).rejects.toThrow("drugi događaj");
+  expect(await slugTaken(db, "b", 6)).toBe(true);
+  expect(await slugTaken(db, "b", 5)).toBe(false);
 });

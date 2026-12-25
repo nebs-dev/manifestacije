@@ -398,7 +398,10 @@ export function ParsedCandidateCard({
     if (busy) return
     setBusy(true)
     try {
-      const { ok, message } = await completeEvent(eventId, { sourceId: Number(candidate.sourceId), candidateIndex: candidate.candidateIndex })
+      const { ok, message } = await completeEvent(eventId, { sourceId: Number(candidate.sourceId), candidateIndex: candidate.candidateIndex, candidate: {
+        description: form.description, isFree: form.isFree, priceText: form.priceText, ticketUrl: form.ticketUrl, sourceUrl: form.sourceUrl,
+        imageUrl: image.imageUrl, venueName: form.venueName, address: form.address,
+      } })
       if (!ok) { toast.error("Dopuna nije uspjela", { description: message }); return }
       toast.success(message)
       settle()
@@ -541,7 +544,7 @@ export function ParsedCandidateCard({
               <span className="text-muted-foreground">
                 Provjeri prije kreiranja — ako je ovo ipak drugi event, kreiraj ga normalno.
               </span>
-              {isPending && (
+              {isPending && candidate._existingMatch?.kind !== "programme" && (
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void completeExisting(candidate._existingEventId!)}>
                   Dopuni postojeći događaj
                 </Button>

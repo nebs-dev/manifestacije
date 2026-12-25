@@ -35,6 +35,9 @@ describe("an exhibition that opens at 18:00 and hangs for weeks", () => {
     ["one with its own list of dates", { occurrences: [{ startsAt: "2027-01-07T17:00:00.000Z" }] }],
     ["a festival of several days", { title: "Zimski festival", description: "", category: "glazba" }],
     ["a permanent display", { title: "Stalna izložba grada" }],
+    ["a weekend with a new line-up", { title: "Nova postava – rock vikend", description: "", category: "glazba", endsAt: "2027-01-10T01:00:00.000Z" }],
+    ["workshops beside an exhibition", { title: "Radionice uz izložbu" }],
+    ["two days, which a person decides", { endsAt: "2027-01-09T17:00:00.000Z" }],
   ])("leaves alone %s", (_name, over) => { expect(exhibitionRange({ ...exhibition, ...over })).toBeNull(); });
 });
 
@@ -50,6 +53,10 @@ describe("candidates are set right before anybody reviews them", () => {
     expect(overnightEnd({ startsAt: "2027-01-08T21:00:00Z", endsAt: "2027-01-08T03:00:00Z" })?.toISOString()).toBe("2027-01-09T03:00:00.000Z");
     expect(overnightEnd({ startsAt: "2027-03-27T21:00:00Z", endsAt: "2027-03-27T03:00:00Z" })?.toISOString()).toBe("2027-03-28T02:00:00.000Z");
     expect(overnightEnd({ startsAt: "2027-01-08T19:00:00Z", endsAt: "2027-01-08T17:00:00Z" })).toBeNull();
+  });
+  it("every night of a run ends the next morning", () => {
+    const [night] = repairCandidateSchedule({ ...candidate, title: "Party", category: "nocni-zivot", occurrences: [{ startsAt: "2099-01-08T21:00:00Z", endsAt: "2099-01-08T03:00:00Z" }] }).occurrences!;
+    expect(night.endsAt).toBe("2099-01-09T03:00:00.000Z");
   });
   it("one already decided is not touched", () => {
     const decided = { ...candidate, _status: "created" };

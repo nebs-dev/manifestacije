@@ -3,9 +3,12 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { Cron } from "@nestjs/schedule";
 import { ContentFindingStatus, EventStatus, LocationStatus, Prisma } from "@prisma/client";
 import { hasPublicEventOutput, RevalidateService } from "../admin/revalidate.service";
+import { keepImage, UploadsService } from "../admin/uploads.service";
 import { AiEventParserService, type ParsedEventCandidate, type ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
 import { plainText } from "../common/rich-text";
+import { slugify } from "../common/slug";
 import { safeHttpUrlOrUndefined } from "../common/safe-url";
+import { formatZagrebIso, parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
 import { coreTitleSimilarity, probableDuplicate } from "../duplicates/duplicate-matching";
 import { freeSlug } from "../events/event-slugs";
 import type { EventUpsertDto } from "../events/event.dto";
@@ -18,8 +21,10 @@ import { PrismaService } from "../prisma/prisma.service";
 import { exhibitionRange } from "../schedule/schedule-rules";
 import { factsIn } from "./facts";
 
-/** Fields an event may be completed with. Never its title, date or organizer: those are decisions. */
-export const FILLABLE = ["description", "isFree", "priceText", "ticketUrl", "sourceUrl", "imageUrl", "venueName", "address"] as const;
+/** Fields an event may be completed with. Never its title or date: those are decisions. */
+export const FILLABLE = ["description", "isFree", "priceText", "ticketUrl", "sourceUrl", "imageUrl", "venueName", "address", "organizerName", "category"] as const;
+/** What a text states in so many words may be written unattended; where it is, who holds it and what kind it is are for a person. */
+const UNATTENDED: readonly Fillable[] = ["isFree", "priceText", "ticketUrl"];
 export type Fillable = (typeof FILLABLE)[number];
 export type FillValues = Partial<{ [K in Fillable]: K extends "isFree" ? boolean | null : string | null }>;
 type Proposal = { value: string | boolean; evidence?: string };
@@ -28,7 +33,7 @@ type Proposals = Partial<Record<Fillable, Proposal>>;
 const eventSelect = {
   id: true, title: true, slug: true, status: true, publishedAt: true, description: true, startsAt: true, endsAt: true, isAllDay: true,
   isFree: true, priceText: true, ticketUrl: true, sourceUrl: true, imageUrl: true, address: true, lat: true, lng: true,
-  venueId: true, cityId: true, cityName: true,
+  venueId: true, cityId: true, cityName: true, organizerId: true,
   city: { select: { name: true, lat: true, lng: true } }, venue: { select: { name: true, address: true, lat: true, lng: true } },
   category: { select: { slug: true } }, occurrences: { select: { startsAt: true, endsAt: true, isAllDay: true }, orderBy: { startsAt: "asc" } },
 } satisfies Prisma.EventSelect;
@@ -44,27 +49,33 @@ const NOT_A_SOURCE = /(?:^|\.)(?:youtube\.com|youtu\.be|instagram\.com|tiktok\.c
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 24);
 
-/** The fields this event lacks, out of the ones offered. A value an event already has always stands. */
-export function missingValues(event: EnrichableEvent, offered: Proposals): Proposals {
-  const missing: Proposals = {};
-  const take = (field: Fillable) => { if (offered[field] !== undefined && offered[field]!.value !== "") missing[field] = offered[field]; };
+type Completable = Pick<EnrichableEvent, "title" | "description" | "isFree" | "priceText" | "ticketUrl" | "sourceUrl" | "imageUrl" | "address" | "venueId" | "venue" | "city" | "cityName" | "organizerId" | "category">;
+
+/** Whether this value has somewhere to go: the event has none of its own, and it says something new. */
+export function isOpen(event: Completable, field: Fillable, value: unknown): boolean {
+  const text = String(value ?? "").trim();
+  if (!text) return false;
   const own = plainText(event.description);
-  if ((!own || normalizeText(own) === normalizeText(event.title)) && String(offered.description?.value ?? "").trim().length >= MIN_DESCRIPTION) take("description");
-  if (!event.priceText?.trim() && event.isFree !== true) {
-    // A price and "free" are one statement; a stored "paid" keeps only its amount open.
-    if (event.isFree === null) take("isFree");
-    if (missing.isFree?.value !== true) take("priceText");
-  }
-  if (!event.ticketUrl) take("ticketUrl");
-  if (!event.sourceUrl) take("sourceUrl");
-  if (!event.imageUrl) take("imageUrl");
-  const place = placeOf(event);
-  if (!event.venueId && !cleanAddress(place)) {
+  switch (field) {
+    case "description": return (!own || normalizeText(own) === normalizeText(event.title)) && text.length >= MIN_DESCRIPTION;
+    // A price and "free" are one statement.
+    case "isFree": return event.isFree === null && !(value === true && event.priceText?.trim());
+    case "priceText": return !event.priceText?.trim() && event.isFree !== true;
     // "Mjesto: Osijek" names the town the event already has, not a venue in it.
-    if (normalizeTown(String(offered.venueName?.value ?? "")) !== normalizeTown(place.cityName)) take("venueName");
-    take("address");
+    case "venueName": return !event.venueId && normalizeTown(text) !== normalizeTown(placeOf(event).cityName);
+    case "address": return !event.address?.trim() && !event.venue?.address;
+    case "organizerName": return !event.organizerId;
+    case "category": return event.category.slug === "ostalo" && text !== "ostalo";
+    default: return !event[field];
   }
-  else if (!event.address?.trim() && !event.venue?.address) take("address");
+}
+
+/** The fields this event lacks, out of the ones offered. A value an event already has always stands. */
+export function missingValues(event: Completable, offered: Proposals): Proposals {
+  const missing = Object.fromEntries(FILLABLE.filter((field) => offered[field] && isOpen(event, field, offered[field]!.value)).map((field) => [field, offered[field]])) as Proposals;
+  if (missing.isFree?.value === true) delete missing.priceText;
+  // An event with an address of its own is placed; which venue that is, is asked only by itself.
+  if (missing.venueName && Object.keys(offered).length > 1 && cleanAddress(placeOf(event))) delete missing.venueName;
   return missing;
 }
 
@@ -75,6 +86,7 @@ export function offeredBy(candidate: Partial<ParsedEventCandidate> & { sourceUrl
   const offered: Proposals = {
     description: text(candidate.description), priceText: text(candidate.priceText), ticketUrl: url(candidate.ticketUrl, true),
     sourceUrl: url(candidate.sourceUrl), imageUrl: url(candidate.imageUrl), venueName: text(candidate.venueName), address: text(candidate.address),
+    organizerName: text(candidate.organizerName), category: text(candidate.category),
     ...(typeof candidate.isFree === "boolean" ? { isFree: { value: candidate.isFree } } : {}),
   };
   return Object.fromEntries(Object.entries(offered).filter(([, proposal]) => proposal)) as Proposals;
@@ -99,22 +111,31 @@ export class EnrichmentService {
     private readonly revalidate: RevalidateService,
     private readonly parser: AiEventParserService,
     @Optional() private readonly locations?: LocationsService,
+    @Optional() private readonly uploads?: UploadsService,
   ) {}
 
   /**
    * Writes the missing ones of these values. `userId` is the person who asked;
-   * without one it is the automation, which also respects earlier refusals.
+   * without one it is the automation, which writes only what `UNATTENDED`
+   * lists, and never a field that was filled before or refused: one that is
+   * empty again was emptied by a person.
    */
   async fill(eventId: number, offered: Proposals, meta: { source: string; userId?: number }): Promise<{ filled: Fillable[] }> {
+    const image = offered.imageUrl?.value ? await keepImage(this.uploads, String(offered.imageUrl.value)) : undefined;
     const outcome = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE`;
       const event = await tx.event.findUnique({ where: { id: eventId }, select: eventSelect });
       if (!event) throw new NotFoundException("Događaj nije pronađen.");
       let missing = missingValues(event, offered);
       if (!meta.userId) {
-        const refused = await tx.contentFinding.findMany({ where: { eventId, code: "field", status: { in: [ContentFindingStatus.DISMISSED, ContentFindingStatus.REVERTED] } }, select: { field: true, fingerprint: true } });
-        missing = Object.fromEntries(Object.entries(missing).filter(([field, proposal]) => !refused.some((row) => row.field === field && row.fingerprint === hash(proposal!.value)))) as Proposals;
+        const decided = await tx.contentFinding.findMany({ where: { eventId, code: "field", status: { in: [ContentFindingStatus.DISMISSED, ContentFindingStatus.APPLIED] } }, select: { field: true, fingerprint: true, status: true } });
+        missing = Object.fromEntries(Object.entries(missing).filter(([field, proposal]) => UNATTENDED.includes(field as Fillable)
+          && !decided.some((row) => row.field === field && (row.status === ContentFindingStatus.APPLIED || row.fingerprint === hash(proposal!.value))))) as Proposals;
       }
+      const { organizerName, category, ...plain } = missing;
+      const [organizerId, categoryId] = [organizerName && (await this.knownOrganizer(String(organizerName.value), tx))?.id, category && (await tx.category.findUnique({ where: { slug: String(category.value) }, select: { id: true } }))?.id];
+      if (!organizerId) delete missing.organizerName;
+      if (!categoryId) delete missing.category;
       const fields = Object.keys(missing) as Fillable[];
       if (!fields.length) return { event, fields };
       // An organizer's change waiting for review compares itself with the event as it is.
@@ -122,15 +143,18 @@ export class EnrichmentService {
         if (!meta.userId) return { event, fields: [] };
         throw new ConflictException("Organizator je predložio izmjene ovog događaja. Najprije ih odobrite ili odbijte.");
       }
-      const dto = Object.fromEntries(fields.map((field) => [field, missing[field]!.value])) as Partial<EventUpsertDto>;
-      await this.events.updateEvent(eventId, dto, tx);
+      const dto = Object.fromEntries(Object.entries(plain).map(([field, proposal]) => [field, proposal!.value])) as Partial<EventUpsertDto>;
+      if (missing.imageUrl && image) dto.imageUrl = image;
+      if (organizerId) dto.organizerId = organizerId;
+      if (categoryId) Object.assign(dto, { categoryId, categoryIds: [categoryId] });
+      await this.write(event, dto, tx);
       const previous: Record<Fillable, unknown> = {
         description: event.description, isFree: event.isFree, priceText: event.priceText, ticketUrl: event.ticketUrl, sourceUrl: event.sourceUrl,
-        imageUrl: event.imageUrl, venueName: event.venue?.name ?? null, address: event.address,
+        imageUrl: event.imageUrl, venueName: event.venue?.name ?? null, address: event.address, organizerName: null, category: event.category.slug,
       };
       for (const field of fields) {
         const { value, evidence } = missing[field]!;
-        await this.write(tx, { eventId, code: "field", field, fingerprint: hash(value) }, {
+        await this.record(tx, { eventId, code: "field", field, fingerprint: hash(value) }, {
           status: ContentFindingStatus.APPLIED, proposal: { value }, previous: { value: previous[field] ?? null } as Prisma.InputJsonObject,
           evidence: evidence ?? null, source: meta.source, decidedByUserId: meta.userId ?? null,
         });
@@ -141,32 +165,78 @@ export class EnrichmentService {
     return { filled: outcome.fields };
   }
 
+  /**
+   * Completes the event and nothing else: other events are held at its venue,
+   * its point may have been set by hand, and an address is not a move to
+   * another town.
+   */
+  private async write(event: EnrichableEvent, dto: Partial<EventUpsertDto>, tx: Prisma.TransactionClient) {
+    // A venue named alone brings its own address along, unless the event's is stated again.
+    if (dto.venueName && !dto.address && event.address?.trim()) dto = { ...dto, address: event.address };
+    const { address, ...rest } = dto;
+    const known = address && dto.venueName && event.cityId
+      ? await tx.venue.findUnique({ where: { slug_cityId: { slug: slugify(dto.venueName), cityId: event.cityId } }, select: { address: true } }) : null;
+    // An address given together with a venue would become the venue's own.
+    if (known && address !== event.address) {
+      await this.events.updateEvent(event.id, rest, tx);
+      if (normalizeText(known.address) !== normalizeText(address)) await this.events.updateEvent(event.id, { address }, tx);
+    } else {
+      await this.events.updateEvent(event.id, dto, tx);
+    }
+    if (!address && !dto.venueName) return;
+    const after = await tx.event.findUniqueOrThrow({ where: { id: event.id }, select: { cityId: true } });
+    if (event.cityId && after.cityId !== event.cityId) throw new ConflictException("Adresa je u drugom gradu nego događaj. Provjerite grad i upišite adresu u uređivaču.");
+    const point = validPoint(event.lat, event.lng);
+    if (point && !farFromTown(point, event.city)) await tx.event.update({ where: { id: event.id }, data: point });
+  }
+
+  private async knownOrganizer(name: string, db: Pick<Prisma.TransactionClient, "organizer"> = this.prisma) {
+    const wanted = normalizeText(name);
+    return (await db.organizer.findMany({ select: { id: true, name: true } })).find((row) => wanted && normalizeText(row.name) === wanted);
+  }
+
   /** Records what a source adds to an event, for a person to accept. Known and decided ones are left as they are. */
   async suggest(eventId: number, offered: Proposals, source: string): Promise<number> {
     const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: eventSelect });
     if (!event) return 0;
-    const rows = Object.entries(missingValues(event, offered)).map(([field, proposal]) => ({
+    const missing = missingValues(event, offered);
+    // Only an organizer we have: a new one is entered by a person.
+    if (missing.organizerName && !(await this.knownOrganizer(String(missing.organizerName.value)))) delete missing.organizerName;
+    const rows = Object.entries(missing).map(([field, proposal]) => ({
       eventId, code: "field", field, fingerprint: hash(proposal!.value), proposal: { value: proposal!.value }, evidence: proposal!.evidence ?? null, source,
     }));
     return rows.length ? (await this.prisma.contentFinding.createMany({ data: rows, skipDuplicates: true })).count : 0;
   }
 
-  /** The source now gives another date than the event has. Only ever a question. */
-  async suggestSchedule(eventId: number, schedule: { startsAt: string; endsAt?: string | null }, source: string): Promise<boolean> {
-    const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { startsAt: true, occurrences: { select: { startsAt: true } } } });
-    const start = new Date(schedule.startsAt);
-    if (!event || !Number.isFinite(start.getTime()) || event.occurrences.length || event.startsAt.getTime() === start.getTime()) return false;
-    const value = { startsAt: start.toISOString(), endsAt: schedule.endsAt ? new Date(schedule.endsAt).toISOString() : null };
-    return (await this.prisma.contentFinding.createMany({ data: [{ eventId, code: "source_schedule", fingerprint: hash(value.startsAt), proposal: value, source }], skipDuplicates: true })).count > 0;
+  /**
+   * The source now gives another date than the event has. Only ever a
+   * question, and a whole one: a source without an hour moves the day and
+   * keeps the event's hour, one without an end keeps its length.
+   */
+  async suggestSchedule(eventId: number, schedule: { startsAt: string; endsAt?: string | null; isAllDay?: boolean }, source: string): Promise<boolean> {
+    const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { startsAt: true, endsAt: true, isAllDay: true, occurrences: { select: { startsAt: true } } } });
+    const stated = new Date(schedule.startsAt);
+    if (!event || !Number.isFinite(stated.getTime()) || event.occurrences.length || event.startsAt.getTime() === stated.getTime()) return false;
+    const [day, present] = [zagrebDateKey(stated), zagrebDateKey(event.startsAt)];
+    const severalDays = Boolean(event.endsAt && zagrebDateKey(event.endsAt) !== present);
+    if (schedule.isAllDay ? day === present : event.isAllDay && severalDays) return false;
+    const start = schedule.isAllDay && !event.isAllDay ? new Date(parseZagrebWallTime(day, formatZagrebIso(event.startsAt).slice(11))) : stated;
+    if (!Number.isFinite(start.getTime())) return false;
+    const isAllDay = event.isAllDay && Boolean(schedule.isAllDay);
+    const statedEnd = schedule.endsAt && (isAllDay || !schedule.isAllDay) ? new Date(schedule.endsAt) : null;
+    const end = statedEnd && statedEnd >= start ? statedEnd
+      : event.endsAt && event.isAllDay === isAllDay ? new Date(start.getTime() + event.endsAt.getTime() - event.startsAt.getTime()) : null;
+    const value = { startsAt: start.toISOString(), endsAt: end?.toISOString() ?? null, isAllDay };
+    return (await this.prisma.contentFinding.createMany({ data: [{ eventId, code: "source_schedule", fingerprint: hash(value), proposal: value, source }], skipDuplicates: true })).count > 0;
   }
 
   /** An editor says a candidate of a source is an event we have: what is missing there is filled in, and the candidate is settled. */
-  async fillFromCandidate(sourceId: number, candidateIndex: number, eventId: number, userId: number) {
+  async fillFromCandidate(sourceId: number, candidateIndex: number, eventId: number, userId: number, edited: Partial<ParsedEventCandidate> = {}) {
     const source = await this.prisma.eventSource.findUnique({ where: { id: sourceId } });
     const candidate = (source?.parsedJson as ParsedSourceResult | null)?.candidates?.[candidateIndex];
     if (!source || !candidate) throw new NotFoundException("Kandidat nije pronađen.");
     if (candidate._status === "created" || candidate._status === "ignored") throw new ConflictException("O ovom je kandidatu već odlučeno.");
-    const { filled } = await this.fill(eventId, offeredBy({ ...candidate, sourceUrl: candidate.sourceUrl || source.sourceUrl || "" }), { source: `source:${sourceId}`, userId });
+    const { filled } = await this.fill(eventId, offeredBy({ ...candidate, sourceUrl: candidate.sourceUrl || source.sourceUrl || "", ...Object.fromEntries(Object.entries(edited).filter(([, value]) => value !== undefined)) }), { source: `source:${sourceId}`, userId });
     await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${sourceId} FOR UPDATE`;
       const current = await tx.eventSource.findUniqueOrThrow({ where: { id: sourceId } });
@@ -184,12 +254,14 @@ export class EnrichmentService {
   async accept(findingId: number, userId: number) {
     const finding = await this.open(findingId);
     if (finding.code === "source_schedule") {
-      const { startsAt, endsAt } = finding.proposal as { startsAt: string; endsAt: string | null };
-      await this.change(finding.eventId, { startsAt, endsAt }, { code: finding.code, fingerprint: finding.fingerprint, userId });
+      const { startsAt, endsAt, isAllDay } = finding.proposal as { startsAt: string; endsAt: string | null; isAllDay: boolean };
+      await this.change(finding.eventId, { startsAt, endsAt, isAllDay }, { code: finding.code, fingerprint: finding.fingerprint, userId });
       return { filled: ["startsAt"] };
     }
     const { value } = finding.proposal as { value: string | boolean };
-    return this.fill(finding.eventId, { [finding.field]: { value, evidence: finding.evidence ?? undefined } }, { source: finding.source ?? "", userId });
+    const { filled } = await this.fill(finding.eventId, { [finding.field]: { value, evidence: finding.evidence ?? undefined } }, { source: finding.source ?? "", userId });
+    if (!filled.length) throw new ConflictException("Događaj u međuvremenu ima taj podatak. Osvježite stranicu.");
+    return { filled };
   }
 
   async refuse(findingId: number, userId: number) {
@@ -206,7 +278,7 @@ export class EnrichmentService {
 
   /** "This is fine as it is": the finding stays away until its content changes. */
   async dismissIssue(eventId: number, code: string, fingerprint: string, userId: number) {
-    await this.write(this.prisma, { eventId, code, field: "", fingerprint }, { status: ContentFindingStatus.DISMISSED, decidedByUserId: userId });
+    await this.record(this.prisma, { eventId, code, field: "", fingerprint }, { status: ContentFindingStatus.DISMISSED, decidedByUserId: userId });
     return { eventId, code };
   }
 
@@ -234,7 +306,7 @@ export class EnrichmentService {
       if (await tx.eventRevision.count({ where: { eventId, status: "PENDING" } })) throw new ConflictException("Organizator je predložio izmjene ovog događaja. Najprije ih odobrite ili odbijte.");
       await this.events.updateEvent(eventId, dto, tx);
       const previous = Object.fromEntries(Object.keys(dto).map((key) => [key, (current as unknown as Record<string, unknown>)[key] ?? null]));
-      await this.write(tx, { eventId, code: meta.code, field: "", fingerprint: meta.fingerprint ?? hash(dto) },
+      await this.record(tx, { eventId, code: meta.code, field: "", fingerprint: meta.fingerprint ?? hash(dto) },
         { status: ContentFindingStatus.APPLIED, proposal: dto as Prisma.InputJsonObject, previous: JSON.parse(JSON.stringify(previous)), decidedByUserId: meta.userId });
       return current;
     }, { timeout: 20_000 });
@@ -242,7 +314,7 @@ export class EnrichmentService {
     return { eventId, changed: Object.keys(dto) };
   }
 
-  private write(db: Pick<Prisma.TransactionClient, "contentFinding">, key: { eventId: number; code: string; field: string; fingerprint: string },
+  private record(db: Pick<Prisma.TransactionClient, "contentFinding">, key: { eventId: number; code: string; field: string; fingerprint: string },
     data: Omit<Prisma.ContentFindingUncheckedCreateInput, "eventId" | "code" | "field" | "fingerprint">) {
     return db.contentFinding.upsert({ where: { eventId_code_field_fingerprint: key }, update: data, create: { ...key, ...data } });
   }
@@ -283,6 +355,7 @@ export class EnrichmentService {
           totals.filled += own.filled;
           totals.suggested += own.suggested;
           if (await this.moveToOwnTown(event)) totals.moved += 1;
+          if (event.id % SLOTS === slot) totals.suggested += await this.fromExtraction(event);
           if (event.sourceUrl && event.id % SLOTS === slot && pages < PAGES_PER_PASS) {
             pages += 1;
             totals.suggested += await this.fromSourcePage(event);
@@ -300,17 +373,35 @@ export class EnrichmentService {
   }
 
   private async fromOwnText(event: EnrichableEvent) {
-    const { link, ...facts } = factsIn(event.description);
+    const { link, address, venueName, ...facts } = factsIn(event.description);
     const { filled } = Object.keys(missingValues(event, facts)).length ? await this.fill(event.id, facts, { source: "description" }) : { filled: [] };
-    // An address in the text may be the performer's as well as the announcement's.
-    const usable = link && !NOT_A_SOURCE.test(new URL(link.value).hostname) ? link : undefined;
-    return { filled: filled.length, suggested: usable && !event.ticketUrl && !facts.ticketUrl ? await this.suggest(event.id, { sourceUrl: usable }, "description") : 0 };
+    // A link in the text may be the performer's as well as the announcement's.
+    const usable = link && !NOT_A_SOURCE.test(new URL(link.value).hostname) && !event.ticketUrl && !facts.ticketUrl ? link : undefined;
+    const category = this.parser.guessCategory(event.title);
+    const asked = Object.fromEntries(Object.entries({ address, venueName, sourceUrl: usable, category: category ? { value: category, evidence: event.title } : undefined }).filter(([, fact]) => fact)) as Proposals;
+    return { filled: filled.length, suggested: Object.keys(missingValues(event, asked)).length ? await this.suggest(event.id, asked, "description") : 0 };
+  }
+
+  /** What was read when the event was found (a page, a poster, a PDF programme) and never reached it. Costs nothing: the result is stored. */
+  private async fromExtraction(event: EnrichableEvent): Promise<number> {
+    const sources = await this.prisma.eventSource.findMany({
+      where: { OR: [{ eventId: event.id }, { discoveredEvents: { some: { importedEventId: event.id } } }] },
+      select: { id: true, parsedJson: true }, orderBy: { id: "desc" }, take: 3,
+    });
+    let suggested = 0;
+    for (const { id, parsedJson } of sources) {
+      const read = (parsedJson as ParsedSourceResult | null)?.candidates?.find((candidate) => candidate._eventId === event.id);
+      if (read) suggested += await this.suggest(event.id, offeredBy(read), `source:${id}`);
+    }
+    return suggested;
   }
 
   /** A point over 80 km from the event's own town is wrong; it is replaced only by one found in that town. */
   private async moveToOwnTown(event: EnrichableEvent): Promise<boolean> {
     const old = validPoint(event.lat, event.lng);
     if (!old || !event.city || !farFromTown(old, event.city) || !this.locations) return false;
+    // Moved from here once already: whoever put it back meant it.
+    if (await this.prisma.contentFinding.count({ where: { eventId: event.id, code: "wrong_town_point", fingerprint: hash(old) } })) return false;
     const place = placeOf(event);
     const row = await this.locations.resolve(place, event.city);
     const point = row.status === LocationStatus.RESOLVED ? validPoint(row.lat, row.lng) : null;
@@ -322,7 +413,7 @@ export class EnrichmentService {
           AND "cityId" IS NOT DISTINCT FROM ${event.cityId} AND "address" IS NOT DISTINCT FROM ${event.address} AND "venueId" IS NOT DISTINCT FROM ${event.venueId}
           AND NOT EXISTS (SELECT 1 FROM "EventRevision" r WHERE r."eventId" = "Event"."id" AND r."status" = 'PENDING')`;
       if (count !== 1) return false;
-      await this.write(tx, { eventId: event.id, code: "wrong_town_point", field: "", fingerprint: hash(old) }, {
+      await this.record(tx, { eventId: event.id, code: "wrong_town_point", field: "", fingerprint: hash(old) }, {
         status: ContentFindingStatus.APPLIED, proposal: point, previous: old, source: `place:${placeKey(place)}`,
         evidence: `Točka je bila ${Math.round(distanceKm(old, { lat: event.city!.lat!, lng: event.city!.lng! }))} km od grada ${event.city!.name}.`,
       });

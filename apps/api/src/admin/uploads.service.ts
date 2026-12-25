@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { createHash } from "crypto";
+import { safeHttpUrlOrUndefined } from "../common/safe-url";
 import { safeFetch } from "../common/ssrf";
 
 export const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -192,4 +193,26 @@ export class UploadsService {
       .join("&");
     return createHash("sha1").update(`${payload}${secret}`).digest("hex");
   }
+}
+
+/** True only when the host really is our Cloudinary delivery domain. */
+function isOurCloudinary(url: string): boolean {
+  try {
+    return new URL(url).hostname === "res.cloudinary.com";
+  } catch {
+    return false;
+  }
+}
+
+/** Copies a source's image onto our own CDN as it is taken over, so the event
+ *  keeps its poster even after the source rotates or deletes the file.
+ *  Anything already hosted by us is left alone, and a failed copy silently
+ *  keeps the original URL rather than losing the image entirely. */
+export async function keepImage(uploads: Pick<UploadsService, "uploadEventImageFromUrl"> | undefined, imageUrl?: string): Promise<string | undefined> {
+  const url = safeHttpUrlOrUndefined(imageUrl);
+  // Exact hostname, not a substring: "https://evil.example/res.cloudinary.com/x"
+  // contains the string and would have been treated as already ours, leaving
+  // an attacker-controlled URL as the stored image.
+  if (!url || !uploads || isOurCloudinary(url)) return url;
+  return (await uploads.uploadEventImageFromUrl(url))?.imageUrl ?? url;
 }

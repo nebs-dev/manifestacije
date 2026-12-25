@@ -49,7 +49,7 @@ function fixture(organizerStatus: "CLAIMED" | "VERIFIED" | "TRUSTED" = "CLAIMED"
     cityId: 1, regionId: 1, startsAt: new Date("2099-09-05T12:00:00Z"), endsAt: new Date("2099-09-05T14:00:00Z"), occurrences: [],
   };
   const prisma: any = {
-    eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
+    eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
     event: {
       findUnique: jest.fn().mockImplementation(async ({ where }) => where.id ? current : null),
       findFirst: jest.fn().mockImplementation(async ({ where }) =>

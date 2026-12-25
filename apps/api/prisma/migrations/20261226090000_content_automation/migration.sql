@@ -1,7 +1,5 @@
--- Additive only: two new tables, one enum, one column with a default.
-CREATE TYPE "ContentFindingStatus" AS ENUM ('SUGGESTED', 'APPLIED', 'DISMISSED', 'REVERTED', 'FAILED');
-
-ALTER TABLE "MonitoredSource" ADD COLUMN "emptyChecks" INTEGER NOT NULL DEFAULT 0;
+-- Additive only: two new tables and one enum.
+CREATE TYPE "ContentFindingStatus" AS ENUM ('SUGGESTED', 'APPLIED', 'DISMISSED');
 
 CREATE TABLE "EventSlugRedirect" (
     "slug" TEXT NOT NULL,

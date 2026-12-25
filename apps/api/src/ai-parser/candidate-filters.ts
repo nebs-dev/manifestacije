@@ -7,16 +7,16 @@ import { DuplicatesService } from "../duplicates/duplicates.service";
 import { duplicateSlots, matchDuplicate, normalizeDuplicateText, probableDuplicate } from "../duplicates/duplicate-matching";
 import { zagrebDateKey } from "../common/zagreb-time";
 
-/** Nobody reviewing parsed candidates wants events that already happened —
- *  drop anything clearly over. Uses endsAt when present so a still-running
- *  multi-day event (started in the past, not yet finished) is kept;
- *  candidates with no parseable date at all are kept too since there's
- *  nothing to judge them against. */
 /** What every freshly read source goes through: certain schedule repairs, then what is over is left out. */
 export function settleCandidates<T extends ParsedSourceResult>(parsed: T): T {
   return dropPastCandidates({ ...parsed, candidates: parsed.candidates.map(repairCandidateSchedule) }) as T;
 }
 
+/** Nobody reviewing parsed candidates wants events that already happened —
+ *  drop anything clearly over. Uses endsAt when present so a still-running
+ *  multi-day event (started in the past, not yet finished) is kept;
+ *  candidates with no parseable date at all are kept too since there's
+ *  nothing to judge them against. */
 export function dropPastCandidates(parsed: ParsedSourceResult): ParsedSourceResult {
   const now = Date.now();
   const candidates = parsed.candidates.filter((c) => !isOver(c, now));

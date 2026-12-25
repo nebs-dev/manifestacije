@@ -1,3 +1,4 @@
+import { isOpen, type Fillable } from "../enrichment/enrichment.service";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { lockDuplicateDecision } from "../duplicates/decision-lock";
 import { createHash } from "crypto";
@@ -80,17 +81,12 @@ export class ContentQualityService {
     });
     const dismissed = new Set(findings.filter((row) => row.status === ContentFindingStatus.DISMISSED).map((row) => `${row.eventId}:${row.code}:${row.fingerprint}`));
     const byId = new Map(rows.map((row) => [row.id, row]));
-    // Only while the field is still empty: an editor may have filled it since.
-    const EMPTY: Record<string, (row: (typeof rows)[number]) => boolean> = {
-      isFree: (row) => row.isFree === null, priceText: (row) => !row.priceText && row.isFree !== true, ticketUrl: (row) => !row.ticketUrl, sourceUrl: (row) => !row.sourceUrl,
-      imageUrl: (row) => !row.imageUrl, venueName: (row) => !row.venueId, address: (row) => !row.address,
-      description: (row) => row.description.trim().length < 40 || row.description.trim() === row.title.trim(),
-    };
     const suggestions = new Map<number, { id: number; code: string; field: string; proposal: unknown; evidence: string | null; source: string | null }[]>();
     for (const { id, eventId, code, field, proposal, evidence, source, status } of findings) {
       if (status !== ContentFindingStatus.SUGGESTED) continue;
       const row = byId.get(eventId)!;
-      if (code === "field" && !EMPTY[field]?.(row)) continue;
+      // Only while the event still lacks it: an editor may have filled it since.
+      if (code === "field" && !isOpen(row, field as Fillable, (proposal as { value: unknown }).value)) continue;
       if (code === "source_schedule" && new Date((proposal as { startsAt: string }).startsAt).getTime() === row.startsAt.getTime()) continue;
       const list = suggestions.get(eventId) ?? [];
       list.push({ id, code, field, proposal, evidence, source });

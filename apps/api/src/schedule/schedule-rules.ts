@@ -27,7 +27,9 @@ const OVERNIGHT_UNTIL = 9;
 
 const fold = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const PERMANENT = /\bstaln[iaoe]\w* (?:muzejsk\w+ )?(?:postav|izlozb|zbirk)/;
-const EXHIBITION = /\bizlozb|\bpostav(?:a|u|om)?\b|\bizlozen/;
+const EXHIBITION = /\bizlozb|\bizlozen/;
+/** Something held beside an exhibition has hours of its own. */
+const BESIDE_EXHIBITION = /\b(?:uz|o|povodom|kroz|po)\s+(?:\w+\s+)?izlozb|radionic|predavanj|vodenj|vodstv|koncert|razgovor/;
 const RECURRING = /\bsvak(?:i|e|og|u|oga)\s+(?:tjed|dan|ponedjelj|utor|srijed|cetvrt|pet|subot|nedjelj)|\btjedno\b|\bjednom tjedno|\b(?:ponedjeljkom|utorkom|srijedom|cetvrtkom|petkom|subotom|nedjeljom)\b|\byoga\b|\bjoga\b|\btecaj/;
 const FESTIVAL = /\bfestival|\bdani\b|\bsajam|\badvent|\bkarneval|\bturnir|\btjedan\b|\blig[ae]\b/;
 
@@ -48,7 +50,7 @@ export function scheduleKind(input: ScheduleInput): ScheduleKind {
   const title = fold(input.title ?? "");
   const text = `${title} ${fold(plainText(input.description))}`;
   if (PERMANENT.test(title)) return "permanent";
-  if (EXHIBITION.test(title) || (input.category === "izlozbe" && EXHIBITION.test(text))) return "exhibition";
+  if (!BESIDE_EXHIBITION.test(title) && (EXHIBITION.test(title) || (input.category === "izlozbe" && EXHIBITION.test(text)))) return "exhibition";
   if ((input.occurrences?.length ?? 0) > 1) return "performances";
   if (spanDays(input) > TIMED_RANGE_DAYS && RECURRING.test(text)) return "recurring";
   if (spanDays(input) >= 1 && FESTIVAL.test(title)) return "festival";
@@ -67,7 +69,7 @@ export type ScheduleRepair = { startsAt: string; endsAt: string; isAllDay: boole
  */
 export function exhibitionRange(input: ScheduleInput): ScheduleRepair | null {
   const start = at(input.startsAt), end = at(input.endsAt);
-  if (!start || !end || input.isAllDay || input.occurrences?.length || spanDays(input) < 1) return null;
+  if (!start || !end || input.isAllDay || input.occurrences?.length || spanDays(input) <= TIMED_RANGE_DAYS) return null;
   if (scheduleKind(input) !== "exhibition") return null;
   const text = plainText(input.description);
   const opening = /otvoren|otvara/.test(fold(`${input.title} ${text}`));
@@ -97,6 +99,11 @@ type RepairableCandidate = {
 /** What is certain is set right before anybody reviews the candidate, and said on it. */
 export function repairCandidateSchedule<T extends RepairableCandidate>(candidate: T): T {
   if (candidate._status === "created" || candidate._status === "ignored") return candidate;
+  const nights = candidate.occurrences?.map((row) => overnightEnd(row));
+  if (nights?.some(Boolean)) {
+    const occurrences = candidate.occurrences!.map((row, index) => (nights[index] ? { ...row, endsAt: nights[index]!.toISOString() } : row));
+    return { ...candidate, occurrences, warnings: [...candidate.warnings, "Neki termini završavaju iza ponoći: upisan je sljedeći dan. Provjerite."] };
+  }
   const night = overnightEnd(candidate);
   if (night) return { ...candidate, endsAt: night.toISOString(), warnings: [...candidate.warnings, "Završetak je iza ponoći: upisan je sljedeći dan. Provjerite."] };
   const range = exhibitionRange(candidate);

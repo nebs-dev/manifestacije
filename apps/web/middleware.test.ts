@@ -22,6 +22,16 @@ describe("former event addresses", () => {
     expect(res.headers.get("location")).toBe("https://manifestacije.hr/eventi/izlozba-bozicnica?from=mapa")
   })
 
+  it("takes the event's calendar file along, and an idle instance reads the list anew", async () => {
+    api.mockResolvedValue(answer({}))
+    const { middleware } = await import("./middleware")
+    await visit(middleware, "/eventi/a")
+    vi.advanceTimersByTime(3_600_000)
+    api.mockResolvedValue(answer({ a: "b" }))
+    const res = await visit(middleware, "/eventi/a/calendar.ics")
+    expect(res.headers.get("location")).toBe("https://manifestacije.hr/eventi/b/calendar.ics")
+  })
+
   it("lets every other address through, and asks the API once a minute at most", async () => {
     api.mockResolvedValue(answer({ a: "b" }))
     const { middleware } = await import("./middleware")
@@ -40,5 +50,9 @@ describe("former event addresses", () => {
     await visit(middleware, "/eventi/a")
     expect((await visit(middleware, "/eventi/a")).headers.get("x-middleware-next")).toBe("1")
     expect(api).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(6_000)
+    api.mockResolvedValue(answer({ a: "b" }))
+    await visit(middleware, "/eventi/x")
+    expect((await visit(middleware, "/eventi/a")).status).toBe(301)
   })
 })

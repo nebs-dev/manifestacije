@@ -9,7 +9,7 @@ export type DuplicateCheckInput = {
   occurrences?: Array<{ startsAt: string; endsAt?: string | null; isAllDay?: boolean }>;
   cityId?: number | null; cityName?: string; venueName?: string; address?: string; sourceUrl?: string | null; repeatWeeklyUntil?: string;
 }
-type Match = { id: number; title: string; startsAt: string; endsAt: string; isAllDay: boolean; cityName: string | null; venueName: string | null; address: string | null; reasons: string[]; href: string }
+type Match = { id: number; title: string; startsAt: string; endsAt: string; isAllDay: boolean; cityName: string | null; venueName: string | null; address: string | null; reasons: string[]; href: string; kind?: "same" | "place_conflict" | "programme" }
 type Result = { matches: Match[]; hiddenMatch: boolean; unavailable?: boolean }
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>
 /** What the check currently says, for a compact status next to a save button. */
@@ -100,7 +100,8 @@ export function EventDuplicateWarning({ result, checking, confirming, onContinue
       <p className="text-muted-foreground">{match.reasons.join(" · ")}</p>
       {/* Only server-generated internal paths, never a source or user-entered URL. */}
       {/^\/(?:admin\/events|organizer\/events|eventi)\/[^/]+$/.test(match.href) && <Link className="underline" href={match.href} target="_blank" rel="noopener noreferrer">Otvori postojeći događaj</Link>}
-      {onComplete && <div><Button type="button" size="sm" variant="outline" onClick={() => onComplete(match.id)}>Dopuni postojeći događaj</Button></div>}
+      {/* A performance within a longer event is not that event: its price and link are its own. */}
+      {onComplete && match.kind !== "programme" && <div><Button type="button" size="sm" variant="outline" onClick={() => onComplete(match.id)}>Dopuni postojeći događaj</Button></div>}
     </div>)}
     {confirming && <div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" onClick={onContinue}>Svejedno kreiraj događaj</Button>

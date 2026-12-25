@@ -458,9 +458,6 @@ enum ContentFindingStatus {
   APPLIED
   /// A person said no. The same finding is never shown again.
   DISMISSED
-  /// Written, then taken back.
-  REVERTED
-  FAILED
 }
 
 /// What the automation found out about one event: a value with the evidence
@@ -644,9 +641,6 @@ model MonitoredSource {
   /// what makes a stale source parse again anyway.
   lastFullParseAt      DateTime?
   consecutiveFailures  Int       @default(0)
-  /// Checks in a row that parsed the page and found no upcoming event. Three
-  /// or more stretch the wait before the next check (source-pacing.ts).
-  emptyChecks          Int       @default(0)
   lastError            String?
   /// Overlap-prevention lock — set when a check claims this row, cleared when
   /// it finishes. A stale value (older than a few check intervals) is treated

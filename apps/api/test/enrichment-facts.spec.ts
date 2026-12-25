@@ -14,9 +14,27 @@ describe("facts a text states in so many words", () => {
     ["a prize", "Nagradni fond iznosi 500 €."],
     ["nothing said", "Koncert tamburaša u domu kulture."],
     ["not free", "Ulaz nije besplatan."],
+    ["free, with a prize", "Turnir u belotu. Ulaz je slobodan, a nagradni fond iznosi 500 €."],
+    ["free, with a team's fee", "Kotizacija za ekipe je 50 €. Ulaz za posjetitelje je slobodan."],
+    ["free, with a price of drinks", "Ulaz slobodan. Cijena pića 3 €."],
+    ["a price of drinks alone", "Koncert. Cijena pića 3 €."],
+    ["a range", "Cijena ulaznice: 10-15 €"],
+    ["a lowest price", "Ulaznice od 5 €."],
+    ["a price for some", "Cijena ulaznice za umirovljenike je 3 €."],
+    ["what a ticket includes", "Ulaznica uključuje bon u vrijednosti 5 €."],
   ])("states no price: %s", (_name, text) => {
     expect(factsIn(text).priceText).toBeUndefined();
     expect(factsIn(text).isFree).toBeUndefined();
+  });
+  it("reads the first sentence whole", () => {
+    expect(factsIn("Ulaznica 5 €. Vidimo se!").priceText).toEqual({ value: "5 €", evidence: "Ulaznica 5 €." });
+  });
+  it.each([
+    ["a map", "Interaktivna karta grada: https://www.openstreetmap.org/abc"],
+    ["a page beside a word about tickets", "Više na https://tz-nasice.hr, ulaznice na blagajni."],
+  ])("does not take %s for a ticket link", (_name, text) => { expect(factsIn(text).ticketUrl).toBeUndefined(); });
+  it("takes an address given right after the word for tickets", () => {
+    expect(factsIn("Ulaznice: https://kulturni-centar.hr/kupi").ticketUrl?.value).toBe("https://kulturni-centar.hr/kupi");
   });
   it("tells a ticket shop from another link", () => {
     expect(factsIn("Ulaznice su na [Entriju](https://www.entrio.hr/event/kune-1).")).toMatchObject({ ticketUrl: { value: "https://www.entrio.hr/event/kune-1" } });
@@ -27,6 +45,7 @@ describe("facts a text states in so many words", () => {
   it("reads a labelled place, and not two of them", () => {
     expect(factsIn("📍 Dom kulture, Trg slobode 3, Belišće")).toMatchObject({ venueName: { value: "Dom kulture" }, address: { value: "Trg slobode 3" } });
     expect(factsIn("Lokacija: Trg kralja Tomislava, Belišće")).toMatchObject({ address: { value: "Trg kralja Tomislava" } });
+    expect(factsIn("Lokacija: uskoro")).toEqual({});
     expect(factsIn("Lokacija: Dom kulture\nLokacija: Gradski park").venueName).toBeUndefined();
   });
 });

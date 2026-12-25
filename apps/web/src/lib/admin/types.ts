@@ -94,7 +94,7 @@ export interface ParsedCandidate {
    *  genuinely new event from being added. */
   _existingEventId?: number
   /** Why it looks like that event. */
-  _existingMatch?: { reasons: string[] }
+  _existingMatch?: { kind?: "same" | "place_conflict" | "programme"; reasons: string[] }
   /** It completed an existing event instead of becoming a new one. */
   _enriched?: boolean
   /** Field values a later (supplemental) parse suggests; never applied automatically (EVT-08). */

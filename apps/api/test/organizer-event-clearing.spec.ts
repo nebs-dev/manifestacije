@@ -29,11 +29,11 @@ function fixture(overrides: Record<string, unknown> = {}) {
   };
   const tx = {
     eventOccurrence: { deleteMany: jest.fn(), update: jest.fn(), create: jest.fn() },
-    eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
+    eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
     event: { update: jest.fn().mockImplementation(async ({ data }) => ({ ...current, ...data })) },
   };
   const prisma: any = {
-    eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
+    eventSlugRedirect: { upsert: jest.fn(), deleteMany: jest.fn() },
     event: {
       findUnique: jest.fn().mockImplementation(async ({ where }) => where.id ? current : null),
       findFirst: jest.fn().mockImplementation(async ({ where }) =>

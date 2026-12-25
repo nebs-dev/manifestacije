@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Header, Param, ParseIntPipe, Post, UseGuards } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { Type } from "class-transformer";
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from "class-validator";
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, MaxLength, Min, ValidateNested } from "class-validator";
 import { CurrentUser, Roles } from "../auth/auth.decorators";
 import { AuthUser } from "../auth/auth.types";
 import { TrackWorkflow } from "../observability/workflow-events";
@@ -46,6 +46,8 @@ export class FillEventDto {
 export class FillFromCandidateDto {
   @IsInt() @Min(1) @Type(() => Number) sourceId!: number;
   @IsInt() @Min(0) @Type(() => Number) candidateIndex!: number;
+  /** The card as the editor left it, which outranks what was read. */
+  @IsOptional() @ValidateNested() @Type(() => FillEventDto) candidate?: FillEventDto;
 }
 
 @Controller("admin/content-quality")
@@ -61,19 +63,19 @@ export class AdminContentQualityController {
   @Post("duplicates/archive") @TrackWorkflow("duplicate_archived", { describe: adminChannel })
   archive(@CurrentUser() user: AuthUser, @Body() dto: ArchiveDuplicateDto) { return this.quality.archiveDuplicate(dto, user.id); }
 
-  @Post("issues/dismiss") dismissIssue(@CurrentUser() user: AuthUser, @Body() dto: DismissIssueDto) { return this.enrichment.dismissIssue(dto.eventId, dto.code, dto.fingerprint, user.id); }
+  @Post("issues/dismiss") @TrackWorkflow("quality_issue_dismissed", { describe: adminChannel }) dismissIssue(@CurrentUser() user: AuthUser, @Body() dto: DismissIssueDto) { return this.enrichment.dismissIssue(dto.eventId, dto.code, dto.fingerprint, user.id); }
 
-  @Post("issues/fix") fixIssue(@CurrentUser() user: AuthUser, @Body() dto: FixIssueDto) { return this.enrichment.fix(dto.eventId, dto.code, user.id); }
+  @Post("issues/fix") @TrackWorkflow("quality_issue_fixed", { describe: adminChannel }) fixIssue(@CurrentUser() user: AuthUser, @Body() dto: FixIssueDto) { return this.enrichment.fix(dto.eventId, dto.code, user.id); }
 
-  @Post("suggestions/:id/accept") accept(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number) { return this.enrichment.accept(id, user.id); }
+  @Post("suggestions/:id/accept") @TrackWorkflow("quality_suggestion_accepted", { describe: adminChannel }) accept(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number) { return this.enrichment.accept(id, user.id); }
 
-  @Post("suggestions/:id/refuse") refuse(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number) { return this.enrichment.refuse(id, user.id); }
+  @Post("suggestions/:id/refuse") @TrackWorkflow("quality_suggestion_refused", { describe: adminChannel }) refuse(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number) { return this.enrichment.refuse(id, user.id); }
 
-  @Post("events/:id/fill") fill(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: FillEventDto) {
+  @Post("events/:id/fill") @TrackWorkflow("event_completed", { describe: adminChannel }) fill(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: FillEventDto) {
     return this.enrichment.fill(id, offeredBy(dto), { source: "entry", userId: user.id });
   }
 
-  @Post("events/:id/fill-from-candidate") fillFromCandidate(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: FillFromCandidateDto) {
-    return this.enrichment.fillFromCandidate(dto.sourceId, dto.candidateIndex, id, user.id);
+  @Post("events/:id/fill-from-candidate") @TrackWorkflow("event_completed", { describe: adminChannel }) fillFromCandidate(@CurrentUser() user: AuthUser, @Param("id", ParseIntPipe) id: number, @Body() dto: FillFromCandidateDto) {
+    return this.enrichment.fillFromCandidate(dto.sourceId, dto.candidateIndex, id, user.id, dto.candidate);
   }
 }

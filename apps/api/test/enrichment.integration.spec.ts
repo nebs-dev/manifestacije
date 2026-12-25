@@ -21,7 +21,7 @@ integration("completing existing events, in PostgreSQL", () => {
   const duplicates = { detectForEvent: jest.fn(async () => []) };
   const geocoder = { provider: "google", requests: 0, locate: jest.fn(async () => null), search: jest.fn(async (query: string) => (query.startsWith("Gajeva 5")
     ? [{ id: "g5", name: "Gajeva 5", point: { lat: 45.301, lng: 18.401 }, types: ["premise"], country: "HR", towns: [TOWN], route: "Gajeva ulica", streetNumber: "5" }] : [])) };
-  const parser = { extractJsonLdEvents: jest.fn(() => null), textForFingerprint: (html: string) => html };
+  const parser = { extractJsonLdEvents: jest.fn(() => null), textForFingerprint: (html: string) => html, guessCategory: (text: string) => (/koncert/i.test(text) ? "glazba" : "") };
   const locations = new LocationsService(prisma as never, geocoder as never, cache as never);
   const events = new EventsService(prisma as never, duplicates as never, cache as never, locations);
   const email = new Proxy({}, { get: () => jest.fn(async () => undefined) });
@@ -76,16 +76,66 @@ integration("completing existing events, in PostgreSQL", () => {
     expect(await enrichment.pass()).toMatchObject({ filled: 0, suggested: 0 });
   });
 
-  it("does not write back what an editor has since cleared or refused", async () => {
+  it("does not write back what an editor has since cleared", async () => {
     const event = await make({ description: "Cijena ulaznice je 7 €." });
-    await prisma.contentFinding.createMany({ data: ["priceText", "isFree"].map((field) => ({ eventId: event.id, code: "field", field, fingerprint: "x", status: "DISMISSED" as const })) });
     await enrichment.pass();
-    const applied = await findings(event.id);
-    await prisma.contentFinding.updateMany({ where: { eventId: event.id, status: "APPLIED" }, data: { status: "REVERTED" } });
-    await prisma.event.update({ where: { id: event.id }, data: { priceText: null, isFree: null } });
+    expect(await row(event.id)).toMatchObject({ priceText: "7 €", isFree: false });
+    await admin.updateEvent(event.id, { priceText: "" } as never);
+    await prisma.event.update({ where: { id: event.id }, data: { isFree: null } });
     await enrichment.pass();
-    expect(applied.some((finding) => finding.status === "APPLIED")).toBe(true);
-    expect(await row(event.id)).toMatchObject({ priceText: null, isFree: null });
+    expect(await row(event.id)).toMatchObject({ priceText: "", isFree: null });
+  });
+
+  it("only asks about a place the text names: other events at a venue, a pinned point and the town stay as they are", async () => {
+    const venue = await prisma.venue.create({ data: { name: "Dom kulture", slug: "dom-kulture", cityId, address: "Gajeva 5", lat: 45.301, lng: 18.401 } });
+    const event = await make({ description: "Koncert koji svi čekaju cijelu godinu.\nLokacija: Dom kulture, Ulica grada Vukovara 10", lat: 45.31, lng: 18.41 });
+    await enrichment.pass();
+    expect(await row(event.id)).toMatchObject({ venueId: null, address: null });
+    const waiting = (await reported(event.id))!.suggestions;
+    expect(waiting.map((item) => item.field).sort()).toEqual(["address", "venueName"]);
+    for (const { id } of waiting.sort((a, b) => a.field.localeCompare(b.field))) expect((await enrichment.accept(id, userId)).filled).toHaveLength(1);
+    expect(await row(event.id)).toMatchObject({ venueId: venue.id, address: "Ulica grada Vukovara 10", cityId, lat: 45.31, lng: 18.41 });
+    expect(await prisma.venue.findUniqueOrThrow({ where: { id: venue.id } })).toMatchObject({ address: "Gajeva 5", lat: 45.301, lng: 18.401 });
+    expect((await reported(event.id))?.suggestions ?? []).toEqual([]);
+  });
+
+  it("completing an event with a known venue leaves the venue's own address alone", async () => {
+    const venue = await prisma.venue.create({ data: { name: "Dom kulture", slug: "dom-kulture", cityId, address: "Gajeva 5", lat: 45.301, lng: 18.401 } });
+    const event = await make();
+    await enrichment.fill(event.id, { venueName: { value: "Dom kulture" }, address: { value: "Korzo 2" } }, { source: "entry", userId });
+    expect(await row(event.id)).toMatchObject({ venueId: venue.id, address: "Korzo 2" });
+    expect((await prisma.venue.findUniqueOrThrow({ where: { id: venue.id } })).address).toBe("Gajeva 5");
+  });
+
+  it("moves a wrong point once: a person who puts it back is right", async () => {
+    const wrong = { lat: 45.33, lng: 14.44 };
+    const event = await make({ ...wrong, address: "Gajeva 5" });
+    expect(await enrichment.pass()).toMatchObject({ moved: 1 });
+    await prisma.event.update({ where: { id: event.id }, data: wrong });
+    expect(await enrichment.pass()).toMatchObject({ moved: 0 });
+    expect(await row(event.id)).toMatchObject(wrong);
+  });
+
+  it("another date in the source is offered whole: the length stays, and a date without an hour keeps the event's hour", async () => {
+    const event = await make({ startsAt: new Date("2099-01-07T18:00:00Z"), endsAt: new Date("2099-01-07T20:00:00Z") });
+    expect(await enrichment.suggestSchedule(event.id, { startsAt: "2099-01-06T23:00:00Z", isAllDay: true }, "x")).toBe(false);
+    expect(await enrichment.suggestSchedule(event.id, { startsAt: "2099-01-08T23:00:00Z", isAllDay: true }, "x")).toBe(true);
+    const [{ id }] = await findings(event.id);
+    await enrichment.accept(id, userId);
+    expect(await row(event.id)).toMatchObject({ startsAt: new Date("2099-01-09T18:00:00Z"), endsAt: new Date("2099-01-09T20:00:00Z"), isAllDay: false });
+  });
+
+  it("offers a category for an event left under Ostalo, and what the extraction it came from still holds", async () => {
+    const other = (await prisma.category.upsert({ where: { slug: "ostalo" }, update: {}, create: { name: "Ostalo", slug: "ostalo" } })).id;
+    const music = await prisma.category.upsert({ where: { slug: "glazba" }, update: {}, create: { name: "Glazba", slug: "glazba" } });
+    const event = await make({ categoryId: other });
+    await prisma.eventSource.create({ data: { eventId: event.id, type: "SCRAPE_DISCOVERY", sourceUrl: "https://qa-obo.example/plakat", status: "LINKED", parsedJson: { sourceUrl: "", sourceType: "single", candidates: [
+      { title: "QA obo koncert", description: "", startsAt: event.startsAt.toISOString(), endsAt: "", city: TOWN, organizerName: "QA obo", priceText: "9 €", isFree: false, warnings: [], missingFields: [], _status: "created", _eventId: event.id }] } } });
+    await enrichment.pass(new Date((event.id % 28) * 6 * 3_600_000));
+    const waiting = (await reported(event.id))!.suggestions;
+    expect(waiting.map((item) => `${item.field}=${(item.proposal as { value: unknown }).value}`).sort()).toEqual(["category=glazba", "isFree=false", "organizerName=QA obo", "priceText=9 €"]);
+    for (const { id, field } of waiting) if (field === "category" || field === "organizerName") await enrichment.accept(id, userId);
+    expect(await row(event.id)).toMatchObject({ categoryId: music.id, organizerId });
   });
 
   it("leaves an event alone while its organizer's change waits for review", async () => {

@@ -154,9 +154,6 @@ export class PublicFeedService {
     return { items, total, page, pageSize, pageCount: Math.max(1, Math.ceil(total / pageSize)) };
   }
 
-  /** `previewToken` is an admin-issued, short-lived link for one event; with a
-   *  valid one the event is served whatever its status, so an admin can read a
-   *  draft on its real page. */
   /** Former address → present one, for events that have a public page. */
   async eventRedirects(): Promise<Record<string, string>> {
     const rows = await this.prisma.eventSlugRedirect.findMany({
@@ -166,6 +163,9 @@ export class PublicFeedService {
     return Object.fromEntries(rows.filter((row) => row.slug !== row.event.slug).map((row) => [row.slug, row.event.slug]));
   }
 
+  /** `previewToken` is an admin-issued, short-lived link for one event; with a
+   *  valid one the event is served whatever its status, so an admin can read a
+   *  draft on its real page. */
   async event(slug: string, previewToken?: string) {
     const previewing = this.preview?.allows(slug, previewToken) ?? false;
     return this.prisma.event.findFirst({

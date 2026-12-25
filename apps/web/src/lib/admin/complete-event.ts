@@ -3,7 +3,7 @@ import { apiErrorText } from "@/lib/api-error"
 
 const FIELD_LABELS: Record<string, string> = {
   description: "opis", isFree: "vrsta ulaza", priceText: "cijena", ticketUrl: "ulaznice", sourceUrl: "izvor",
-  imageUrl: "slika", venueName: "mjesto", address: "adresa", startsAt: "termin",
+  imageUrl: "slika", venueName: "mjesto", address: "adresa", organizerName: "organizator", category: "kategorija", startsAt: "termin",
 }
 export const fieldLabel = (field: string) => FIELD_LABELS[field] ?? field
 
@@ -12,7 +12,7 @@ export const fieldLabel = (field: string) => FIELD_LABELS[field] ?? field
  * event lacks. Nothing already entered on the event is changed; the message
  * says what was added.
  */
-export async function completeEvent(eventId: number, from: { sourceId: number; candidateIndex: number } | Record<string, unknown>): Promise<{ ok: boolean; message: string }> {
+export async function completeEvent(eventId: number, from: { sourceId: number; candidateIndex: number; candidate?: Record<string, unknown> } | Record<string, unknown>): Promise<{ ok: boolean; message: string }> {
   const path = "sourceId" in from ? "fill-from-candidate" : "fill"
   const res = await authedFetch(`/api/admin/content-quality/events/${eventId}/${path}`, { method: "POST", body: JSON.stringify(from) })
   if (!res.ok) return { ok: false, message: await apiErrorText(res) }
