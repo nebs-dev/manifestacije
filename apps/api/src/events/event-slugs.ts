@@ -48,11 +48,13 @@ export async function slugAtPublication(db: Db, event: { id: number; title: stri
 
 /**
  * Moves a published event to another address (one `slugTaken` has cleared),
- * leaving a redirect at the old one. An event that was never public has no
+ * inside the transaction that writes it, leaving a redirect at the old one. An event that was never public has no
  * former address worth keeping.
  */
-export async function recordSlugChange(db: Db, event: { id: number; slug: string; publishedAt: Date | null }, next: string): Promise<void> {
-  if (next === event.slug || !event.publishedAt) return;
+export async function recordSlugChange(db: Db & Pick<Prisma.TransactionClient, "$queryRaw">, eventId: number, next: string): Promise<void> {
+  // Read under a lock: of two changes at once, the second leaves the first one's address behind, not the original twice.
+  const [event] = await db.$queryRaw<{ id: number; slug: string; publishedAt: Date | null }[]>`SELECT "id", "slug", "publishedAt" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE`;
+  if (!event || next === event.slug || !event.publishedAt) return;
   await db.eventSlugRedirect.deleteMany({ where: { slug: next, eventId: event.id } });
   await db.eventSlugRedirect.upsert({ where: { slug: event.slug }, update: { eventId: event.id }, create: { slug: event.slug, eventId: event.id } });
 }

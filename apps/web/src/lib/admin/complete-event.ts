@@ -14,7 +14,10 @@ export const fieldLabel = (field: string) => FIELD_LABELS[field] ?? field
  */
 export async function completeEvent(eventId: number, from: { sourceId: number; candidateIndex: number; candidate?: Record<string, unknown> } | Record<string, unknown>): Promise<{ ok: boolean; message: string }> {
   const path = "sourceId" in from ? "fill-from-candidate" : "fill"
-  const res = await authedFetch(`/api/admin/content-quality/events/${eventId}/${path}`, { method: "POST", body: JSON.stringify(from) })
+  let res: Response
+  try {
+    res = await authedFetch(`/api/admin/content-quality/events/${eventId}/${path}`, { method: "POST", body: JSON.stringify(from) })
+  } catch { return { ok: false, message: "Nema veze s poslužiteljem. Ništa nije spremljeno; pokušajte ponovno." } }
   if (!res.ok) return { ok: false, message: await apiErrorText(res) }
   const { filled } = await res.json() as { filled: string[] }
   return { ok: true, message: filled.length ? `Događaj #${eventId} dopunjen: ${filled.map(fieldLabel).join(", ")}.` : `Događaj #${eventId} već ima sve ove podatke.` }

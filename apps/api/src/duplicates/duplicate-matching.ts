@@ -155,6 +155,8 @@ function placeConflict(input: DuplicateInput, event: DuplicateRecord) {
   if (!sameTown(input, event)) return null;
   const title = titleMatch(input.title || "", event.title, input.cityName || event.city?.name || event.cityName || "");
   if (title.similarity < PLACE_CONFLICT_SIMILARITY) return null;
+  // Two halls can each hold a "Koncert" at eight.
+  if (!coreTitleSimilarity(input.title || "", event.title, input.cityName || event.city?.name || event.cityName || "")) return null;
   for (const a of duplicateSlots(input)) for (const b of duplicateSlots(event)) {
     if (Math.abs(a.start.getTime() - b.start.getTime()) > SAME_START_MS) continue;
     const venues = Boolean(input.venueName?.trim() && (event.venue?.name || event.venueName));

@@ -148,6 +148,7 @@ export function EventCreateForm({ source }: { source?: IntakeSource } = {}) {
       sourceUrl: form.sourceUrl || undefined, imageUrl: image.imageUrl || undefined, venueName: form.venueName || undefined, address: form.address || undefined,
     })
     if (!ok) { toast.error("Dopuna nije uspjela", { description: message }); return }
+    if (source) await linkIntakeEvent(source.channel, source.view.id, eventId)
     toast.success(message)
     await release()
     router.push(`/admin/events/${eventId}`)

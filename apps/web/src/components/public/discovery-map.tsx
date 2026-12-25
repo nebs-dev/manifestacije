@@ -188,7 +188,8 @@ function ClusteredMarkers({ events, selected, onSelect }: { events: CroEvent[]; 
     if (list.length > 1) {
       // Several events at one place: a list popup, never a zoom the user
       // cannot finish. The label is set on add and every time the popup opens.
-      const approximate = list.every(isApproximate)
+      // One precise event among them does not make the others precise.
+      const approximate = list.some(isApproximate)
       const label = siteAriaLabel(list.length, approximate)
       return (
         <Marker

@@ -118,11 +118,13 @@ export class EnrichmentService {
    * Writes the missing ones of these values. `userId` is the person who asked;
    * without one it is the automation, which writes only what `UNATTENDED`
    * lists, and never a field that was filled before or refused: one that is
-   * empty again was emptied by a person.
+   * empty again was emptied by a person. `together` is the decision this
+   * belongs to: it commits with the write, or neither does.
    */
-  async fill(eventId: number, offered: Proposals, meta: { source: string; userId?: number }): Promise<{ filled: Fillable[] }> {
+  async fill(eventId: number, offered: Proposals, meta: { source: string; userId?: number }, together?: (tx: Prisma.TransactionClient) => Promise<void>): Promise<{ filled: Fillable[] }> {
     const image = offered.imageUrl?.value ? await keepImage(this.uploads, String(offered.imageUrl.value)) : undefined;
     const outcome = await this.prisma.$transaction(async (tx) => {
+      await together?.(tx);
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE`;
       const event = await tx.event.findUnique({ where: { id: eventId }, select: eventSelect });
       if (!event) throw new NotFoundException("Događaj nije pronađen.");
@@ -236,8 +238,8 @@ export class EnrichmentService {
     const candidate = (source?.parsedJson as ParsedSourceResult | null)?.candidates?.[candidateIndex];
     if (!source || !candidate) throw new NotFoundException("Kandidat nije pronađen.");
     if (candidate._status === "created" || candidate._status === "ignored") throw new ConflictException("O ovom je kandidatu već odlučeno.");
-    const { filled } = await this.fill(eventId, offeredBy({ ...candidate, sourceUrl: candidate.sourceUrl || source.sourceUrl || "", ...Object.fromEntries(Object.entries(edited).filter(([, value]) => value !== undefined)) }), { source: `source:${sourceId}`, userId });
-    await this.prisma.$transaction(async (tx) => {
+    const offered = offeredBy({ ...candidate, sourceUrl: candidate.sourceUrl || source.sourceUrl || "", ...Object.fromEntries(Object.entries(edited).filter(([, value]) => value !== undefined)) });
+    const { filled } = await this.fill(eventId, offered, { source: `source:${sourceId}`, userId }, async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${sourceId} FOR UPDATE`;
       const current = await tx.eventSource.findUniqueOrThrow({ where: { id: sourceId } });
       const parsed = current.parsedJson as unknown as ParsedSourceResult;
@@ -255,22 +257,31 @@ export class EnrichmentService {
     const finding = await this.open(findingId);
     if (finding.code === "source_schedule") {
       const { startsAt, endsAt, isAllDay } = finding.proposal as { startsAt: string; endsAt: string | null; isAllDay: boolean };
-      await this.change(finding.eventId, { startsAt, endsAt, isAllDay }, { code: finding.code, fingerprint: finding.fingerprint, userId });
+      await this.change(finding.eventId, () => ({ startsAt, endsAt, isAllDay }), { code: finding.code, fingerprint: finding.fingerprint, userId }, (tx) => this.claim(tx, findingId));
       return { filled: ["startsAt"] };
     }
     const { value } = finding.proposal as { value: string | boolean };
-    const { filled } = await this.fill(finding.eventId, { [finding.field]: { value, evidence: finding.evidence ?? undefined } }, { source: finding.source ?? "", userId });
+    const { filled } = await this.fill(finding.eventId, { [finding.field]: { value, evidence: finding.evidence ?? undefined } }, { source: finding.source ?? "", userId }, (tx) => this.claim(tx, findingId));
     if (!filled.length) throw new ConflictException("Događaj u međuvremenu ima taj podatak. Osvježite stranicu.");
     return { filled };
   }
 
   async refuse(findingId: number, userId: number) {
     await this.open(findingId);
-    return this.prisma.contentFinding.update({ where: { id: findingId }, data: { status: ContentFindingStatus.DISMISSED, decidedByUserId: userId } });
+    return this.prisma.$transaction(async (tx) => {
+      await this.claim(tx, findingId);
+      return tx.contentFinding.update({ where: { id: findingId }, data: { status: ContentFindingStatus.DISMISSED, decidedByUserId: userId } });
+    });
   }
 
-  private async open(id: number) {
-    const finding = await this.prisma.contentFinding.findUnique({ where: { id } });
+  /** Of two decisions about one suggestion the first stands, and the second changes nothing. */
+  private async claim(tx: Prisma.TransactionClient, id: number) {
+    await tx.$queryRaw`SELECT "id" FROM "ContentFinding" WHERE "id" = ${id} FOR UPDATE`;
+    await this.open(id, tx);
+  }
+
+  private async open(id: number, db: Pick<Prisma.TransactionClient, "contentFinding"> = this.prisma) {
+    const finding = await db.contentFinding.findUnique({ where: { id } });
     if (!finding) throw new NotFoundException("Prijedlog nije pronađen.");
     if (finding.status !== ContentFindingStatus.SUGGESTED) throw new ConflictException("O ovom je prijedlogu već odlučeno.");
     return finding;
@@ -284,31 +295,33 @@ export class EnrichmentService {
 
   /** One-click repairs an editor asked for on the quality screen. */
   async fix(eventId: number, code: string, userId: number) {
-    const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: eventSelect });
-    if (!event) throw new NotFoundException("Događaj nije pronađen.");
-    if (code === "placeholder_slug") {
-      const slug = await freeSlug(this.prisma, event.title, eventId);
-      return this.change(eventId, { slug }, { code, userId });
-    }
+    if (code === "placeholder_slug") return this.change(eventId, async (event, tx) => ({ slug: await freeSlug(tx, event.title, eventId) }), { code, userId });
     if (code === "exhibition_timed") {
-      const range = exhibitionRange({ ...event, category: event.category.slug });
-      if (!range) throw new ConflictException("Raspored je u međuvremenu promijenjen. Osvježite stranicu.");
-      const { note: _note, ...schedule } = range;
-      return this.change(eventId, schedule, { code, userId });
+      return this.change(eventId, (event) => {
+        const range = exhibitionRange({ ...event, category: event.category.slug });
+        if (!range) throw new ConflictException("Raspored je u međuvremenu promijenjen. Osvježite stranicu.");
+        const { note: _note, ...schedule } = range;
+        return schedule;
+      }, { code, userId });
     }
     throw new BadRequestException("Za ovaj nalaz nema automatskog ispravka.");
   }
 
-  private async change(eventId: number, dto: Partial<EventUpsertDto>, meta: { code: string; fingerprint?: string; userId: number }) {
-    const event = await this.prisma.$transaction(async (tx) => {
+  /** `repair` works on the event as it is under the lock, not as it was on the editor's screen. */
+  private async change(eventId: number, repair: (event: EnrichableEvent, tx: Prisma.TransactionClient) => Partial<EventUpsertDto> | Promise<Partial<EventUpsertDto>>,
+    meta: { code: string; fingerprint?: string; userId: number }, together?: (tx: Prisma.TransactionClient) => Promise<void>) {
+    const { event, dto } = await this.prisma.$transaction(async (tx) => {
+      await together?.(tx);
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE`;
-      const current = await tx.event.findUniqueOrThrow({ where: { id: eventId }, select: eventSelect });
+      const current = await tx.event.findUnique({ where: { id: eventId }, select: eventSelect });
+      if (!current) throw new NotFoundException("Događaj nije pronađen.");
+      const dto = await repair(current, tx);
       if (await tx.eventRevision.count({ where: { eventId, status: "PENDING" } })) throw new ConflictException("Organizator je predložio izmjene ovog događaja. Najprije ih odobrite ili odbijte.");
       await this.events.updateEvent(eventId, dto, tx);
       const previous = Object.fromEntries(Object.keys(dto).map((key) => [key, (current as unknown as Record<string, unknown>)[key] ?? null]));
       await this.record(tx, { eventId, code: meta.code, field: "", fingerprint: meta.fingerprint ?? hash(dto) },
         { status: ContentFindingStatus.APPLIED, proposal: dto as Prisma.InputJsonObject, previous: JSON.parse(JSON.stringify(previous)), decidedByUserId: meta.userId });
-      return current;
+      return { event: current, dto };
     }, { timeout: 20_000 });
     await this.afterWrite(event);
     return { eventId, changed: Object.keys(dto) };

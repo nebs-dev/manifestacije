@@ -33,6 +33,9 @@ describe("content quality filters", () => {
     expect(filterEvents(report.events, DEFAULT_FILTER).map((event) => event.id)).toEqual([1743, 1500, 1501])
     expect(filterEvents(report.events, { ...DEFAULT_FILTER, view: "code:missing_price" }).map((event) => event.id)).toEqual([1500, 1501])
     expect(filterEvents(report.events, { ...DEFAULT_FILTER, importantOnly: true }).map((event) => event.id)).toEqual([1743])
+    const offered = [{ ...report.events[0], issues: [], suggestions: [{ id: 1 }] }] as unknown as typeof report.events
+    expect(filterEvents(offered, DEFAULT_FILTER)).toHaveLength(1)
+    expect(filterEvents(offered, { ...DEFAULT_FILTER, importantOnly: true })).toEqual([])
     expect(filterEvents(report.events, { ...DEFAULT_FILTER, enteredElsewhere: true }).map((event) => event.id)).toEqual([1500])
     expect(filterEvents(report.events, { ...DEFAULT_FILTER, query: "osijek" }).map((event) => event.id)).toEqual([1501])
     expect(filterEvents(report.events, { ...DEFAULT_FILTER, query: "1743" }).map((event) => event.id)).toEqual([1743])

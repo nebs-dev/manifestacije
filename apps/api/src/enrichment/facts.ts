@@ -23,6 +23,9 @@ const NOT_ONE_PRICE = /(?:\d\s*(?:€|eur)?\s*[-–—/]|(?:^|\s)(?:od|do|preko|
 const OTHER_MONEY = /vrijednost|uključ|nagrad|\bfond|popust|kaucij|član|djec|umirov|student|učeni|grup|ekip|pretprodaj/i;
 const FREE = /(?:ulaz|sudjelovanje|prisustvovanje)\s+(?:je\s+|su\s+)?(?:slobod(?:an|no)|besplat(?:an|no))|(?:slobodan|besplatan)\s+ulaz|bez\s+naplate(?:\s+ulaza)?/i;
 const PARTLY_FREE = /(?:besplat|slobod)\w*[^.\n]{0,30}\b(?:za|do(?!\s+popunj))\b/i;
+/** "Za djecu je ulaz besplatan", "odrasli plaćaju": free for some. */
+const FREE_FOR_SOME = /(?:^|[^\p{L}])za\s+[^,.;:\n]{2,40}$/iu;
+const PAID_ELSEWHERE = /pla[ćc]a(?:ju|nje|te)?(?!\p{L})|napla[ćc]uje/iu;
 const NOT_FREE = /\bnije\s+(?:slobod|besplat)/i;
 const NO_PLACE_YET = /^(?:uskoro|naknadno|online|bit će|tba\b|nepoznat)/i;
 const PLACE_LABEL = /(?:📍|\b(?:adresa|lokacija|mjesto(?: održavanja| odrzavanja)?)\s*:)\s*([^\n]{3,140})/giu;
@@ -44,16 +47,17 @@ export function factsIn(source: string | null | undefined): Facts {
   const money = [...text.matchAll(MONEY)];
   const before = (index: number) => text.slice(Math.max(0, index - 60), index);
   const amounts = money.map((match) => ({ value: `${match[1].replace(",", ".").replace(/\.0+$/, "").replace(".", ",")} €`, evidence: sentence(text, match.index!) }));
-  const price = only(amounts);
+  const stated = amounts.filter((_amount, index) => ENTRY_BEFORE.test(before(money[index].index!)));
+  const price = only(amounts) && stated[0];
   const free = FREE.exec(text);
-  if (price && !free && !OTHER_MONEY.test(price.evidence) && money.some((match) => ENTRY_BEFORE.test(before(match.index!))) && !money.some((match) => NOT_ONE_PRICE.test(before(match.index!)))) {
+  if (price && !free && !amounts.some((amount) => OTHER_MONEY.test(amount.evidence)) && !money.some((match) => NOT_ONE_PRICE.test(before(match.index!)))) {
     facts.priceText = price;
     facts.isFree = { value: false, evidence: price.evidence };
   }
   // Free entry and a sum in one text: the sum is for something, and we cannot tell what.
   if (free && !amounts.length && !NOT_FREE.test(text)) {
     const evidence = sentence(text, free.index);
-    if (!PARTLY_FREE.test(evidence)) facts.isFree = { value: true, evidence };
+    if (!PARTLY_FREE.test(evidence) && !FREE_FOR_SOME.test(before(free.index)) && !PAID_ELSEWHERE.test(text)) facts.isFree = { value: true, evidence };
   }
 
   const links = [...text.matchAll(URL_IN_TEXT)].flatMap((match) => {

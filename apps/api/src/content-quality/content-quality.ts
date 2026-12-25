@@ -156,7 +156,7 @@ function dateIssues(event: QualityEvent): QualityIssue[] {
       issues.push({ code: "date_year", severity: "important", group: "date", message: `Upisan je ${hrDate(start)}, a tekst navodi ${otherYears.slice(0, 2).map(hrDate).join(", ")}. Provjerite godinu.` });
     }
   }
-  const dateDoubted = issues.length > 0;
+  const dateDoubted = issues.some((issue) => issue.code === "date_month_mismatch" || issue.code === "date_year");
   const schedule = scheduleIssues({ ...event, category: event.category?.slug });
   for (const issue of schedule) {
     if (issue.code === "date_text_conflict" && dateDoubted) continue;

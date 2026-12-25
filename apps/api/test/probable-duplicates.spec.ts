@@ -24,6 +24,9 @@ describe("the same act entered twice with two spellings of the place (#1333/#179
   ])("stays silent for %s", (_name, over) => {
     expect(probableDuplicate(input(over), existing())).toBeNull();
   });
+  it("two halls may each hold a \"Koncert\" at the same hour", () => {
+    expect(probableDuplicate(input({ title: "Koncert" }), existing({ title: "Koncert" }))).toBeNull();
+  });
   it("reads \"&\", \"i\" and a declined town the same way", () => {
     expect(probableDuplicate(input({ title: "Vlatka, Tonka i Jure u Đakovu", startsAt: "2026-12-24T18:30:00Z" }),
       existing({ title: "Koncert – Vlatka, Tonka & Jure", startsAt: "2026-12-24T18:30:00Z" }))).not.toBeNull();

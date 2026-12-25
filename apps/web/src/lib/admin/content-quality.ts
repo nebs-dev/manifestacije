@@ -143,7 +143,7 @@ export function filterEvents(events: QualityEventRow[], filter: QualityFilter): 
   return events
     .filter((event) => matchesQuery(event, filter.query))
     .map((event) => ({ ...event, issues: event.issues.filter((issue) => issueMatches(issue, filter)) }))
-    .filter((event) => event.issues.length > 0 || (filter.view === "all" && !filter.enteredElsewhere && Boolean(event.suggestions?.length)))
+    .filter((event) => event.issues.length > 0 || (filter.view === "all" && !filter.enteredElsewhere && !filter.importantOnly && Boolean(event.suggestions?.length)))
     .sort((a, b) => importantCount(b) - importantCount(a) || a.startsAt.localeCompare(b.startsAt))
 }
 

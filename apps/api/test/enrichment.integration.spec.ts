@@ -168,6 +168,52 @@ integration("completing existing events, in PostgreSQL", () => {
     await expect(enrichment.fillFromCandidate(source.id, 0, event.id, userId)).rejects.toThrow("već odlučeno");
   });
 
+  it("of two editors giving one candidate to two events, only one event is completed", async () => {
+    const [a, b] = [await make(), await make({ title: "QA obo drugi koncert" })];
+    const source = await prisma.eventSource.create({ data: { type: "SCRAPE_DISCOVERY", sourceUrl: "https://qa-obo.example/dvojba", status: "PARSED", parsedJson: { sourceUrl: "", sourceType: "single", candidates: [
+      { title: "Koncert: QA obo", description: "", startsAt: day(9).toISOString(), endsAt: "", city: TOWN, venueName: "", address: "", isFree: false, priceText: "9 €", ticketUrl: "", sourceUrl: "", organizerName: "", imageUrl: "", confidence: 0.9, missingFields: [], warnings: [], _status: "pending" }] } } });
+    const results = await Promise.allSettled([a, b].map(({ id }) => enrichment.fillFromCandidate(source.id, 0, id, userId)));
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const lost = results[0].status === "rejected" ? a : b;
+    expect((await row(lost.id)).priceText).toBeNull();
+    expect(await findings(lost.id)).toEqual([]);
+  });
+
+  it("of an accepted and a refused decision about one suggestion the first stands", async () => {
+    for (let round = 0; round < 6; round++) {
+      const event = await make();
+      await enrichment.suggest(event.id, offeredBy({ title: "", priceText: "9 €", isFree: null as never }), "https://qa-obo.example");
+      const [{ id }] = await findings(event.id);
+      const results = await Promise.allSettled([enrichment.accept(id, userId), enrichment.refuse(id, userId)]);
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      const [after] = await findings(event.id);
+      expect([after.status, (await row(event.id)).priceText]).toEqual(results[0].status === "fulfilled" ? ["APPLIED", "9 €"] : ["DISMISSED", null]);
+    }
+  });
+
+  it("a repair starts from the event as it now is, not as it was when asked for", async () => {
+    const event = await make({ title: "QA obo izložba slika", startsAt: new Date("2099-01-07T17:00:00Z"), endsAt: new Date("2099-02-28T17:00:00Z") });
+    let fixing: Promise<unknown> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
+      fixing = enrichment.fix(event.id, "exhibition_timed", userId);
+      fixing.catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await tx.event.update({ where: { id: event.id }, data: { description: "Opis koji je urednik upravo spremio." } });
+    });
+    await fixing;
+    expect((await row(event.id)).description).toContain("urednik upravo spremio");
+  });
+
+  it("two changes of a public address at once leave both former ones working", async () => {
+    const event = await make({ slug: "qa-obo-prvi" });
+    await Promise.all([events.updateEvent(event.id, { slug: "qa-obo-drugi" }), events.updateEvent(event.id, { slug: "qa-obo-treci" })]);
+    const { slug } = await row(event.id);
+    const former = ["qa-obo-prvi", "qa-obo-drugi", "qa-obo-treci"].filter((value) => value !== slug);
+    const redirects = await feed.eventRedirects();
+    expect(former.map((value) => redirects[value])).toEqual([slug, slug]);
+  });
+
   it("a source's suggestion waits for a person, and a refused one does not return", async () => {
     const event = await make();
     const offered = offeredBy({ title: "", priceText: "9 €", isFree: false });
