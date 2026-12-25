@@ -36,6 +36,7 @@ describe("EventsService image fields", () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue({ id: 1, countyId: 2, county: { regionId: 3 } }) },
       category: { findUnique: jest.fn().mockResolvedValue({ id: 4 }) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue(null),
@@ -69,6 +70,7 @@ describe("EventsService image fields", () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue({ id: 1, countyId: 2, county: { regionId: 3 } }) },
       category: { findUnique: jest.fn().mockResolvedValue({ id: 4 }) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue(null),
@@ -98,7 +100,8 @@ describe("EventsService image fields", () => {
   it("rejects unknown organizer on update", async () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
-      event: { findUnique: jest.fn().mockResolvedValue({ id: 10 }) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
+      event: { findUnique: jest.fn().mockResolvedValue({ id: 10, title: "Koncert", slug: "koncert" }) },
       organizer: { findUnique: jest.fn().mockResolvedValue(null) },
     };
     const service = new EventsService(prisma as never, { detectForEvent: jest.fn() } as never, { revalidate: jest.fn().mockResolvedValue(true) } as never);
@@ -109,6 +112,7 @@ describe("EventsService image fields", () => {
   it("saves an updated, normalized slug", async () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn()
@@ -130,6 +134,7 @@ describe("EventsService image fields", () => {
   it("rejects a slug already taken by a different event", async () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn()
@@ -145,6 +150,7 @@ describe("EventsService image fields", () => {
   it("does not check for a collision when the slug is unchanged", async () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValueOnce({ id: 10, cityId: 1, regionId: 3, slug: "same-slug" }),
@@ -164,9 +170,10 @@ describe("EventsService image fields", () => {
   it("persists image fields on update", async () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
-        findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: 1, regionId: 3 }),
+        findUnique: jest.fn().mockResolvedValue({ id: 10, title: "Koncert", slug: "koncert", cityId: 1, regionId: 3 }),
         update: jest.fn().mockResolvedValue({ id: 10 }),
       },
     };
@@ -187,6 +194,7 @@ describe("EventsService image fields", () => {
   it("resolves existing city/region when adding a custom venue to a cityName-only event", async () => {
     const city = { id: 7, name: "Belišće", countyId: 8, county: { regionId: 1, region: { slug: "slavonija-i-baranja" } } };
     const prisma = {
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: null, cityName: "Belišće" }),
@@ -239,6 +247,7 @@ describe("EventsService image fields", () => {
   it("uses precise location city metadata to set city, county and region", async () => {
     const city = { id: 1, name: "Osijek", countyId: 2, county: { regionId: 3, region: { slug: "slavonija-i-baranja" } } };
     const prisma = {
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: null, cityName: "Donji Kukuljica" }),
@@ -278,6 +287,7 @@ describe("EventsService image fields", () => {
   it("overwrites a stale cityId when precise location resolves a different city", async () => {
     const osijek = { id: 1, name: "Osijek", countyId: 2, county: { regionId: 3, region: { slug: "slavonija-i-baranja" } } };
     const prisma = {
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: 99, regionId: 999, cityName: "Stari grad" }),
@@ -314,6 +324,7 @@ describe("EventsService image fields", () => {
   it("resolves city from precise address even without Google city metadata", async () => {
     const osijek = { id: 1, name: "Osijek", countyId: 2, county: { regionId: 3, region: { slug: "slavonija-i-baranja" } } };
     const prisma = {
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: 99, regionId: 999, cityName: "Stari grad" }),
@@ -348,6 +359,7 @@ describe("EventsService image fields", () => {
     const osijek = { id: 1, name: "Osijek", countyId: 2, county: { regionId: 3, region: { slug: "slavonija-i-baranja" } } };
     const donjiKukljica = { id: 99, name: "Donji Kukljica", countyId: 98, county: { regionId: 97, region: { slug: "dalmacija" } } };
     const prisma = {
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: 99, regionId: 97, cityName: "Donji Kukljica" }),
@@ -391,6 +403,7 @@ describe("EventsService image fields", () => {
   it("moves an unchanged venue name under the city resolved from the new precise address", async () => {
     const osijek = { id: 1, name: "Osijek", countyId: 2, county: { regionId: 3, region: { slug: "slavonija-i-baranja" } } };
     const prisma = {
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: 99, regionId: 97, cityName: "Stari grad" }),
@@ -434,9 +447,10 @@ describe("EventsService image fields", () => {
   it("clears endsAt when explicitly set to null (e.g. duplicated event with a stale end date)", async () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
-        findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: 1, regionId: 3 }),
+        findUnique: jest.fn().mockResolvedValue({ id: 10, title: "Koncert", slug: "koncert", cityId: 1, regionId: 3 }),
         update: jest.fn().mockResolvedValue({ id: 10 }),
       },
     };
@@ -453,9 +467,10 @@ describe("EventsService image fields", () => {
   it("sets endsAt to the parsed date when a value is supplied", async () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
-        findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: 1, regionId: 3 }),
+        findUnique: jest.fn().mockResolvedValue({ id: 10, title: "Koncert", slug: "koncert", cityId: 1, regionId: 3 }),
         update: jest.fn().mockResolvedValue({ id: 10 }),
       },
     };
@@ -472,9 +487,10 @@ describe("EventsService image fields", () => {
   it("leaves endsAt untouched when omitted from the update payload", async () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
-        findUnique: jest.fn().mockResolvedValue({ id: 10 }),
+        findUnique: jest.fn().mockResolvedValue({ id: 10, title: "Koncert", slug: "koncert" }),
         update: jest.fn().mockResolvedValue({ id: 10 }),
       },
     };
@@ -490,9 +506,10 @@ describe("EventsService image fields", () => {
     jest.useFakeTimers().setSystemTime(new Date("2026-07-01T12:00:00.000Z"));
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
-        findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: 1, regionId: 3 }),
+        findUnique: jest.fn().mockResolvedValue({ id: 10, title: "Koncert", slug: "koncert", cityId: 1, regionId: 3 }),
         update: jest.fn().mockResolvedValue({ id: 10 }),
       },
     };
@@ -513,6 +530,7 @@ describe("EventsService image fields", () => {
   it("rejects publishing when location cannot be mapped to city and region", async () => {
     const prisma = {
       city: { findUnique: jest.fn().mockResolvedValue(null) },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue({ id: 10, cityId: null, regionId: null }),

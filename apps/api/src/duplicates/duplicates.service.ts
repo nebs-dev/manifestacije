@@ -1,4 +1,4 @@
-import { DuplicateInput, duplicateSlots, matchDuplicate, publicDuplicate, titleSimilarity } from "./duplicate-matching";
+import { DuplicateInput, duplicateSlots, probableDuplicate, publicDuplicate, titleSimilarity } from "./duplicate-matching";
 import { ConflictException, Injectable } from "@nestjs/common";
 import { DuplicateStatus, Prisma } from "@prisma/client";
 import { lockDuplicateDecision } from "./decision-lock";
@@ -28,7 +28,7 @@ export class DuplicatesService {
         ] },
       ],
     }, include: { venue: true, city: true, occurrences: true } });
-    return events.flatMap(event => { const match = matchDuplicate(input, event); return match ? [{ event, ...match }] : []; })
+    return events.flatMap(event => { const match = probableDuplicate(input, event); return match ? [{ event, ...match }] : []; })
       .sort((a, b) => b.score - a.score || a.event.id - b.event.id);
   }
 
@@ -37,10 +37,10 @@ export class DuplicatesService {
   async check(input: DuplicateInput, organizerId?: number) {
     const found = await this.candidates(input);
     const visible = found.filter(row => organizerId === undefined || publicDuplicate(row.event) || row.event.organizerId === organizerId);
-    return { matches: visible.slice(0, 5).map(({ event, score, reasons, startsAt, endsAt, isAllDay }) => ({
+    return { matches: visible.slice(0, 5).map(({ event, score, reasons, startsAt, endsAt, isAllDay, kind }) => ({
       id: event.id, title: event.title, startsAt, endsAt, isAllDay,
       cityName: event.city?.name || event.cityName || null, venueName: event.venue?.name || null,
-      address: event.venue?.address || event.address || null, score, reasons,
+      address: event.venue?.address || event.address || null, score, reasons, kind,
       href: organizerId === undefined ? `/admin/events/${event.id}` : event.organizerId === organizerId ? `/organizer/events/${event.id}` : `/eventi/${encodeURIComponent(event.slug)}`,
     })), hiddenMatch: visible.length < found.length };
   }

@@ -1,0 +1,48 @@
+import { freeSlug, isPlaceholderSlug, recordSlugChange, slugAtPublication } from "../src/events/event-slugs";
+
+/** The two tables, in memory. */
+function tables(events: { id: number; slug: string }[], redirects: Record<string, number> = {}) {
+  return {
+    redirects,
+    db: {
+      event: { findUnique: async ({ where }: { where: { slug: string } }) => events.find((row) => row.slug === where.slug) ?? null },
+      eventSlugRedirect: {
+        findUnique: async ({ where }: { where: { slug: string } }) => (where.slug in redirects ? { eventId: redirects[where.slug] } : null),
+        upsert: async ({ create }: { create: { slug: string; eventId: number } }) => { redirects[create.slug] = create.eventId; },
+        delete: async ({ where }: { where: { slug: string } }) => { delete redirects[where.slug]; },
+      },
+    } as never,
+  };
+}
+const published = new Date();
+
+it("knows an address made before the event had a name (#1837)", () => {
+  expect(isPlaceholderSlug("novi-dogadaj-3", "Izložba božićnica")).toBe(true);
+  expect(isPlaceholderSlug("izlozba-bozicnica-2", "Izložba božićnica")).toBe(false);
+  expect(isPlaceholderSlug("bozicni-sajam", "Izložba božićnica i jaslica")).toBe(true);
+});
+
+it("never gives an event an address that already leads somewhere else", async () => {
+  const { db } = tables([{ id: 1, slug: "koncert" }], { "koncert-2": 9 });
+  expect(await freeSlug(db, "Koncert")).toBe("koncert-3");
+  expect(await freeSlug(db, "Koncert", 9)).toBe("koncert-2");
+});
+
+it("settles the address at the first publication, and leaves a published one alone", async () => {
+  const { db } = tables([{ id: 5, slug: "novi-dogadaj-3" }]);
+  expect(await slugAtPublication(db, { id: 5, title: "Izložba božićnica", slug: "novi-dogadaj-3", publishedAt: null })).toBe("izlozba-bozicnica");
+  expect(await slugAtPublication(db, { id: 5, title: "Izložba božićnica", slug: "novi-dogadaj-3", publishedAt: published })).toBeUndefined();
+  await expect(slugAtPublication(db, { id: 5, title: "Novi događaj", slug: "novi-dogadaj-3", publishedAt: null })).rejects.toThrow("Unesite naziv");
+});
+
+it("former addresses all lead straight to the event: no chain, no loop, and only once public", async () => {
+  const { db, redirects } = tables([]);
+  await recordSlugChange(db, { id: 5, slug: "a", publishedAt: published }, "b");
+  await recordSlugChange(db, { id: 5, slug: "b", publishedAt: published }, "c");
+  expect(redirects).toEqual({ a: 5, b: 5 });
+  await recordSlugChange(db, { id: 5, slug: "c", publishedAt: published }, "a");
+  expect(redirects).toEqual({ b: 5, c: 5 });
+  await recordSlugChange(db, { id: 6, slug: "nacrt", publishedAt: null }, "d");
+  expect(redirects.nacrt).toBeUndefined();
+  await expect(recordSlugChange(db, { id: 6, slug: "d", publishedAt: null }, "b")).rejects.toThrow("drugi događaj");
+});

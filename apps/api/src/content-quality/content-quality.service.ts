@@ -1,15 +1,21 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { lockDuplicateDecision } from "../duplicates/decision-lock";
-import { DuplicateStatus, EventStatus, Prisma } from "@prisma/client";
+import { createHash } from "crypto";
+import { ContentFindingStatus, DuplicateStatus, EventStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AdminService } from "../admin/admin.service";
 import { locationState } from "../locations/location-messages";
 import { LocationsService, placeOf } from "../locations/locations.service";
 import { isLocatable } from "../locations/place";
-import { assessEvent, findDuplicatePairs, pairKey, type IssueCode, type QualityEvent } from "./content-quality";
+import { assessEvent, findDuplicatePairs, issueState, pairKey, type IssueCode, type IssueState, type QualityEvent, type QualityIssue } from "./content-quality";
 
 /** Upcoming events reviewed at once; far above today's ~150, and a guard on the page's cost. */
 const MAX_EVENTS = 1000;
+
+/** Automatic corrections stay on the screen this long. */
+const CORRECTED_DAYS = 30;
+/** The same finding on the same content: what a dismissal applies to. */
+const issueFingerprint = (issue: QualityIssue) => createHash("sha256").update(issue.message).digest("hex").slice(0, 24);
 
 const qualitySelect = {
   id: true, title: true, slug: true, status: true, description: true, startsAt: true, endsAt: true, isAllDay: true,
@@ -65,14 +71,46 @@ export class ContentQualityService {
       this.prisma.eventDuplicateCandidate.findMany({ where: { status: { in: [DuplicateStatus.DISMISSED, DuplicateStatus.MERGED] } }, select: { eventAId: true, eventBId: true } }),
     ]);
     const events: QualityEvent[] = rows;
+    const findings = await this.prisma.contentFinding.findMany({
+      where: { eventId: { in: rows.map((row) => row.id) }, OR: [
+        { status: { in: [ContentFindingStatus.DISMISSED, ContentFindingStatus.SUGGESTED] } },
+        { status: ContentFindingStatus.APPLIED, decidedByUserId: null, updatedAt: { gte: new Date(now.getTime() - CORRECTED_DAYS * 86_400_000) } },
+      ] },
+      orderBy: { updatedAt: "desc" },
+    });
+    const dismissed = new Set(findings.filter((row) => row.status === ContentFindingStatus.DISMISSED).map((row) => `${row.eventId}:${row.code}:${row.fingerprint}`));
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    // Only while the field is still empty: an editor may have filled it since.
+    const EMPTY: Record<string, (row: (typeof rows)[number]) => boolean> = {
+      isFree: (row) => row.isFree === null, priceText: (row) => !row.priceText && row.isFree !== true, ticketUrl: (row) => !row.ticketUrl, sourceUrl: (row) => !row.sourceUrl,
+      imageUrl: (row) => !row.imageUrl, venueName: (row) => !row.venueId, address: (row) => !row.address,
+      description: (row) => row.description.trim().length < 40 || row.description.trim() === row.title.trim(),
+    };
+    const suggestions = new Map<number, { id: number; code: string; field: string; proposal: unknown; evidence: string | null; source: string | null }[]>();
+    for (const { id, eventId, code, field, proposal, evidence, source, status } of findings) {
+      if (status !== ContentFindingStatus.SUGGESTED) continue;
+      const row = byId.get(eventId)!;
+      if (code === "field" && !EMPTY[field]?.(row)) continue;
+      if (code === "source_schedule" && new Date((proposal as { startsAt: string }).startsAt).getTime() === row.startsAt.getTime()) continue;
+      const list = suggestions.get(eventId) ?? [];
+      list.push({ id, code, field, proposal, evidence, source });
+      suggestions.set(eventId, list);
+    }
+    const stateCounts: Record<IssueState, number> = { review: 0, processing: 0, unavailable: 0, failed: 0 };
     const states = await this.locations?.statesOf(rows);
     const decidedKeys = new Set(decided.map((row) => pairKey(row.eventAId, row.eventBId)));
     const duplicates = findDuplicatePairs(events, decidedKeys);
     const counts: Partial<Record<IssueCode | "duplicate", number>> = { duplicate: duplicates.length };
     const assessed = events.map((event) => {
-      const issues = assessEvent(event, states && locationState(states.get(event.id), isLocatable(placeOf(event))));
-      for (const issue of issues) counts[issue.code] = (counts[issue.code] ?? 0) + 1;
-      return { ...summary(event), issues };
+      const location = states && locationState(states.get(event.id), isLocatable(placeOf(event)));
+      const issues = assessEvent(event, location)
+        .map((issue) => ({ ...issue, state: issueState(issue, location), fingerprint: issueFingerprint(issue) }))
+        .filter((issue) => !dismissed.has(`${event.id}:${issue.code}:${issue.fingerprint}`));
+      for (const issue of issues) {
+        counts[issue.code] = (counts[issue.code] ?? 0) + 1;
+        stateCounts[issue.state] += 1;
+      }
+      return { ...summary(event), issues, suggestions: suggestions.get(event.id) ?? [] };
     });
     return {
       generatedAt: now.toISOString(),
@@ -80,7 +118,12 @@ export class ContentQualityService {
       total: events.length,
       truncated: events.length === MAX_EVENTS,
       counts,
-      events: assessed.filter((event) => event.issues.length > 0),
+      states: stateCounts,
+      corrected: findings.filter((row) => row.status === ContentFindingStatus.APPLIED).map((row) => ({
+        id: row.id, eventId: row.eventId, title: byId.get(row.eventId)!.title, code: row.code, field: row.field,
+        value: row.proposal, previous: row.previous, evidence: row.evidence, at: row.updatedAt,
+      })),
+      events: assessed.filter((event) => event.issues.length > 0 || event.suggestions.length > 0),
       duplicates: duplicates.map((pair) => ({ score: Math.round(pair.score * 100) / 100, reasons: pair.reasons, a: summary(pair.a), b: summary(pair.b) })),
     };
   }

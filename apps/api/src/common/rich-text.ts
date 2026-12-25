@@ -20,3 +20,8 @@ export function sanitizeDescriptionInput(value: unknown): unknown {
     .replace(/\r\n?/g, "\n")
     .replace(/\n{3,}/g, "\n\n");
 }
+
+/** A description's words without its Markdown; a link keeps its address, so the text can be searched for one. */
+export function plainText(value: string | null | undefined): string {
+  return (value ?? "").replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, "$1 $2").replace(/\*{1,2}/g, "").trim();
+}

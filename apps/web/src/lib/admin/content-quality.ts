@@ -10,7 +10,25 @@ export type QualityIssue = {
   message: string
   /** in_text: the description holds what the field lacks; address_known: entered, not placed on the map. */
   evidence?: "in_text" | "address_known"
+  /** review: a person decides; processing: the system is still at it; unavailable: nothing we hold states it. */
+  state?: IssueState
+  /** What a dismissal applies to: this finding on this content. */
+  fingerprint?: string
+  /** The system can set it right on request. */
+  fix?: "exhibition_range" | "slug"
 }
+
+export type IssueState = "review" | "processing" | "unavailable" | "failed"
+
+export const STATE_LABELS: Record<IssueState, string> = {
+  review: "Traži odluku", processing: "U automatskoj obradi", unavailable: "Podatak nije dostupan", failed: "Obrada nije uspjela",
+}
+
+/** A value a source gives and the event lacks (or another date than the event's), for a person to accept. */
+export type QualitySuggestion = { id: number; code: string; field: string; proposal: Record<string, unknown>; evidence: string | null; source: string | null }
+
+/** What the system wrote on its own in the last 30 days. */
+export type AutoCorrection = { id: number; eventId: number; title: string; code: string; field: string; value: unknown; previous: unknown; evidence: string | null; at: string }
 
 export type QualityEventSummary = {
   id: number
@@ -35,7 +53,7 @@ export type QualityEventSummary = {
   href: string
 }
 
-export type QualityEventRow = QualityEventSummary & { issues: QualityIssue[] }
+export type QualityEventRow = QualityEventSummary & { issues: QualityIssue[]; suggestions?: QualitySuggestion[] }
 
 export type DuplicatePairRow = { score: number; reasons: string[]; a: QualityEventSummary; b: QualityEventSummary }
 
@@ -45,6 +63,8 @@ export type ContentQualityReport = {
   total: number
   truncated: boolean
   counts: Record<string, number>
+  states?: Record<IssueState, number>
+  corrected?: AutoCorrection[]
   events: QualityEventRow[]
   duplicates: DuplicatePairRow[]
 }
@@ -55,6 +75,11 @@ export const ISSUE_LABELS: Record<string, string> = {
   end_before_start: "Završetak prije početka",
   long_run: "Neobično dugo trajanje",
   timed_long_range: "Jedan termin kroz više dana",
+  exhibition_timed: "Izložba upisana kao jedan termin",
+  recurring_range: "Ponavljanje upisano kao jedan termin",
+  permanent_event: "Stalni postav",
+  date_text_conflict: "Datum se ne slaže s opisom",
+  time_text_conflict: "Sat se ne slaže s opisom",
   midnight_start: "Početak u 00:00",
   missing_city: "Nema grada",
   missing_venue: "Nema mjesta održavanja",
@@ -85,10 +110,12 @@ export type QualityFilter = {
   importantOnly: boolean
   /** Only findings whose information is already in the description or address. */
   enteredElsewhere: boolean
+  /** Only what waits for a person: without what is unavailable or still in processing. */
+  decisionsOnly: boolean
   query: string
 }
 
-export const DEFAULT_FILTER: QualityFilter = { view: "all", importantOnly: false, enteredElsewhere: false, query: "" }
+export const DEFAULT_FILTER: QualityFilter = { view: "all", importantOnly: false, enteredElsewhere: false, decisionsOnly: true, query: "" }
 
 function fold(value: string): string {
   return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/đ/gi, "d").toLowerCase()
@@ -104,6 +131,7 @@ function matchesQuery(event: QualityEventSummary, query: string): boolean {
 function issueMatches(issue: QualityIssue, filter: QualityFilter): boolean {
   if (filter.importantOnly && issue.severity !== "important") return false
   if (filter.enteredElsewhere && !issue.evidence) return false
+  if (filter.decisionsOnly && issue.state && issue.state !== "review" && issue.state !== "failed") return false
   if (filter.view === "all") return true
   if (filter.view.startsWith("code:")) return issue.code === filter.view.slice(5)
   return issue.group === filter.view
@@ -115,7 +143,7 @@ export function filterEvents(events: QualityEventRow[], filter: QualityFilter): 
   return events
     .filter((event) => matchesQuery(event, filter.query))
     .map((event) => ({ ...event, issues: event.issues.filter((issue) => issueMatches(issue, filter)) }))
-    .filter((event) => event.issues.length > 0)
+    .filter((event) => event.issues.length > 0 || (filter.view === "all" && !filter.enteredElsewhere && Boolean(event.suggestions?.length)))
     .sort((a, b) => importantCount(b) - importantCount(a) || a.startsAt.localeCompare(b.startsAt))
 }
 
@@ -138,4 +166,14 @@ export function zagrebWhen(iso: string | null, allDay = false): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return "—"
   return (allDay ? ZAGREB_DAY : ZAGREB).format(date)
+}
+
+/** A suggestion in words: "Cijena: 7 €". */
+export function suggestionText(suggestion: Pick<QualitySuggestion, "code" | "proposal">): string {
+  if (suggestion.code === "source_schedule") {
+    return `Izvor sada navodi početak ${zagrebWhen(String(suggestion.proposal.startsAt))}.`
+  }
+  const { value } = suggestion.proposal
+  if (typeof value === "boolean") return value ? "ulaz slobodan" : "ulaz se plaća"
+  return String(value ?? "")
 }

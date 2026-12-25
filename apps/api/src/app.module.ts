@@ -42,6 +42,7 @@ import { WorkflowEventsInterceptor } from "./observability/workflow-events";
 import { DEV_JWT_SECRET, jwtSecret as readJwtSecret } from "./auth/jwt-secret";
 import { APP_INTERCEPTOR } from "@nestjs/core";
 import { AdminContentQualityController } from "./content-quality/content-quality.controller";
+import { EnrichmentService } from "./enrichment/enrichment.service";
 import { ContentQualityService } from "./content-quality/content-quality.service";
 import { AiIntakeService } from "./ai-intake/ai-intake.service";
 import { SourceCleanupService } from "./source-cleanup/source-cleanup.service";
@@ -176,6 +177,7 @@ export class HealthController {
     MonitoredSourcesService,
     LangfuseContentRetentionService,
     ContentQualityService,
+    EnrichmentService,
     AiIntakeService,
     SourceCleanupService
   ]

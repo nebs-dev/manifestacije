@@ -132,6 +132,16 @@ describe("shared advisory duplicate warning", () => {
     await click("Svejedno kreiraj")
     expect(creates()).toHaveLength(1)
   })
+  it("offers to complete the existing event only where that is possible", async () => {
+    const match = { id: 7, title: "Kune", startsAt: "2026-12-30T18:30:00Z", endsAt: "2026-12-30T18:30:00Z", isAllDay: false, cityName: "Đakovo", venueName: null, address: null, reasons: [], href: "/admin/events/7" }
+    const props = { result: { matches: [match], hiddenMatch: false }, checking: false, confirming: false, onContinue: () => {}, onCancel: () => {} }
+    const complete = vi.fn()
+    await render(<EventDuplicateWarning {...props} />)
+    expect(container.textContent).not.toContain("Dopuni postojeći događaj")
+    await render(<EventDuplicateWarning {...props} onComplete={complete} />)
+    await click("Dopuni postojeći događaj")
+    expect(complete).toHaveBeenCalledWith(7)
+  })
   it("discloses no details for a private match and rejects unsafe record links", async () => {
     await render(<EventDuplicateWarning result={{ matches: [], hiddenMatch: true }} checking={false} confirming={false} onContinue={() => {}} onCancel={() => {}} />)
     expect(container.textContent).toContain("čiji podaci nisu dostupni vašem računu")

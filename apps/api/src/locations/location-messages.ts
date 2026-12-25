@@ -5,7 +5,7 @@ export const RETRY_MINUTES = [5, 30, 120, 360, 1440, 1440, 1440];
 export const LATER_RETRY_MINUTES = 7 * 1440;
 
 /** Why a place is not on the map, in the operator's words, and whether it is theirs to settle. */
-export type LocationState = { status: "pending" | "retrying" | "ambiguous" | "not_found" | "not_searched" | "insufficient"; automatic: boolean; message: string };
+export type LocationState = { status: "pending" | "retrying" | "ambiguous" | "not_found" | "not_searched" | "insufficient" | "failed"; automatic: boolean; message: string };
 
 const REASONS: Record<string, string> = {
   other_town: "Pronađeno je samo istoimeno mjesto u drugom gradu. Provjerite grad i adresu.",
@@ -26,7 +26,7 @@ export function locationState(row: Pick<LocationResolution, "status" | "reason" 
   if (row.status === "PROVIDER_ERROR") {
     return row.attempts <= RETRY_MINUTES.length
       ? { status: "retrying", automatic: true, message: "Karta trenutačno nije odgovorila. Sustav će pokušati ponovno; ne trebate ništa učiniti." }
-      : { status: "not_found", automatic: false, message: "Ni nakon više pokušaja karta nije odgovorila. Sustav pokušava i dalje, a mjesto možete odabrati i ručno." };
+      : { status: "failed", automatic: false, message: "Ni nakon više pokušaja karta nije odgovorila. Sustav pokušava i dalje, a mjesto možete odabrati i ručno." };
   }
   return { status: "pending", automatic: true, message: "Sustav upravo određuje lokaciju; ne trebate ništa učiniti." };
 }

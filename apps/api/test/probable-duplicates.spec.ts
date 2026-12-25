@@ -1,0 +1,73 @@
+import { coreTitleSimilarity, matchDuplicate, probableDuplicate, type DuplicateInput, type DuplicateRecord } from "../src/duplicates/duplicate-matching";
+import { findDuplicatePairs } from "../src/content-quality/content-quality";
+
+const existing = (over: Partial<DuplicateRecord> = {}): DuplicateRecord => ({
+  id: 1790, title: "Koncert – Podrumski bećari", slug: "koncert-podrumski-becari", status: "PUBLISHED", publishedAt: new Date(),
+  startsAt: "2026-12-24T09:30:00Z", endsAt: null, cityId: 3, cityName: "Đakovo", address: "Ulica pape Ivana Pavla II.", venue: null, ...over,
+});
+const input = (over: Partial<DuplicateInput> = {}): DuplicateInput => ({
+  title: "Podrumski bećari", startsAt: "2026-12-24T09:30:00Z", cityId: 3, cityName: "Đakovo", address: "Korzo", ...over,
+});
+
+describe("the same act entered twice with two spellings of the place (#1333/#1790)", () => {
+  it("was missed by the entry-time check, and is now shown with the conflict spelled out", () => {
+    expect(matchDuplicate(input(), existing())).toBeNull();
+    const match = probableDuplicate(input(), existing());
+    expect(match?.kind).toBe("place_conflict");
+    expect(match?.reasons).toContain("Adresa se razlikuje: provjerite je li isto mjesto");
+  });
+  it.each([
+    ["another act", { title: "Vlatka, Tonka & Jure" }],
+    ["another evening", { startsAt: "2026-12-25T09:30:00Z" }],
+    ["a later show the same day", { startsAt: "2026-12-24T18:30:00Z" }],
+    ["another town", { cityId: 9, cityName: "Osijek" }],
+  ])("stays silent for %s", (_name, over) => {
+    expect(probableDuplicate(input(over), existing())).toBeNull();
+  });
+  it("reads \"&\", \"i\" and a declined town the same way", () => {
+    expect(probableDuplicate(input({ title: "Vlatka, Tonka i Jure u Đakovu", startsAt: "2026-12-24T18:30:00Z" }),
+      existing({ title: "Koncert – Vlatka, Tonka & Jure", startsAt: "2026-12-24T18:30:00Z" }))).not.toBeNull();
+  });
+});
+
+describe("a performance the longer event already lists", () => {
+  const advent = existing({
+    id: 1700, title: "Advent u Đakovu", address: "Korzo", startsAt: "2026-11-28T16:00:00Z", endsAt: "2026-12-31T23:00:00Z",
+    description: "Na programu su Podrumski bećari, 24. prosinca u 10:30, a 30. prosinca nastupaju Kune.",
+  });
+  it("points at the programme", () => {
+    const match = probableDuplicate(input({ title: "Koncert: Kune", startsAt: "2026-12-30T18:30:00Z" }), advent);
+    expect(match).toMatchObject({ kind: "programme", reasons: ["Već je naveden u programu tog događaja"] });
+  });
+  it("finds the performance among separate occurrences too", () => {
+    const series = { ...advent, endsAt: null, occurrences: [{ startsAt: "2026-12-24T09:30:00Z" }, { startsAt: "2026-12-30T18:30:00Z" }] };
+    expect(probableDuplicate(input({ title: "Kune", startsAt: "2026-12-30T18:30:00Z" }), series)?.kind).toBe("programme");
+    expect(probableDuplicate(input({ title: "Kune", startsAt: "2026-12-28T18:30:00Z" }), series)).toBeNull();
+  });
+  it.each([
+    ["an act it does not name", { title: "Psihomodo pop", startsAt: "2026-12-30T18:30:00Z" }],
+    ["a day outside its run", { title: "Kune", startsAt: "2027-02-01T18:30:00Z" }],
+    ["a generic label", { title: "Koncert", startsAt: "2026-12-30T18:30:00Z" }],
+    ["part of a name", { title: "Bećari", startsAt: "2026-12-24T09:30:00Z", cityName: "Osijek", cityId: 9 }],
+  ])("not for %s", (_name, over) => {
+    expect(probableDuplicate(input(over), advent)).toBeNull();
+  });
+});
+
+describe("source addresses and years", () => {
+  it("knows one page behind two addresses", () => {
+    const match = matchDuplicate(input({ address: undefined, sourceUrl: "https://www.tz.hr/koncert/?utm_source=fb" }), existing({ address: null, sourceUrl: "http://tz.hr/koncert" }));
+    expect(match?.reasons).toContain("Ista poveznica izvora");
+  });
+  it("does not let the edition's year hide a match", () => {
+    expect(coreTitleSimilarity("Advent u Našicama 2026", "Advent u Našicama", "Našice")).toBe(1);
+  });
+});
+
+it("the quality screen finds the same pairs as the entry form", () => {
+  const row = (over: object) => ({ ...existing(), description: "", isFree: null, priceText: null, ticketUrl: null, sourceUrl: null, imageUrl: null, lat: null, lng: null, sourceType: "MANUAL",
+    organizerId: null, createdAt: new Date(), city: { name: "Đakovo", slug: "dakovo" }, organizer: null, category: null, categories: [], occurrences: [], isAllDay: false,
+    startsAt: new Date("2026-12-24T09:30:00Z"), endsAt: null, ...over }) as never;
+  const pairs = findDuplicatePairs([row({ id: 1790 }), row({ id: 1333, title: "Podrumski bećari", address: "Korzo" })]);
+  expect(pairs).toHaveLength(1);
+});

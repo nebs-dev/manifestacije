@@ -23,6 +23,7 @@ import { authedFetch } from "@/lib/admin/api"
 import { zagrebDateKey } from "@/lib/event-end"
 import { EVENT_STATUS_OPTIONS, toApiEventStatus } from "@/lib/admin/status"
 import type { AdminOrganizer, EventStatus } from "@/lib/admin/types"
+import { completeEvent } from "@/lib/admin/complete-event"
 import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-duplicate-warning"
 import { EventScheduleEditor, emptyScheduleRow, scheduleRowsToApi, validateScheduleRows, resolveFirstScheduleError, type ScheduleRow } from "@/components/event-schedule-editor"
 import { errorIdFor, fieldA11y, saveFailure, useFieldErrors } from "@/lib/form-validation"
@@ -95,7 +96,7 @@ export function EventCreateForm({ source }: { source?: IntakeSource } = {}) {
     duplicateInput = duplicateCheckInput({ ...form, cityId: form.cityId ? Number(form.cityId) : undefined, ...schedule[0], occurrences: scheduleRows.length > 1 ? schedule : undefined,
       repeatWeeklyUntil: form.repeatWeekly && form.repeatWeeklyUntil ? new Date(form.repeatWeeklyUntil).toISOString() : undefined })
   } catch { /* Incomplete schedule: check once a real date/time is available. */ }
-  const duplicates = useEventDuplicateCheck(duplicateInput, authedFetch, "/api/admin/duplicates/check")
+  const duplicates = useEventDuplicateCheck(duplicateInput, authedFetch, "/api/admin/duplicates/check", (id) => void completeExisting(id))
 
   useEffect(() => {
     let alive = true
@@ -139,6 +140,17 @@ export function EventCreateForm({ source }: { source?: IntakeSource } = {}) {
     // Publishing needs a place the API can map to a region (assertPublishableLocation).
     if (form.status === "published" && !form.cityId && !form.cityName.trim()) found[ID.city] = "Za objavu odaberite grad ili upišite novi grad."
     return found
+  }
+
+  async function completeExisting(eventId: number) {
+    const { ok, message } = await completeEvent(eventId, {
+      description: form.description || undefined, isFree: form.isFree ?? undefined, priceText: form.priceText || undefined, ticketUrl: form.ticketUrl || undefined,
+      sourceUrl: form.sourceUrl || undefined, imageUrl: image.imageUrl || undefined, venueName: form.venueName || undefined, address: form.address || undefined,
+    })
+    if (!ok) { toast.error("Dopuna nije uspjela", { description: message }); return }
+    toast.success(message)
+    await release()
+    router.push(`/admin/events/${eventId}`)
   }
 
   async function save() {

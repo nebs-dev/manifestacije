@@ -16,6 +16,7 @@ function makeService(prisma: object, events: object = {}) {
 describe("admin occurrence operations", () => {
   it("bulk-shifts parent summaries and child rows by Zagreb calendar day", async () => {
     const prisma = {
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         findMany: jest.fn().mockResolvedValue([{
           id: 7,
@@ -78,6 +79,7 @@ describe("admin occurrence operations", () => {
       }],
     };
     const prisma = {
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: {
         findUnique: jest.fn().mockImplementation(({ where }: { where: { id?: number } }) => Promise.resolve(where.id ? current : null)),
         create: jest.fn().mockResolvedValue({ id: 8 }),

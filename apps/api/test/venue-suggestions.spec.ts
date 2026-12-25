@@ -105,6 +105,7 @@ describe("venue memory on write", () => {
         findUnique: jest.fn().mockResolvedValue({ id: 12, name: "Oxygene", address: "Kapucinska 41", lat: 45.56, lng: 18.68 }),
         upsert: jest.fn().mockResolvedValue({ id: 12 }),
       },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 77, occurrences: [] }) },
       eventCategory: { upsert: jest.fn().mockResolvedValue({}) },
       category: { findFirst: jest.fn().mockResolvedValue({ id: 4, slug: "glazba" }), findUnique: jest.fn().mockResolvedValue({ id: 4, slug: "glazba" }), upsert: jest.fn().mockResolvedValue({ id: 4, slug: "glazba" }) },
@@ -134,6 +135,7 @@ describe("merging duplicate venues (VEN-06)", () => {
         update: jest.fn().mockImplementation(async ({ data }) => ({ ...(target as object), ...data })),
         delete: jest.fn().mockResolvedValue({}),
       },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: { updateMany: jest.fn().mockResolvedValue({ count: 4 }), findMany: jest.fn().mockResolvedValue([]) },
     };
     const prisma = { $transaction: jest.fn().mockImplementation((work: (client: unknown) => unknown) => work(tx)) };
@@ -218,6 +220,7 @@ describe("a merge changes what visitors see", () => {
         update: jest.fn().mockResolvedValue({ id: 2 }),
         delete: jest.fn().mockResolvedValue({}),
       },
+      eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
       event: { updateMany: jest.fn().mockResolvedValue({ count: 2 }), findMany: jest.fn().mockResolvedValue([]) },
     };
     const revalidate = { revalidate: jest.fn().mockResolvedValue(true) };

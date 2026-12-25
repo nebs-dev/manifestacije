@@ -16,6 +16,7 @@ describe("eventsLabel", () => {
   it("gives clusters and venue groups an accessible name", () => {
     expect(clusterAriaLabel(12)).toBe("12 događaja — prikaži")
     expect(siteAriaLabel(3)).toBe("3 događaja na ovoj lokaciji — prikaži")
+    expect(siteAriaLabel(3, true)).toBe("3 događaja u ovom gradu, približna lokacija — prikaži")
   })
 })
 

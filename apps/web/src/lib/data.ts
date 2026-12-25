@@ -104,6 +104,8 @@ export interface CroEvent {
   address?: string
   lat?: number
   lng?: number
+  /** The point is only the town's centre: nobody has said where in the town it is. */
+  approximateLocation?: boolean
   /** rough map position in % within the discovery map */
   map: { x: number; y: number }
 }

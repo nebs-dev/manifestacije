@@ -2,7 +2,8 @@ import { sanitizeDescriptionInput } from "../common/rich-text";
 import { BadRequestException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { EventStatus, EventSourceKind, OrganizerStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { slugify, uniqueSlug } from "../common/slug";
+import { slugify } from "../common/slug";
+import { freeSlug, recordSlugChange, slugAtPublication, UNTITLED } from "./event-slugs";
 import { findOrCreateCity } from "../common/city-resolver";
 import { LocationsService, placeOf } from "../locations/locations.service";
 import { cleanAddress, farFromTown, normalizeText, placeMoved, samePoint, validPoint, type Place, type Point } from "../locations/place";
@@ -38,7 +39,7 @@ export class EventsService {
   async createFromDto(dto: EventUpsertDto, opts: { organizerId?: number | null; status?: EventStatus; sourceType?: EventSourceKind; createdByUserId?: number }, transaction?: Prisma.TransactionClient) {
     const db = transaction ?? this.prisma;
     const urls = this.safeUrlFields(dto);
-    const title = dto.title?.trim() || "Novi događaj";
+    const title = dto.title?.trim() || UNTITLED;
     // Covers AI imports and every other write path, not only DTO-validated bodies (EVT-03).
     const description = (sanitizeDescriptionInput(dto.description) as string | undefined)?.trim() || title;
     const city = await this.resolveCityForWrite(dto, undefined, db, Boolean(transaction));
@@ -46,7 +47,8 @@ export class EventsService {
     const category = await this.resolveCategory(dto.categoryId ?? undefined, db);
     const located = await this.locate(db, { venueName: dto.venueName, address: dto.address, given: Boolean(dto.address?.trim()), city, cityName: dto.cityName, confirmed: this.suppliedPoint(dto) ?? null });
     const { point, address, venueId } = located;
-    const slug = await uniqueSlug(title, async (s) => !!(await db.event.findUnique({ where: { slug: s } })));
+    if (opts.status === EventStatus.PUBLISHED && title === UNTITLED) throw new BadRequestException("Unesite naziv događaja prije objave.");
+    const slug = await freeSlug(db, title);
     const occurrences = dto.occurrences ? this.normalizeOccurrences(dto.occurrences) : undefined;
     const schedule = occurrences ? this.summarizeOccurrences(occurrences) : null;
     const event = await db.event.create({
@@ -128,6 +130,11 @@ export class EventsService {
         slug = normalized;
       }
     }
+    // Until it is published, the address follows the title it was made from.
+    const title = dto.title?.trim() || current.title;
+    if (!slug && !current.publishedAt && title !== current.title && current.slug.replace(/-\d+$/, "") === slugify(current.title).replace(/-\d+$/, "")) slug = await freeSlug(db, title, id);
+    if (!slug && dto.status === EventStatus.PUBLISHED) slug = await slugAtPublication(db, { ...current, title });
+    if (slug) await recordSlugChange(db, current, slug);
 
     const data: Record<string, unknown> = {
       title: dto.title,

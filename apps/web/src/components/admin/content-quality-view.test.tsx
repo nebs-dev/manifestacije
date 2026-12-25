@@ -120,8 +120,48 @@ describe("content quality view", () => {
     expect(chip(/^Nema cijene/)).toMatch(/\D3\D*$/)
     await act(async () => button(/Arhiviraj #1791 kao višak/).click())
     expect(notes()).toEqual(["/admin/events/1743", "/admin/events/1500", "/admin/events/1501"])
-    expect(container.textContent).toContain("3 s nekom napomenom")
+    expect(container.textContent).toContain("3 čeka vašu odluku")
     expect(chip(/^Nema cijene/)).toMatch(/\D2\D*$/)
+  })
+
+  const withDecisions: ContentQualityReport = { ...report, duplicates: [], events: [
+    summary(1837, "Izložba božićnica", { slug: "novi-dogadaj-3", issues: [
+      { code: "placeholder_slug", severity: "important", group: "identity", message: "Adresa ne odgovara.", state: "review", fingerprint: "f1", fix: "slug" },
+      { code: "missing_image", severity: "suggested", group: "info", message: "Nema slike.", state: "unavailable", fingerprint: "f2" },
+    ], suggestions: [{ id: 7, code: "field", field: "priceText", proposal: { value: "5 €" }, evidence: "Ulaznica 5 €", source: "https://tz.hr" }] }),
+    summary(1900, "Koncert", { issues: [{ code: "missing_image", severity: "suggested", group: "info", message: "Nema slike.", state: "unavailable", fingerprint: "f3" }] }),
+  ], corrected: [{ id: 1, eventId: 1500, title: "Koncert u parku", code: "field", field: "isFree", value: { value: true }, previous: { value: null }, evidence: "Ulaz je slobodan.", at: "2026-12-22T10:00:00Z" }] }
+
+  it("shows what waits for a decision; what nobody can answer is one click away", async () => {
+    await act(async () => root.render(<ContentQualityView report={withDecisions} />))
+    const rows = () => [...container.querySelectorAll('li[aria-labelledby]')].map((row) => row.textContent)
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]).not.toContain("Nema slike")
+    expect(container.textContent).toContain("Koncert u parku — vrsta ulaza: ulaz slobodan („Ulaz je slobodan.”)")
+    await act(async () => button(/Samo što traži odluku/).click())
+    expect(rows()).toHaveLength(2)
+    expect(rows()[1]).toContain("Podatak nije dostupan")
+  })
+
+  it("accepts a suggestion, repairs an address after a confirmation, and drops what is settled", async () => {
+    api.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+    vi.stubGlobal("confirm", confirm)
+    await act(async () => root.render(<ContentQualityView report={withDecisions} />))
+    await act(async () => button(/^Upiši$/).click())
+    expect(api).toHaveBeenLastCalledWith("/api/admin/content-quality/suggestions/7/accept", { method: "POST" })
+    await act(async () => button(/Napravi adresu od naslova/).click())
+    expect(api).toHaveBeenCalledTimes(1)
+    await act(async () => button(/Napravi adresu od naslova/).click())
+    expect(JSON.parse(api.mock.calls[1][1].body)).toEqual({ eventId: 1837, code: "placeholder_slug" })
+    expect(container.querySelectorAll('li[aria-labelledby]')).toHaveLength(0)
+  })
+
+  it("remembers that a finding is fine as it is", async () => {
+    api.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+    await act(async () => root.render(<ContentQualityView report={withDecisions} />))
+    await act(async () => button(/^U redu je ovako$/).click())
+    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ eventId: 1837, code: "placeholder_slug", fingerprint: "f1" })
   })
 
   it("filters to findings whose information is already in the description", async () => {

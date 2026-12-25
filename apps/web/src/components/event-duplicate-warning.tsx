@@ -23,7 +23,7 @@ export function duplicateCheckInput(value: DuplicateCheckInput): DuplicateCheckI
     occurrences: value.occurrences?.map(({ startsAt, endsAt, isAllDay }) => ({ startsAt, endsAt, isAllDay })),
     cityId: value.cityId, cityName: value.cityName, venueName: value.venueName, address: value.address, sourceUrl: value.sourceUrl, repeatWeeklyUntil: value.repeatWeeklyUntil }
 }
-export function useEventDuplicateCheck(input: DuplicateCheckInput | null, fetcher: Fetcher, endpoint: string) {
+export function useEventDuplicateCheck(input: DuplicateCheckInput | null, fetcher: Fetcher, endpoint: string, onComplete?: (eventId: number) => void) {
   const key = JSON.stringify(input ? duplicateCheckInput(input) : null)
   const [result, setResult] = useState<Result>(empty)
   const [checking, setChecking] = useState(false)
@@ -77,7 +77,7 @@ export function useEventDuplicateCheck(input: DuplicateCheckInput | null, fetche
       return await new Promise<boolean>(resolve => { pending.current = resolve })
     } finally { saving.current = false }
   }
-  const warning = <EventDuplicateWarning result={result} checking={checking} confirming={confirming} onContinue={() => finish(true)} onCancel={() => finish(false)} />
+  const warning = <EventDuplicateWarning result={result} checking={checking} confirming={confirming} onContinue={() => finish(true)} onCancel={() => finish(false)} onComplete={onComplete && ((id) => { finish(false); onComplete(id) })} />
   const verdict: DuplicateVerdict = checking ? "checking"
     : result.unavailable ? "unavailable"
     : result.hiddenMatch || result.matches.length > 0 ? "possible"
@@ -85,7 +85,7 @@ export function useEventDuplicateCheck(input: DuplicateCheckInput | null, fetche
   return { warning, beforeSave, cancelPending, verdict }
 }
 
-export function EventDuplicateWarning({ result, checking, confirming, onContinue, onCancel }: { result: Result; checking: boolean; confirming: boolean; onContinue: () => void; onCancel: () => void }) {
+export function EventDuplicateWarning({ result, checking, confirming, onContinue, onCancel, onComplete }: { result: Result; checking: boolean; confirming: boolean; onContinue: () => void; onCancel: () => void; /** Fills what the existing event lacks with what is being entered, instead of creating another. */ onComplete?: (eventId: number) => void }) {
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => { if (confirming) { panel.current?.focus(); panel.current?.scrollIntoView?.({ block: "center", behavior: "smooth" }) } }, [confirming])
   if (!hasWarnings(result) && !checking) return null
@@ -100,6 +100,7 @@ export function EventDuplicateWarning({ result, checking, confirming, onContinue
       <p className="text-muted-foreground">{match.reasons.join(" · ")}</p>
       {/* Only server-generated internal paths, never a source or user-entered URL. */}
       {/^\/(?:admin\/events|organizer\/events|eventi)\/[^/]+$/.test(match.href) && <Link className="underline" href={match.href} target="_blank" rel="noopener noreferrer">Otvori postojeći događaj</Link>}
+      {onComplete && <div><Button type="button" size="sm" variant="outline" onClick={() => onComplete(match.id)}>Dopuni postojeći događaj</Button></div>}
     </div>)}
     {confirming && <div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" onClick={onContinue}>Svejedno kreiraj događaj</Button>

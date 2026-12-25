@@ -141,7 +141,7 @@ function distanceKm(aLat: number, aLng: number, bLat: number, bLng: number) {
   return 2 * earthRadiusKm * Math.asin(Math.sqrt(a))
 }
 
-function resolveEventCoordinates(event: ApiEvent) {
+function resolveEventCoordinates(event: ApiEvent): { lat?: number; lng?: number; approximate?: boolean } {
   const cityCoords =
     coordPair(event.city?.lat, event.city?.lng) ??
     coordsForCityLabel(event.city?.name) ??
@@ -160,7 +160,7 @@ function resolveEventCoordinates(event: ApiEvent) {
   const venueCoords = plausibleNearCity(event.venue?.lat, event.venue?.lng)
   if (venueCoords) return venueCoords
 
-  if (cityCoords) return cityCoords
+  if (cityCoords) return { ...cityCoords, approximate: true }
   const rawEventCoords = coordPair(event.lat, event.lng)
   if (rawEventCoords) return rawEventCoords
   return { lat: undefined, lng: undefined }
@@ -512,6 +512,7 @@ function toCroEvent(event: ApiEvent, now = new Date()): CroEvent {
     featured: event.isFeatured === true,
     address: event.address ?? event.venue?.address ?? undefined,
     lat: coords.lat,
+    approximateLocation: coords.approximate || undefined,
     lng: coords.lng,
     map: { x: 50, y: 50 },
   }

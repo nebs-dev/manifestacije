@@ -4,6 +4,7 @@ import { apiErrorText } from "@/lib/api-error"
 import { RichTextEditor } from "@/components/rich-text-editor"
 import { PricingSelect } from "@/components/pricing-select"
 
+import { completeEvent } from "@/lib/admin/complete-event"
 import { duplicateCheckInput, useEventDuplicateCheck } from "@/components/event-duplicate-warning"
 import { useState, useEffect, useRef } from "react"
 import Link from "next/link"
@@ -302,7 +303,7 @@ export function ParsedCandidateCard({
     if (isPending) duplicateInput = duplicateCheckInput({ title: form.title, cityName: location?.cityName || form.city, venueName: form.venueName,
       address: location?.address || form.address, sourceUrl: form.sourceUrl.trim() || null, ...schedule[0], occurrences: candidate.occurrences?.length || scheduleRows.length > 1 ? schedule : undefined })
   } catch { /* Incomplete parsed schedule remains for review. */ }
-  const duplicates = useEventDuplicateCheck(duplicateInput, authedFetch, "/api/admin/duplicates/check")
+  const duplicates = useEventDuplicateCheck(duplicateInput, authedFetch, "/api/admin/duplicates/check", (id) => void completeExisting(id))
 
   /** Where a "Nedostaje" badge points. Null when that control is not rendered. */
   function missingTarget(field: string): string | null {
@@ -392,6 +393,21 @@ export function ParsedCandidateCard({
     }
   }
 
+  /** The candidate is an event we have: what that one lacks is added to it, and the candidate is settled. */
+  async function completeExisting(eventId: number) {
+    if (busy) return
+    setBusy(true)
+    try {
+      const { ok, message } = await completeEvent(eventId, { sourceId: Number(candidate.sourceId), candidateIndex: candidate.candidateIndex })
+      if (!ok) { toast.error("Dopuna nije uspjela", { description: message }); return }
+      toast.success(message)
+      settle()
+      onUpdate?.()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   /** Puts an ignored candidate back on the pending list. */
   async function unignoreCandidate() {
     setBusy(true)
@@ -459,7 +475,7 @@ export function ParsedCandidateCard({
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-medium text-sm leading-snug">{candidate.title || "—"}</span>
             {isCreated && candidate._eventId && (
-              <span className="text-xs text-success">✓ Event #{candidate._eventId}</span>
+              <span className="text-xs text-success">✓ {candidate._enriched ? "Dopunjen događaj" : "Event"} #{candidate._eventId}</span>
             )}
             {isIgnored && <span className="text-xs text-muted-foreground">Ignorirano</span>}
             {candidate._fromSupplement && isPending && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Novo iz dopune</span>}
@@ -512,7 +528,7 @@ export function ParsedCandidateCard({
               <TriangleAlert className="size-4 shrink-0 text-warning" aria-hidden />
               <span className="font-semibold text-warning">Vjerojatno već uvezen</span>
               <span className="text-muted-foreground">
-                Postoji događaj sličnog naslova i rasporeda.
+                {candidate._existingMatch?.reasons.join(" · ") || "Postoji događaj sličnog naslova i rasporeda."}
               </span>
               <Link
                 href={`/admin/events/${candidate._existingEventId}`}
@@ -525,6 +541,11 @@ export function ParsedCandidateCard({
               <span className="text-muted-foreground">
                 Provjeri prije kreiranja — ako je ovo ipak drugi event, kreiraj ga normalno.
               </span>
+              {isPending && (
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void completeExisting(candidate._existingEventId!)}>
+                  Dopuni postojeći događaj
+                </Button>
+              )}
             </div>
           )}
           <Field label="Grad" htmlFor={fid("city")}>

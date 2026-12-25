@@ -93,6 +93,10 @@ export interface ParsedCandidate {
    *  candidate stays fully importable, since a wrong guess must not stop a
    *  genuinely new event from being added. */
   _existingEventId?: number
+  /** Why it looks like that event. */
+  _existingMatch?: { reasons: string[] }
+  /** It completed an existing event instead of becoming a new one. */
+  _enriched?: boolean
   /** Field values a later (supplemental) parse suggests; never applied automatically (EVT-08). */
   _proposal?: CandidateProposal
   /** Added by a supplemental parse rather than the original one. */

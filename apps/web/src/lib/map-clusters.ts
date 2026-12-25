@@ -87,4 +87,8 @@ export function eventsLabel(n: number): string {
   return `${n} ${last === 1 && lastTwo !== 11 ? "događaj" : "događaja"}`
 }
 export const clusterAriaLabel = (n: number) => `${eventsLabel(n)} — prikaži`
-export const siteAriaLabel = (n: number) => `${eventsLabel(n)} na ovoj lokaciji — prikaži`
+export const siteAriaLabel = (n: number, approximate = false) => `${eventsLabel(n)} ${approximate ? "u ovom gradu, približna lokacija" : "na ovoj lokaciji"} — prikaži`
+
+export const APPROXIMATE_LOCATION = "Približna lokacija: središte grada"
+/** Without a point of its own an event stands at its town's centre. */
+export const isApproximate = (event: CroEvent) => event.approximateLocation === true || event.lat == null || event.lng == null

@@ -8,6 +8,7 @@ function fixture(status: EventStatus = EventStatus.PUBLISHED) {
     cityId: 1, cityName: "Osijek", city: { id: 1, name: "Osijek", lat: null, lng: null }, regionId: 1, startsAt: new Date("2099-09-05T12:00:00Z"), endsAt: null, occurrences: [],
     createdAt: new Date("2026-11-01T00:00:00Z"), createdByUserId: 7 };
   const prisma: any = {
+    eventSlugRedirect: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(), delete: jest.fn() },
     event: {
       findUnique: jest.fn().mockImplementation(async ({ where }) => where.id ? current : null),
       findFirst: jest.fn().mockResolvedValue(current),

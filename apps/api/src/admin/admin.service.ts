@@ -1,3 +1,4 @@
+import { freeSlug, slugAtPublication } from "../events/event-slugs";
 import { candidateNeedsReview } from "../ai-parser/date-evidence";
 import { currentEventsWhere, LocationsService } from "../locations/locations.service";
 import { candidatePlace, pointAfterEdit, validPoint } from "../locations/place";
@@ -29,7 +30,7 @@ function isOurCloudinary(url: string): boolean {
 import { assertManualTitle, EventsService } from "../events/events.service";
 import { AiEventParserService, MAX_PARSE_IMAGES, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
 import { DuplicatesService } from "../duplicates/duplicates.service";
-import { dropPastCandidates, flagAlreadyImported, proposeFromFresh, retainCandidateDecisions } from "../ai-parser/candidate-filters";
+import { settleCandidates, flagAlreadyImported, proposeFromFresh, retainCandidateDecisions } from "../ai-parser/candidate-filters";
 import { InlineImage, MAX_SUPPLEMENTS, parseFailureReason, parsedWithEvidence, pendingSourceJson, readEvidence, SCREENSHOT_MEDIA_TYPES, type SourceEvidence, SourceSupplement, supplementId, supplementText, withoutInlinePoster } from "../ai-parser/source-evidence";
 import { EmailService } from "../email/email.service";
 import { formatHrDate } from "../email/format-date";
@@ -136,6 +137,14 @@ export class AdminService {
     const changedIds = (status === EventStatus.PUBLISHED || status === EventStatus.REJECTED)
       ? (await this.prisma.event.findMany({ where: { id: { in: eventIds }, status: { not: status }, ...(status === EventStatus.PUBLISHED ? { publishedAt: null } : {}) }, select: { id: true } })).map((e) => e.id)
       : [];
+
+    if (status === EventStatus.PUBLISHED) {
+      const unpublished = await this.prisma.event.findMany({ where: { id: { in: eventIds }, publishedAt: null }, select: { id: true, title: true, slug: true, publishedAt: true } });
+      for (const event of unpublished) {
+        const slug = await slugAtPublication(this.prisma, event);
+        if (slug) await this.prisma.event.update({ where: { id: event.id }, data: { slug } });
+      }
+    }
 
     const result = await this.prisma.event.updateMany({
       where: { id: { in: eventIds } },
@@ -384,14 +393,15 @@ export class AdminService {
   }
 
   async setEventStatus(id: number, status: EventStatus, userId?: number) {
-    const current = await this.prisma.event.findUnique({ where: { id }, select: { status: true, publishedAt: true } });
+    const current = await this.prisma.event.findUnique({ where: { id }, select: { id: true, title: true, slug: true, status: true, publishedAt: true } });
+    const slug = current && status === EventStatus.PUBLISHED ? await slugAtPublication(this.prisma, current) : undefined;
     const statusChanged = current?.status !== status;
 
     // Publishing is its own decision, often taken by someone other than the
     // person who entered the event, so it carries its own author. Any other
     // status leaves the previous publisher as it was — unpublishing does not
     // erase who had published it.
-    const result = await this.prisma.event.update({ where: { id }, data: { status,
+    const result = await this.prisma.event.update({ where: { id }, data: { status, slug,
       publishedAt: status === EventStatus.PUBLISHED ? new Date() : undefined,
       publishedByUserId: status === EventStatus.PUBLISHED ? userId : undefined } });
     if (hasPublicEventOutput(current) || hasPublicEventOutput(result)) await this.revalidate.revalidate("events");
@@ -448,7 +458,7 @@ export class AdminService {
     if (!current) throw new NotFoundException("Event not found");
 
     const title = `${current.title} (kopija)`;
-    const slug = await uniqueSlug(title, async (s) => !!(await this.prisma.event.findUnique({ where: { slug: s } })));
+    const slug = await freeSlug(this.prisma, title);
     const duplicated = await this.prisma.event.create({
       data: {
         title,
@@ -856,7 +866,7 @@ export class AdminService {
       || (dto.useLlm
         ? await this.parser.parseBatchWithLlm({ rawText: subPageRawText, rawHtml: effectiveHtml, sourceUrl: dto.sourceUrl, telemetry: { operation: "admin.parse_url", contentOrigin: "third_party" } })
         : await this.parser.parseBatch({ rawText: subPageRawText, rawHtml: effectiveHtml, sourceUrl: dto.sourceUrl }));
-    result = dropPastCandidates(result);
+    result = settleCandidates(result);
     result = await flagAlreadyImported(this.prisma, this.duplicates, result);
     result = (await this.locations?.placeCandidates(result)) ?? result;
 
@@ -901,7 +911,7 @@ export class AdminService {
       });
       throw error;
     }
-    result = dropPastCandidates(result);
+    result = settleCandidates(result);
     result = await flagAlreadyImported(this.prisma, this.duplicates, result);
     result = (await this.locations?.placeCandidates(result)) ?? result;
     return this.prisma.$transaction(async tx => {

@@ -6,7 +6,7 @@ import { EmailContactSource, EventSourceStatus, EventSourceType, EventStatus, Pr
 import { PrismaService } from "../prisma/prisma.service";
 import { AiEventParserService, MAX_PARSE_IMAGES, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
 import { candidateNeedsReview } from "../ai-parser/date-evidence";
-import { dropPastCandidates, flagAlreadyImported } from "../ai-parser/candidate-filters";
+import { settleCandidates, flagAlreadyImported } from "../ai-parser/candidate-filters";
 import { parseFailureReason, parsedWithEvidence, pendingSourceJson, readEvidence, SCREENSHOT_MEDIA_TYPES, submissionKey, withoutInlinePoster } from "../ai-parser/source-evidence";
 import { DuplicatesService } from "../duplicates/duplicates.service";
 import { assertManualTitle, EventsService } from "../events/events.service";
@@ -365,7 +365,7 @@ export class AiIntakeService implements BeforeApplicationShutdown {
             documents: pdf && pdfBytes ? [{ base64: pdfBytes.toString("base64") }] : undefined,
           });
       }
-      result = dropPastCandidates(result);
+      result = settleCandidates(result);
       result = await flagAlreadyImported(this.prisma, this.duplicates, result);
       result = (await this.locations?.placeCandidates(result)) ?? result;
       if (warnings.length) result.candidates.forEach((candidate) => candidate.warnings.push(...warnings));
