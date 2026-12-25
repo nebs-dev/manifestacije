@@ -55,7 +55,7 @@ function fakePrisma() {
   return {
     eventSources,
     prisma: {
-      discoveredSourceItem: { findUnique: async () => null, upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(0) }), updateMany: async () => ({ count: 0 }) },
+      discoveredSourceItem: { findMany: async () => [], deleteMany: async () => ({}), findUnique: async () => null, upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(0) }), updateMany: async () => ({ count: 0 }) },
       discoveredEvent: { ...nothing, upsert: async () => ({}), update: async () => ({}) },
       monitoredSource: { update: async () => ({}) },
       event: nothing,
@@ -85,16 +85,9 @@ function fakeParser(candidates: ParsedEventCandidate[], detailFor: (url: string)
     extractEventSubLinks: () => [],
     extractAllPageLinks: () => candidates.map((c) => `${LISTING}dogadaj/${encodeURIComponent(c.title.toLowerCase().replace(/\s+/g, "-"))}`),
     extractEmbeddedEvents: () => null,
-    extractJsonLdEvents: () => null,
+    extractJsonLdEvents: (_html: string, url: string) => (url === LISTING ? result() : { sourceUrl: url, sourceType: "single", candidates: [detailFor(url)] }),
+    guessCategory: () => "ostalo", towns: [],
     textForFingerprint: (html: string) => html,
-    crawlListingSubPages: async () => ({ subTexts: [], totalFound: 0, fetched: 0 }),
-    parseBatchWithLlm: async () => result(),
-    parseListingWithLlm: async () => ({
-      result: result(),
-      stats: { windowsTotal: 1, windowsParsed: 1, charsRead: 0, charsRecovered: 0, reason: "fits" as const, mergedDuplicates: 0 },
-    }),
-    parse: async ({ sourceUrl }: { sourceUrl?: string }) => detailFor(sourceUrl ?? ""),
-    parseWithLlm: async ({ sourceUrl }: { sourceUrl?: string }) => detailFor(sourceUrl ?? ""),
   };
 }
 
@@ -118,7 +111,7 @@ describe("detail-page budget", () => {
     // dateless five would never be fetched — and would come back on every
     // future check, unkeyed, forever.
     const posterless = Array.from({ length: 25 }, (_, i) => candidate({ title: `Ima datum ${i}`, imageUrl: "" }));
-    const dateless = Array.from({ length: 5 }, (_, i) => candidate({ title: `Nema datum ${i}`, startsAt: "" }));
+    const dateless = Array.from({ length: 5 }, (_, i) => candidate({ title: `Nema datum ${["jedan", "dva", "tri", "sedam", "pet"][i]}`, startsAt: "" }));
 
     const fake = fakePrisma();
     const service = new MonitoredSourcesService(
@@ -128,7 +121,7 @@ describe("detail-page budget", () => {
     );
 
     await (service as never as { processListingPage(s: { id: number; url: string }, h: string, b: AiBudget): Promise<unknown> })
-      .processListingPage({ id: 1, url: LISTING }, "<html><body>stranica</body></html>", new AiBudget(0));
+      .processListingPage({ id: 1, url: LISTING }, "<html><body>stranica</body></html>", new AiBudget(fake.prisma as never, 1, 1));
 
     const datelessFetched = fetched.filter((url) => url.includes("nema-datum"));
     expect(datelessFetched).toHaveLength(5);

@@ -94,7 +94,7 @@ export interface ParsedCandidate {
    *  genuinely new event from being added. */
   _existingEventId?: number
   /** Why it looks like that event. */
-  _existingMatch?: { kind?: "same" | "place_conflict" | "programme"; reasons: string[] }
+  _existingMatch?: { kind?: "same" | "place_conflict" | "programme" | "likely"; reasons: string[] }
   /** It completed an existing event instead of becoming a new one. */
   _enriched?: boolean
   /** Field values a later (supplemental) parse suggests; never applied automatically (EVT-08). */
@@ -199,7 +199,7 @@ export interface MonitoredSourceStats {
   costUsd: number
   postponed: number
   /** What the last check left undone. */
-  last?: Pick<NonNullable<MonitoredSourceRun["result"]>, "outcome" | "partial" | "toRetry"> | null
+  last?: Pick<NonNullable<MonitoredSourceRun["result"]>, "outcome" | "partial" | "toRetry" | "ai"> | null
   accepted: number
   rejected: number
   waiting: number
@@ -212,7 +212,11 @@ export interface MonitoredSourceRun {
   error: string | null
   result: { outcome?: string; itemsFound?: number; itemsNew?: number; candidatesCreated?: number; eventSourceId?: number; partial?: boolean; pages?: number; unread?: number; toRetry?: number
     counts?: Partial<Record<"new" | "incomplete" | "existing" | "updated" | "duplicates" | "known" | "expired" | "irrelevant" | "failures", number>>
-    ai?: { calls: number; costUsd: number; postponed: number } } | null
+    ai?: { calls: number; costUsd: number; postponed: number; reservedUsd?: number; resting?: number }
+    /** How the page was read: entries its own form gave, and blocks that needed a reader. */
+    listing?: { structured?: number; entries?: number; unresolved?: number }
+    /** Taken for no event, so that it can be checked. */
+    leftOut?: { title: string; url: string; reason: string }[]; leftOutCount?: number } | null
 }
 
 export interface DuplicateCandidate {

@@ -218,7 +218,7 @@ describe("discoveryContentHash", () => {
 describe("decideDiscovery", () => {
   const record = (over: Partial<DiscoveryRecord> = {}): DiscoveryRecord => ({
     identityKey: "k",
-    contentHash: "h",
+    contentHash: "2:h",
     importedEventId: null,
     ignoredAt: null,
     lastEventSourceId: 7,
@@ -227,58 +227,63 @@ describe("decideDiscovery", () => {
   const live = new Set([7]);
 
   it("queues an event nobody has on record", () => {
-    expect(decideDiscovery("k", "h", undefined, live)).toEqual({ action: "queue", reason: "new" });
+    expect(decideDiscovery("k", "2:h", undefined, live)).toEqual({ action: "queue", reason: "new" });
   });
 
   it("queues an unidentifiable candidate every time", () => {
-    expect(decideDiscovery(null, "h", undefined, live)).toEqual({ action: "queue", reason: "unkeyed" });
+    expect(decideDiscovery(null, "2:h", undefined, live)).toEqual({ action: "queue", reason: "unkeyed" });
   });
 
   it("skips an event already waiting in the inbox — this is the duplicate that was being created", () => {
-    expect(decideDiscovery("k", "h", record(), live)).toEqual({ action: "skip", reason: "unchanged" });
+    expect(decideDiscovery("k", "2:h", record(), live)).toEqual({ action: "skip", reason: "unchanged" });
   });
 
   it("skips an event an editor already published", () => {
-    expect(decideDiscovery("k", "h", record({ importedEventId: 55 }), live)).toEqual({ action: "skip", reason: "imported" });
+    expect(decideDiscovery("k", "2:h", record({ importedEventId: 55 }), live)).toEqual({ action: "skip", reason: "imported" });
   });
 
   it("skips an event an editor already rejected", () => {
-    expect(decideDiscovery("k", "h", record({ ignoredAt: new Date() }), live)).toEqual({ action: "skip", reason: "ignored" });
+    expect(decideDiscovery("k", "2:h", record({ ignoredAt: new Date() }), live)).toEqual({ action: "skip", reason: "ignored" });
   });
 
   it("does not re-queue an event an editor has not judged yet, however the content moved", () => {
     // The card is already in front of them. Adding a second one for the same
     // event is precisely the duplicate this mechanism exists to prevent, and
     // testing the hash before this was the defect that shipped in PR #4.
-    expect(decideDiscovery("k", "h2", record(), live)).toEqual({ action: "skip", reason: "unchanged" });
+    expect(decideDiscovery("k", "2:h2", record(), live)).toEqual({ action: "skip", reason: "unchanged" });
   });
 
   it("queues again when the source changed an event whose card is gone and was never judged", () => {
-    expect(decideDiscovery("k", "h2", record({ lastEventSourceId: 999 }), live))
+    expect(decideDiscovery("k", "2:h2", record({ lastEventSourceId: 999 }), live))
       .toEqual({ action: "queue", reason: "changed" });
   });
 
   it("queues again when the source changed an event an editor had rejected", () => {
-    expect(decideDiscovery("k", "h2", record({ ignoredAt: new Date() }), live))
+    expect(decideDiscovery("k", "2:h2", record({ ignoredAt: new Date() }), live))
       .toEqual({ action: "queue", reason: "changed" });
   });
 
+  it("leaves a rejected event rejected when only our way of reading the page changed", () => {
+    expect(decideDiscovery("k", "2:h", record({ contentHash: "h", ignoredAt: new Date() }), live))
+      .toEqual({ action: "skip", reason: "ignored" });
+  });
+
   it("tells a changed-after-publishing event apart, so the card can say 'edit #55' not 'create'", () => {
-    expect(decideDiscovery("k", "h2", record({ importedEventId: 55 }), live))
+    expect(decideDiscovery("k", "2:h2", record({ importedEventId: 55 }), live))
       .toEqual({ action: "queue", reason: "changed-after-import" });
   });
 
   it("queues an undecided event whose only review row has been deleted", () => {
     // Deleting a queue row must not retire an event nobody ever judged —
     // bulk delete is the one bulk action the queue has, and it was used.
-    expect(decideDiscovery("k", "h", record({ lastEventSourceId: 999 }), live))
+    expect(decideDiscovery("k", "2:h", record({ lastEventSourceId: 999 }), live))
       .toEqual({ action: "queue", reason: "orphaned" });
-    expect(decideDiscovery("k", "h", record({ lastEventSourceId: null }), live))
+    expect(decideDiscovery("k", "2:h", record({ lastEventSourceId: null }), live))
       .toEqual({ action: "queue", reason: "orphaned" });
   });
 
   it("still skips a decided event whose review row has been deleted", () => {
-    expect(decideDiscovery("k", "h", record({ lastEventSourceId: 999, importedEventId: 55 }), live))
+    expect(decideDiscovery("k", "2:h", record({ lastEventSourceId: 999, importedEventId: 55 }), live))
       .toEqual({ action: "skip", reason: "imported" });
   });
 });

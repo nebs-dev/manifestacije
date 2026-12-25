@@ -103,7 +103,7 @@ describe("a title that repeats the place", () => {
   const show = (over: Partial<DuplicateRecord>) => existing({ id: 1550, title: "Prljavo kazalište - Osijek", cityId: 1, cityName: "Osijek", address: null, startsAt: "2027-02-13T19:00:00Z", ...over });
   const said = (over: Partial<DuplicateInput>): DuplicateInput => ({ cityName: "Osijek", startsAt: "2027-02-13T19:00:00Z", ...over });
   it("is compared without the hall it stands in", () => {
-    expect(probableDuplicate(said({ title: "Dvorana Gradski vrt: Koncert Prljavo kazalište", venueName: "Dvorana Gradski vrt, Osijek" }), show({}))).toMatchObject({ kind: "same", certain: false });
+    expect(probableDuplicate(said({ title: "Dvorana Gradski vrt: Koncert Prljavo kazalište", venueName: "Dvorana Gradski vrt, Osijek" }), show({}))).toMatchObject({ kind: "same", certain: true });
     expect(probableDuplicate(said({ title: "Prljavo kazalište u Gradskom vrtu", venueName: "Dvorana Gradski vrt" }), show({ venue: { name: "Dvorana Gradski vrt" } }))).toMatchObject({ kind: "same", certain: true });
     expect(probableDuplicate(said({ title: "Novogodišnji koncert 2026. u Hrvatskom narodnom kazalištu Osijek", venueName: "Hrvatsko narodno kazalište" }),
       show({ title: "Novogodišnji koncert", venue: { name: "Hrvatsko narodno kazalište u Osijeku" } }))).toMatchObject({ kind: "same", certain: true });
@@ -118,8 +118,10 @@ describe("a title that repeats the place", () => {
     expect(coreTitleSimilarity("Muzej Slavonije", "Muzej Slavonije", "Osijek", ["Muzej Slavonije"])).toBe(1);
   });
   it("does not take a town for a hall", () => {
-    const race = show({ title: "44. Novogodišnja utrka", venue: { name: "Promenada" } });
-    expect(probableDuplicate(said({ title: "Osijek: 44. Novogodišnja utrka", venueName: "Osijek" }), race)).toMatchObject({ kind: "same", certain: false });
+    const race = show({ title: "Novogodišnja utrka", venue: { name: "Promenada" } });
+    expect(probableDuplicate(said({ title: "Osijek: Novogodišnja utrka", venueName: "Osijek" }), race)).toMatchObject({ kind: "same", certain: false });
+    // The same edition at the same hour needs no hall.
+    expect(probableDuplicate(said({ title: "Osijek: 44. Novogodišnja utrka", venueName: "Osijek" }), show({ title: "44. Novogodišnja utrka", venue: { name: "Promenada" } }))).toMatchObject({ kind: "same", certain: true });
   });
   it("lets the halls tell two events apart when they are two halls", () => {
     expect(probableDuplicate(said({ title: "Dom kulture Retfala: Dječja igraonica", venueName: "Dom kulture Retfala" }), show({ title: "Gradska galerija Osijek: Dječja igraonica", venue: { name: "Gradska galerija Osijek" } }))).toBeNull();

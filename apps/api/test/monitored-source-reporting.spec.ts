@@ -19,7 +19,7 @@ import { captureServerEvent } from "../src/observability/posthog";
 
 /**
  * Seam: a source check driven end to end with a fake database and fetch,
- * the model call failing. A broken source is retried every few minutes, so
+ * reading the page failing. A broken source is retried every few minutes, so
  * only the first failure of a streak may reach Sentry.
  */
 type Row = Record<string, unknown>;
@@ -42,9 +42,8 @@ function harness(consecutiveFailures: number, failure: Error, trigger?: "cron" |
     extractEventSubLinks: () => [],
     extractAllPageLinks: () => [],
     extractEmbeddedEvents: () => null,
-    extractJsonLdEvents: () => null,
+    extractJsonLdEvents: () => { throw failure; },
     textForFingerprint: (html: string) => html,
-    parseListingWithLlm: async () => { throw failure; },
   };
   (politeFetch as jest.Mock).mockResolvedValue({
     outcome: "ok", httpStatus: 200, body: "<html><body>Program: koncert 20. prosinca u 19:00, Osijek, dvorana.</body></html>", etag: null, lastModified: null, finalUrl: sourceRow.url,

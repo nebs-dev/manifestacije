@@ -30,7 +30,9 @@ const lastDay = (term: Term) => (term.end && term.end > term.start ? zagrebDateK
 /** Every term the source states is one the event has. An hour the event does not have is something new; one the source leaves out is not. */
 export function sameTerms(stated: Pick<Held, "startsAt" | "endsAt" | "isAllDay" | "occurrences">, held: Pick<Held, "startsAt" | "endsAt" | "isAllDay" | "occurrences">): boolean {
   const own = termsOf(held);
-  return termsOf(stated).every((term) => own.some((other) => (term.hour
+  // Opening hours say nothing against a run of whole days.
+  const run = (term: Term) => lastDay(term) > firstDay(term);
+  return termsOf(stated).every((term) => own.some((other) => (term.hour && !(run(term) && run(other) && !other.hour)
     ? other.hour && term.start.getTime() === other.start.getTime()
     : firstDay(other) <= firstDay(term) && firstDay(term) <= lastDay(other))));
 }
@@ -58,7 +60,11 @@ export function differencesFrom(held: Held, stated: Held, { place = true } = {})
   if (place && other(held.cityName, stated.cityName)) found.push(`grad „${stated.cityName}”`);
   if (place && other(held.venueName, stated.venueName)) found.push(`mjesto „${stated.venueName}”`);
   if (place && other(held.address, stated.address)) found.push(`adresa „${stated.address}”`);
-  if (other(held.priceText, stated.priceText)) found.push(`cijena „${stated.priceText}”`);
+  // "15 € (do 10. siječnja)" names one price.
+  const amounts = (value?: string | null) => (value?.match(/\d+(?:[.,]\d+)?(?=\s*(?:€|eur))/gi) ?? value?.match(/\d+(?:[.,]\d+)?/g) ?? []).map((amount) => Number(amount.replace(",", ".")));
+  const [asked, said] = [amounts(held.priceText), amounts(stated.priceText)];
+  // "5 €" is in "15 €" as a text, and not as a price.
+  if (asked.length && said.length ? !said.some((amount) => asked.includes(amount)) : other(held.priceText, stated.priceText)) found.push(`cijena „${stated.priceText}”`);
   if (typeof stated.isFree === "boolean" && typeof held.isFree === "boolean" && stated.isFree !== held.isFree) found.push(stated.isFree ? "ulaz slobodan" : "ulaz se plaća");
   return found;
 }

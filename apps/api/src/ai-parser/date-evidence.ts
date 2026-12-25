@@ -199,6 +199,8 @@ export function sourceTimes(text: string): string[] {
   // Not after ":", "." or ",": the minutes of "10:00 do 18 sati" are not an hour.
   const hourRange = new RegExp(`(?<![\\w:.,])([01]?\\d|2[0-3])\\s*${RANGE}\\s*([01]?\\d|2[0-3])\\s*(?:h|sati|sat)\\b`, "gi");
   for (const match of masked.matchAll(hourRange)) times.push(`${match[1].padStart(2, "0")}:00`);
+  // "u 23 sata": after two, three and four the hour word ends in -a. Without "u" the small ones are how long something lasts.
+  for (const match of masked.matchAll(/\b(0?[234]|2[23])\s{0,3}sata\b/gi)) if ((+match[1] > 20 ? /\b(?:u|od|do|oko|iza|nakon|poslije)\s{1,3}$/ : /\bu\s{1,3}$/).test(masked.slice(Math.max(0, match.index! - 12), match.index))) times.push(`${match[1].padStart(2, "0")}:00`);
   const pattern = /\b([01]?\d|2[0-3])(?:(:|\.|,)([0-5]\d)(\s*(?:h|sati|sat))?|\s*(h|sati|sat))\b/gi;
   for (const match of masked.matchAll(pattern)) {
     // "19,30 h" is a clock; "12,50" alone is as likely a price. A comma needs

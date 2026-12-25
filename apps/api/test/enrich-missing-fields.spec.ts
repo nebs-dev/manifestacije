@@ -55,7 +55,7 @@ async function checkListing(listing: ParsedEventCandidate[], detailFor: (title: 
   const stored: Record<string, unknown>[] = [];
   const nothing = { findMany: async () => [], findUnique: async () => null, updateMany: async () => ({ count: 0 }) };
   const prisma = {
-    discoveredSourceItem: { findUnique: async () => null, upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(0) }), updateMany: async () => ({ count: 0 }) },
+    discoveredSourceItem: { findMany: async () => [], deleteMany: async () => ({}), findUnique: async () => null, upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(0) }), updateMany: async () => ({ count: 0 }) },
     discoveredEvent: { ...nothing, upsert: async () => ({}), update: async () => ({}) },
     monitoredSource: { update: async () => ({}) },
     event: nothing,
@@ -72,25 +72,22 @@ async function checkListing(listing: ParsedEventCandidate[], detailFor: (title: 
   };
   const result = (): ParsedSourceResult => ({ sourceUrl: LISTING, sourceType: "batch", candidates: listing.map((c) => ({ ...c })) });
   const detailTitle = (url: string) => listing.find((c) => url.endsWith(`/film/${slug(c.title)}`))?.title;
+  // The film's own page marks up a term only where the test gives it one.
+  const detailOf = (url: string): ParsedSourceResult | null => {
+    const title = detailTitle(url), detail = title && detailFor(title);
+    return detail && detail.startsAt ? { sourceUrl: url, sourceType: "single", candidates: [detail] } : null;
+  };
   const parser = {
     extractEventSubLinks: () => [],
     extractAllPageLinks: () => listing.map((c) => `https://kino-primjer.hr/film/${slug(c.title)}`),
     extractEmbeddedEvents: () => null,
-    extractJsonLdEvents: () => null,
+    extractJsonLdEvents: (_html: string, url: string) => (url === LISTING ? result() : detailOf(url)),
+    guessCategory: () => "ostalo", towns: [],
     textForFingerprint: (html: string) => html,
-    crawlListingSubPages: async () => ({ subTexts: [], totalFound: 0, fetched: 0 }),
-    parseListingWithLlm: async () => ({
-      result: result(),
-      stats: { windowsTotal: 1, windowsParsed: 1, charsRead: 0, charsRecovered: 0, reason: "fits" as const, mergedDuplicates: 0 },
-    }),
-    parseBatchWithLlm: async ({ sourceUrl }: { sourceUrl?: string }) => {
-      const title = detailTitle(sourceUrl ?? "");
-      return title ? { sourceUrl, sourceType: "single", candidates: [detailFor(title)] } : result();
-    },
   };
   const service = new MonitoredSourcesService(prisma as never, parser as never, new DuplicatesService(null as never));
   await (service as never as { processListingPage(s: { id: number; url: string }, h: string, b: AiBudget): Promise<unknown> })
-    .processListingPage({ id: 1, url: LISTING }, "<html><body>raspored</body></html>", new AiBudget(0));
+    .processListingPage({ id: 1, url: LISTING }, "<html><body>raspored</body></html>", new AiBudget(prisma as never, 1, 1));
   const candidates = stored.flatMap((row) => (row.parsedJson as ParsedSourceResult).candidates);
   return { stored, byTitle: (title: string) => candidates.find((c) => c.title === title) };
 }

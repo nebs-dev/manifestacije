@@ -179,6 +179,17 @@ integration("automatic placing, in PostgreSQL", () => {
     expect(await pointOf(second.event.id)).toEqual([45.01, 16.01]);
   });
 
+  it("places discovered candidates from what is on record, and asks the provider nothing", async () => {
+    await prisma.venue.create({ data: { name: "QA lok dvorana", slug: "qa-lok-dvorana-zapis", address: "Trg 3", lat: 45.03, lng: 16.03, cityId } });
+    try {
+      asked.length = 0;
+      const { candidates } = await locations.placeCandidates({ sourceUrl: "", sourceType: "batch", candidates: [candidate("QA lok u dvorani", { venueName: "QA lok dvorana" }), candidate("QA lok u Gajevoj", { address: "Gajeva 28", venueName: "Nova dvorana" })] } as never, { fillAddress: true, knownOnly: true });
+      expect(asked).toEqual([]);
+      expect(candidates).toMatchObject([{ lat: 45.03, lng: 16.03, address: "Trg 3" }, { address: "Gajeva 28" }]);
+      expect(candidates[1].lat).toBeUndefined();
+    } finally { await prisma.venue.deleteMany({ where: { slug: "qa-lok-dvorana-zapis" } }); }
+  });
+
   it("a monitored source's candidate gets its street and point, one already decided is not looked up", async () => {
     const parsed = await locations.placeCandidates({ sourceUrl: "", sourceType: "batch", candidates: [
       candidate("Novi", { venueName: "Galerija Waldinger" }), { ...candidate("Stari", { address: "Gajeva 28" }), _existingEventId: 5 }] } as never, { fillAddress: true });

@@ -7,6 +7,8 @@ export type DuplicateInput = {
   occurrences?: { startsAt: string | Date; endsAt?: string | Date | null; isAllDay?: boolean }[];
   cityId?: number | null; cityName?: string | null; venueName?: string | null; address?: string | null;
   sourceUrl?: string | null; organizerId?: number | null; repeatWeeklyUntil?: string;
+  /** A film: one word can be its whole name. */
+  isFilm?: boolean;
 };
 export type DuplicateRecord = DuplicateInput & {
   id: number; title: string; slug: string; status: string; publishedAt?: Date | null; description?: string | null;
@@ -21,11 +23,12 @@ export function titleSimilarity(a: string, b: string) {
   return [...left].filter(token => right.has(token)).length / Math.max(left.size, right.size, 1);
 }
 const stopWords = new Set("u i na za od do the a an".split(" "));
-const generic = new Set([..."koncert koncerti vecer festival predstava radionica radionice kviz party live dj jazz rock glazba glazbeni glazbena nastup program sajam izlozba kino film opera opereta balet drama mjuzikl ulaz besplatno presents powered by".split(" "), ...stopWords]);
+const generic = new Set([..."koncert koncerti vecer festival predstava radionica radionice kviz party live dj jazz rock glazba glazbeni glazbena nastup program sajam izlozba kino film opera opereta balet drama mjuzikl kreativna kreativne kreativni djecu djece djecja djecji dan dani otvorenih vrata ulaz besplatno presents powered by".split(" "), ...stopWords]);
 /** A year says which edition, never which event: "Advent u Našicama 2026". */
 const YEAR = /^20\d{2}$/;
-/** The town in any case: "Đakovo", "u Đakovu", "iz Našica". */
+/** The town in any case: "Đakovo", "u Đakovu", "iz Našica", "u Donjem Miholjcu". */
 const isTown = (token: string, city: Set<string>) => [...city].some(name => name === token
+  || (/[^aeiou]a[ck]$/.test(name) && name.length >= 6 && token.slice(0, name.length - 1) === name.slice(0, -2) + name.slice(-1) && token.length <= name.length + 2)
   || (name.length >= 5 && token.length >= 4 && token.length <= name.length + 3 && token.slice(0, name.length - 1) === name.slice(0, -1)));
 /** A word of a hall's name in any case: "vrt", "vrtu". */
 const isHallWord = (token: string, name: string) => token === name || isTown(token, new Set([name])) || (name.length >= 3 && token.startsWith(name) && token.length <= name.length + 2);
@@ -226,18 +229,143 @@ function inProgramme(input: DuplicateInput, event: DuplicateRecord) {
   return within ? { score: 0.72, startsAt: within.start, endsAt: within.end, isAllDay: within.allDay, reasons: ["Već je naveden u programu tog događaja"] } : null;
 }
 
+/** What half the towns announce in the same week. Shared, it says which season, not which event. */
+const SEASONAL = /^(?:advent\p{L}*|bozic\p{L}*|blagdan\p{L}*|docek\p{L}*|nov[aeiou]\p{L}{0,2}|godin\p{L}*|novogodisnj\p{L}*|silvestar\p{L}*|valentinov\p{L}*|uskrs\p{L}*|zimsk\p{L}*|ljetn\p{L}*|vecernj\p{L}*|djecj\p{L}*|tradicionaln\p{L}*|velik\p{L}*)$/u;
+/** Words for who performs or in what form, beside the ones in `generic`. */
+const FORMS = new Set("klapa klapu klape klapom grupa grupe grupu ts tamburasi tamburaski sastav bend band uz te s sa iz po pod kod gost gosti gostuje ambijentalna veliki predstave koncerta turneja".split(" "));
+/** Who or how big: "Dječji maskenbal" and "Veliki maskenbal" are two. */
+const CONTRAST = /^(?:djec|velik|mal[aeio]|odrasl|umirovljen|senior|junior)/;
+const RACE = /^(?:utrk|trcanj|maraton|polumaraton)/;
+/** One word in two cases: "Bralića", "Bralićem"; "Grše", "Gršu". */
+const sameWord = (a: string, b: string) => {
+  if (a === b || (RACE.test(a) && RACE.test(b))) return true;
+  if (/\d/.test(a + b) || Math.abs(a.length - b.length) > 3) return false;
+  let same = 0;
+  while (same < a.length && a[same] === b[same]) same++;
+  if (same === 3 && Math.max(a.length, b.length) > 4) return false;
+  return same >= 3 && same >= Math.max(a.length, b.length) - 3 && Math.max(a.length, b.length) - same <= Math.ceil(same / 2);
+};
+const PLACE_WORDS: Record<string, string> = { club: "klub", hall: "dvorana", centre: "centar", center: "centar" };
+const placeWords = (value: string | null | undefined, town: Set<string>) => [...tokens(value ?? "")].map(word => PLACE_WORDS[word] ?? word).filter(word => !stopWords.has(word) && !isTown(word, town));
+/** One hall written shorter and longer: "Trg Svetog Trojstva", "Trg svetog Trojstva, Tvrđa". */
+const oneHall = (a: string[], b: string[]) => { const [small, large] = a.length <= b.length ? [a, b] : [b, a]; return small.length >= 2 && small.every(word => large.some(other => isHallWord(other, word) || isHallWord(word, other))); };
+/** The title names the hall, and all of it: "Gradski muzej Osijek" is not the "Gradski muzej Vukovar" for the words they share. */
+const inTitle = (hall: string[], title: string[]) => hall.length >= 2 && hall.every(word => title.some(other => isHallWord(other, word) || isHallWord(word, other)));
+const LIKELY_START_MS = 150 * 60_000;
+
+/**
+ * One event in two people's words: "Klapa Cambi" and "Grupa Cambi", "Koncert
+ * Seke Aleksić" and "Valentinovo uz Seku Aleksić". The names that are left
+ * without kinds, seasons, halls and towns have to agree, on the same day in
+ * the same town. What the two say differently is spelled out. Settled without
+ * a person where nothing in the shorter name is missing from the longer one,
+ * and either place and hour agree, or a name of more than one word stands at
+ * exactly the same time (or over the same run of days) and no place speaks
+ * against it.
+ */
+function likelySame(input: DuplicateInput, event: DuplicateRecord) {
+  const eventTown = event.city?.name || event.cityName || "";
+  const cityA = normalizeDuplicateText(input.cityName), cityB = normalizeDuplicateText(eventTown);
+  if ((input.cityId && event.cityId && input.cityId !== event.cityId) || (cityA && cityB && cityA !== cityB)) return null;
+  const town = tokens(eventTown || input.cityName || "");
+  const names = (value?: string | null) => town.size > 0 && [...town].every(part => [...tokens(value ?? "")].some(token => isTown(token, new Set([part]))));
+  const inTown = sameTown(input, event) || (!cityA && (names(input.title) || names(input.venueName) || names(input.address)));
+
+  const title = { a: placeWords(input.title, town), b: placeWords(event.title, town) };
+  const hall = { a: placeWords(input.venueName, town), b: placeWords(event.venue?.name || event.venueName, town) };
+  const street = { a: placeWords(input.address, town), b: placeWords(event.venue?.address || event.address, town) };
+  const agree = oneHall(hall.a, hall.b) || oneHall(street.a, street.b) || inTitle(hall.b, title.a) || inTitle(hall.a, title.b)
+    || Boolean(input.venueName && (sameByInitials(normalizeDuplicateText(input.venueName), normalizeDuplicateText(event.venue?.name || event.venueName), cityB) || sameByInitials(normalizeDuplicateText(event.venue?.name || event.venueName), normalizeDuplicateText(input.venueName), cityB)));
+  const conflict = !agree && ((hall.a.length > 0 && hall.b.length > 0) || (street.a.length > 0 && street.b.length > 0));
+
+  // A hall in front of the title says where, not what: "Club Oxygene: Kandžija".
+  // One that both titles are made of is the name itself: "Kućica Djeda Mraza".
+  const halls = [hall.a, hall.b].filter(some => ![title.a, title.b].every(own => some.every(word => own.includes(word)))).flat();
+  const ordinal = new Set([...(`${input.title} ${event.title}`).matchAll(/(?<!\d)(\d{1,2})\.(?=\s)/g)].map(([, number]) => number));
+  const words = (some: string[]) => { const rest = some.filter(word => !generic.has(word) && !FORMS.has(word) && !YEAR.test(word) && !ordinal.has(word)); const named = rest.filter(word => !halls.some(name => isHallWord(word, name))); return named.length ? named : rest; };
+  const [a, b] = [words(title.a), words(title.b)];
+  const own = { a: a.filter(word => !SEASONAL.test(word)), b: b.filter(word => !SEASONAL.test(word)) };
+  const [small, large] = own.a.length <= own.b.length ? [own.a, own.b] : [own.b, own.a];
+  const shared = small.filter(word => word.length >= 3 && large.some(other => sameWord(word, other)));
+  const season = a.filter(word => SEASONAL.test(word) && b.some(other => SEASONAL.test(other) && sameWord(word, other)));
+  const numbers = (some: string[]) => some.filter(word => /^\d+$/.test(word)).join(" ");
+  if (numbers(own.a) && numbers(own.b) && numbers(own.a) !== numbers(own.b)) return null;
+  const named = shared.length > 0 && shared.length / small.length >= 0.5;
+  const seasonal = !named && small.length === 0 && season.length >= (agree ? 1 : 2);
+  if (!named && !(seasonal && !conflict)) return null;
+  if (!inTown && !agree && shared.length < 2) return null;
+
+  const slots = { a: duplicateSlots(input), b: duplicateSlots(event) };
+  const untimed = (slot: { start: Date; allDay: boolean }) => slot.allDay || formatHour(slot.start) === "00:00";
+  const pairs = slots.a.flatMap(x => slots.b.map(y => ({ x, y, apart: Math.abs(x.start.getTime() - y.start.getTime()), sameDay: zagrebDateKey(x.start) === zagrebDateKey(y.start), open: untimed(x) || untimed(y) }))).sort((p, q) => p.apart - q.apart);
+  const within = (p: (typeof pairs)[number]) => (p.x.end > p.x.start && p.y.end > p.y.start && ((p.x.start >= p.y.start && p.x.end <= p.y.end) || (p.y.start >= p.x.start && p.y.end <= p.x.end)));
+  const spanOf = (some: typeof slots.a) => (some.length ? { from: Math.min(...some.map(slot => slot.start.getTime())), to: Math.max(...some.map(slot => slot.end.getTime())) } : null);
+  const [spanA, spanB] = [spanOf(slots.a), spanOf(slots.b)];
+  const runs = Boolean(spanA && spanB && spanA.to - spanA.from > PERFORMANCE_MS && spanB.to - spanB.from > PERFORMANCE_MS && spanA.from <= spanB.to && spanB.from <= spanA.to);
+  const pair = pairs.find(p => p.sameDay && (p.open || p.apart <= SAME_START_MS || within(p) || (named && p.apart <= LIKELY_START_MS))) ?? (runs ? pairs[0] : undefined);
+  if (!pair) return null;
+  const sameStart = pair.apart <= SAME_START_MS && !pair.open;
+  // One shared word in two places is two events: "Igraonica" in two halls.
+  if (conflict && shared.length < 2) return null;
+  // Numbers are compared apart, and "ne", "s" tell nothing.
+  const core = small.filter(word => word.length >= 3 && !/^\d+$/.test(word)), found = shared.filter(word => core.includes(word));
+  const whole = named && core.length > 0 && found.length === core.length && (found.length >= 2 || found[0].length >= 5 || Boolean(input.isFilm && event.isFilm));
+  // "44. utrka": the same edition of the same thing.
+  const editions = (value?: string | null) => [...(value ?? "").matchAll(/(?<!\d)(\d{2})\.(?=\s+\p{L})/gu)].map(([, number]) => number);
+  const edition = editions(input.title).some(number => editions(event.title).includes(number));
+  // A name of more than one word, or a film's: enough where one side does not say the place.
+  const telling = whole && (found.length >= 2 || edition || Boolean(input.isFilm && event.isFilm));
+  const long = (span: typeof spanA) => span !== null && span.to - span.from > PERFORMANCE_MS;
+  const oneRun = long(spanA) && long(spanB) && zagrebDateKey(new Date(spanA!.from)) === zagrebDateKey(new Date(spanB!.from)) && zagrebDateKey(new Date(spanA!.to)) === zagrebDateKey(new Date(spanB!.to));
+  // Without the hour on one side, the day alone is not enough: the place, the edition or a film's name has to say the rest.
+  const oneTime = (pair.apart === 0 && !pair.open) || oneRun || (pair.sameDay && pair.open && !long(spanA) && !long(spanB) && (agree || edition || Boolean(input.isFilm && event.isFilm)));
+  // "Dvorana 2: Shrek 2" and "Shrek": the hall takes one of the numbers, the other says which film.
+  const counted = (value?: string | null) => normalizeDuplicateText((value ?? "").replace(/(?<!\d)\d{1,2}\.(?=\s)/g, " ")).split(" ").filter(word => /^\d+$/.test(word) && !YEAR.test(word));
+  const titleNumbers = (value: string | null | undefined, venue: string | null | undefined) => { const rest = counted(value); if (tokens(value ?? "").size > tokens(venue ?? "").size) for (const number of counted(venue)) { const at = rest.indexOf(number); if (at >= 0) rest.splice(at, 1); } return rest.join(" "); };
+  const sameNumbers = titleNumbers(input.title, input.venueName) === titleNumbers(event.title, event.venue?.name || event.venueName);
+  const certain = sameNumbers && ((whole && agree && sameStart && (inTown || Boolean(!cityA))) || (telling && !conflict && sameTown(input, event) && oneTime));
+  const reasons = [named ? `Isto ime u naslovu: ${shared.join(", ")}` : "Isti povod u naslovu", sameStart ? "Isti ili bliski početak (do 30 minuta)" : pair.sameDay ? "Isti dan" : "Preklapanje datuma",
+    ...(agree ? ["Podudaranje mjesta"] : inTown ? ["Isti grad"] : []),
+    ...(pair.sameDay && !pair.open && !sameStart ? [`Sat se razlikuje: ${formatHour(pair.x.start)} i ${formatHour(pair.y.start)}`] : []),
+    ...(conflict ? ["Mjesto održavanja se razlikuje: provjerite je li isto mjesto"] : [])];
+  return { score: certain ? 0.9 : named ? (conflict || !sameStart ? 0.62 : 0.7) : 0.55, certain, startsAt: pair.y.start, endsAt: pair.y.end, isAllDay: pair.y.allDay, reasons };
+}
+/** "Advent u Našicama" twice, from the same day to the same day: a season's name is a town's one Advent. */
+function sameRun(input: DuplicateInput, event: DuplicateRecord) {
+  const [a, ...moreA] = duplicateSlots(input), [b, ...moreB] = duplicateSlots(event);
+  if (!a || !b || moreA.length || moreB.length || !sameTown(input, event) || !sameName(input.title || "", event.title, townOf(input, event))) return false;
+  const key = (slot: typeof a) => `${zagrebDateKey(slot.start)} ${zagrebDateKey(slot.end)}`;
+  return a.end.getTime() - a.start.getTime() > PERFORMANCE_MS && key(a) === key(b) && titleMatch(...titlesOf(input, event)).similarity >= 0.9;
+}
+const formatHour = (date: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zagreb", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+
+/** "Dječji maskenbal" is not the "Veliki maskenbal"; nor surely "Maskenbal", unless both begin at the same hour. */
+function forOthers(input: DuplicateInput, event: DuplicateRecord): boolean {
+  const said = (value?: string) => [...new Set(normalizeDuplicateText(value).split(" ").flatMap(word => CONTRAST.exec(word)?.[0].slice(0, 3) ?? []))].sort();
+  const [a, b] = [said(input.title), said(event.title)];
+  if (a.join() === b.join()) return false;
+  if (a.length && b.length) return true;
+  const hours = (some: DuplicateInput) => duplicateSlots(some).filter(slot => !slot.allDay && formatHour(slot.start) !== "00:00").map(slot => slot.start.getTime());
+  return [...a, ...b].includes("dje") && !hours(input).some(hour => hours(event).includes(hour));
+}
+
 const CERTAIN_MATCH = 0.8;
-export type DuplicateKind = "same" | "place_conflict" | "programme";
+export type DuplicateKind = "same" | "place_conflict" | "programme" | "likely";
 
 /** Everything worth showing a person before they create one more event; the strictest reading first. */
 export function probableDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   const same = matchDuplicate(input, event);
   // Settled without a person only where the place is known on both sides and
   // agrees: "Doček Nove godine" with no hall may be any of the town's.
-  if (same) return { ...same, kind: "same" as DuplicateKind, certain: same.score >= CERTAIN_MATCH && same.samePlace && sameName(input.title || "", event.title, townOf(input, event)) };
+  const others = forOthers(input, event);
+  const settled = same && !others && ((same.score >= CERTAIN_MATCH && same.samePlace && sameName(input.title || "", event.title, townOf(input, event))) || sameRun(input, event) || likelySame(input, event)?.certain === true);
+  if (same) return { ...same, kind: "same" as DuplicateKind, certain: Boolean(settled) };
   if (event.status === "REJECTED" || (event.status === "ARCHIVED" && !event.publishedAt)) return null;
+  const alike = likelySame(input, event), likely = alike && { ...alike, certain: alike.certain && !others };
+  if (likely?.certain) return { ...likely, kind: "likely" as DuplicateKind };
   const conflict = placeConflict(input, event);
   if (conflict) return { ...conflict, kind: "place_conflict" as DuplicateKind, certain: false };
   const listed = inProgramme(input, event);
-  return listed && { ...listed, kind: "programme" as DuplicateKind, certain: false };
+  if (listed) return { ...listed, kind: "programme" as DuplicateKind, certain: false };
+  return likely && { ...likely, kind: "likely" as DuplicateKind };
 }

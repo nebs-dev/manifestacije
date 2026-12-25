@@ -18,7 +18,7 @@ import { politeFetch } from "../src/monitored-sources/source-fetch";
  * a different sha256 — a nonce — while the text the parser extracts was
  * byte-identical (5 249 characters). Nothing here stubs the change detection
  * itself: the service is driven through `runNow` with a fake HTTP layer, and
- * what is counted is how often the model is asked and how many cards come out.
+ * what is counted is how often the page is read and how many cards come out.
  */
 
 const LISTING = "https://kino-primjer.hr/tjedni-pregled/";
@@ -96,7 +96,7 @@ describe("a monitored source check, end to end", () => {
     const discoveredEvents = new Map<string, Row>();
     const eventSources: { id: number; parsedJson: unknown }[] = [];
     const jobs: Row[] = [];
-    let modelCalls = 0;
+    let readings = 0;
     let nextId = 1;
     const sourceRow: Row = {
       id: 1, url: LISTING, sourceType: "LISTING_PAGE", isActive: true, checkIntervalMinutes: 1440,
@@ -112,8 +112,7 @@ describe("a monitored source check, end to end", () => {
     };
 
     const prisma = {
-      // Nothing spent on the model today.
-      $queryRaw: async () => [{ spent: 0 }],
+      $queryRaw: async () => [],
       event: { findMany: async () => [] },
       city: { findMany: async () => [] },
       ingestionJob: {
@@ -173,27 +172,14 @@ describe("a monitored source check, end to end", () => {
       extractEventSubLinks: () => [],
       extractAllPageLinks: () => [],
       extractEmbeddedEvents: () => null,
-      extractJsonLdEvents: () => null,
-      crawlListingSubPages: async () => ({ subTexts: [], totalFound: 0, fetched: 0 }),
-      textForFingerprint: (html: string) => realParser.textForFingerprint(html),
-      parseBatchWithLlm: async () => {
-        modelCalls += 1;
+      // What the page's own form says. Counted, because the point of these
+      // tests is how often an unchanged page is read at all.
+      extractJsonLdEvents: () => {
+        readings += 1;
         return { sourceUrl: LISTING, sourceType: "batch" as const, candidates: candidates() };
       },
-      // Routed through the same counter on purpose: the point of these tests is
-      // how many model calls a re-check costs, and the listing read is where
-      // those calls are now made. The fixture pages are short, so the real
-      // selection would give exactly one window for each of them.
-      parseListingWithLlm: async () => {
-        modelCalls += 1;
-        return {
-          result: { sourceUrl: LISTING, sourceType: "batch" as const, candidates: candidates() },
-          stats: {
-            windowsTotal: 1, windowsParsed: 1, charsRead: 0, charsRecovered: 0,
-            reason: "fits" as const, mergedDuplicates: 0,
-          },
-        };
-      },
+      guessCategory: () => "ostalo", towns: [],
+      textForFingerprint: (html: string) => realParser.textForFingerprint(html),
     };
 
     fetchMock.mockImplementation(async () => ({
@@ -204,7 +190,7 @@ describe("a monitored source check, end to end", () => {
     return {
       service,
       state: { discoveredEvents, eventSources, jobs, sourceRow },
-      get modelCalls() { return modelCalls; },
+      get readings() { return readings; },
       run: () => (service as never as { checkClaimedSource(s: Row): Promise<void> }).checkClaimedSource({ ...sourceRow }),
       lastResult: () => (jobs.at(-1) as { result?: Record<string, number> } | undefined)?.result ?? {},
       cards: () => eventSources.reduce((n, r) => n + ((r.parsedJson as { candidates: unknown[] }).candidates.length), 0),
@@ -221,20 +207,20 @@ describe("a monitored source check, end to end", () => {
 
   beforeEach(() => fetchMock.mockReset());
 
-  it("two checks of the same content: no new cards and no second model call", async () => {
+  it("two checks of the same content: no new cards and no second reading", async () => {
     // The exact production failure. Only the nonce moves between fetches.
     let nonce = "first";
     const roster = [candidate("Vojni rok", 20), candidate("Kristalni planet", 21)];
     const h = harness(() => pageWithNonce([{ title: "Vojni rok", time: "20:00", day: 20 }], nonce), () => roster.map((c) => ({ ...c })));
 
     await h.run();
-    expect(h.modelCalls).toBe(1);
+    expect(h.readings).toBe(1);
     expect(h.cards()).toBe(2);
 
     nonce = "second";
     await h.run();
 
-    expect(h.modelCalls).toBe(1);
+    expect(h.readings).toBe(1);
     expect(h.state.eventSources).toHaveLength(1);
     expect(h.lastResult()).toEqual({ outcome: "unchanged", reason: "fingerprint" });
   });
@@ -296,8 +282,8 @@ describe("a monitored source check, end to end", () => {
     expect(card._status).toBe("pending");
   });
 
-  it("a differently worded model answer for the same page is not a change", async () => {
-    // The model is free to reword a description or name a venue differently.
+  it("a differently worded description of the same event is not a change", async () => {
+    // A source is free to reword a description or name a venue differently.
     // None of that is a fact about the event, and it must not produce a card.
     let variant = 0;
     const roster = () => [
@@ -308,7 +294,7 @@ describe("a monitored source check, end to end", () => {
       }),
     ];
     // The page text changes too, or the fingerprint would stop the second run
-    // before the model is reached and prove nothing.
+    // before the page is read and prove nothing.
     let events = [{ title: "Vojni rok", time: "20:00", day: 20 }];
     const h = harness(() => pageWithNonce(events, "n"), roster);
 
@@ -378,7 +364,7 @@ describe("a monitored source check, end to end", () => {
     await h.run();
     for (let i = 0; i < 3; i++) { nonce += 1; await h.run(); }
 
-    expect(h.modelCalls).toBe(1);
+    expect(h.readings).toBe(1);
     expect(h.state.eventSources).toHaveLength(1);
     expect(h.cards()).toBe(2);
     expect([...h.state.discoveredEvents.values()].every((r) => (r.timesQueued as number) === 1)).toBe(true);
