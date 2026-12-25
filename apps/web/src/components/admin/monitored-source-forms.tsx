@@ -23,6 +23,8 @@ export function AddMonitoredSourceForm({ onCreated }: { onCreated?: () => void }
   const [url, setUrl] = useState("")
   const [sourceType, setSourceType] = useState<MonitoredSourceType>("LISTING_PAGE")
   const [checkIntervalDays, setCheckIntervalDays] = useState("1")
+  const [cityName, setCityName] = useState("")
+  const [venueName, setVenueName] = useState("")
   const [loading, setLoading] = useState(false)
 
   async function handleSubmit(e: FormEvent) {
@@ -37,6 +39,8 @@ export function AddMonitoredSourceForm({ onCreated }: { onCreated?: () => void }
           url,
           sourceType,
           checkIntervalMinutes: (Number(checkIntervalDays) || 1) * 1440,
+          cityName,
+          venueName,
         }),
       })
       if (!res.ok) { toast.error("Dodavanje neuspješno", { description: await apiErrorText(res) }); return }
@@ -45,6 +49,8 @@ export function AddMonitoredSourceForm({ onCreated }: { onCreated?: () => void }
       setUrl("")
       setSourceType("LISTING_PAGE")
       setCheckIntervalDays("1")
+      setCityName("")
+      setVenueName("")
       onCreated?.()
     } finally {
       setLoading(false)
@@ -106,6 +112,14 @@ export function AddMonitoredSourceForm({ onCreated }: { onCreated?: () => void }
                 disabled={loading}
               />
               <FieldDescription>Rijetko treba češće od jednom dnevno.</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="ms-city">Grad (ako ga stranica ne navodi)</FieldLabel>
+              <Input id="ms-city" placeholder="npr. Vinkovci" value={cityName} onChange={(e) => setCityName(e.target.value)} disabled={loading} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="ms-venue">Mjesto održavanja (ako ga stranica ne navodi)</FieldLabel>
+              <Input id="ms-venue" placeholder="npr. Gradsko kazalište" value={venueName} onChange={(e) => setVenueName(e.target.value)} disabled={loading} />
             </Field>
             <Field orientation="horizontal" className="justify-end">
               <Button type="submit" disabled={loading}>

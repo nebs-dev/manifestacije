@@ -1,5 +1,6 @@
 import { DuplicatesService } from "../src/duplicates/duplicates.service";
 import { MonitoredSourcesService } from "../src/monitored-sources/monitored-sources.service";
+import { AiBudget } from "../src/monitored-sources/ai-budget";
 import type { ParsedEventCandidate, ParsedSourceResult } from "../src/ai-parser/ai-event-parser.service";
 
 jest.mock("../src/monitored-sources/source-fetch", () => ({
@@ -54,10 +55,11 @@ function fakePrisma() {
   return {
     eventSources,
     prisma: {
-      discoveredSourceItem: { upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(0) }), updateMany: async () => ({ count: 0 }) },
+      discoveredSourceItem: { findUnique: async () => null, upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(0) }), updateMany: async () => ({ count: 0 }) },
       discoveredEvent: { ...nothing, upsert: async () => ({}), update: async () => ({}) },
       monitoredSource: { update: async () => ({}) },
       event: nothing,
+      city: { findMany: async () => [] },
       eventSource: {
         create: async ({ data }: { data: Record<string, unknown> }) => {
           const row = { id: id++, ...data };
@@ -125,8 +127,8 @@ describe("detail-page budget", () => {
       new DuplicatesService(null as never),
     );
 
-    await (service as never as { processListingPage(s: { id: number; url: string }, h: string): Promise<unknown> })
-      .processListingPage({ id: 1, url: LISTING }, "<html><body>stranica</body></html>");
+    await (service as never as { processListingPage(s: { id: number; url: string }, h: string, b: AiBudget): Promise<unknown> })
+      .processListingPage({ id: 1, url: LISTING }, "<html><body>stranica</body></html>", new AiBudget(0));
 
     const datelessFetched = fetched.filter((url) => url.includes("nema-datum"));
     expect(datelessFetched).toHaveLength(5);

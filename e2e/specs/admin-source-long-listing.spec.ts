@@ -96,7 +96,8 @@ test("@critical a listing page past one model call still reaches the editor, onc
   expect(first.listing!.windowsTotal).toBeGreaterThan(1);
   expect(first.listing!.windowsParsed).toBeGreaterThan(1);
   // Bounded: a longer page must not buy an unbounded number of calls.
-  expect(first.listing!.windowsParsed).toBeLessThanOrEqual(3);
+  // Six windows is what a source check allows (MAX_LISTING_WINDOWS).
+  expect(first.listing!.windowsParsed).toBeLessThanOrEqual(6);
   expect(first.listing!.charsRecovered).toBeGreaterThan(0);
 
   // One model call per window read, and no more.

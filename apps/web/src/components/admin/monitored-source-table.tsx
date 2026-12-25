@@ -12,6 +12,7 @@ import { StatusBadge } from "@/components/admin/status-badge"
 import { EmptyState, DeleteButton } from "@/components/admin/states"
 import { formatRelative } from "@/lib/admin/format"
 import { authedFetch } from "@/lib/admin/api"
+import { formatCost, usefulness } from "@/lib/admin/source-checks"
 import type { MonitoredSource } from "@/lib/admin/types"
 
 function hostname(url: string): string {
@@ -78,16 +79,19 @@ export function MonitoredSourceTable({ sources, onChange }: { sources: Monitored
         <TableHeader>
           <TableRow className="bg-muted/40">
             <TableHead>Izvor</TableHead>
-            <TableHead>Tip</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead className="text-right">Neuspjelih zaredom</TableHead>
-            <TableHead className="text-right whitespace-nowrap">Zadnja provjera</TableHead>
+            <TableHead className="text-right">Novi</TableHead>
+            <TableHead className="text-right">Već imamo</TableHead>
+            <TableHead className="text-right">Duplikati</TableHead>
+            <TableHead className="text-right whitespace-nowrap">AI trošak</TableHead>
+            <TableHead>Korisnost</TableHead>
+            <TableHead className="text-right whitespace-nowrap">Zadnja uspješna</TableHead>
             <TableHead className="text-right whitespace-nowrap">Sljedeća provjera</TableHead>
             <TableHead className="text-right">Akcije</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sources.map((s) => (
+          {sources.map((s) => { const useful = usefulness(s); return (
             <TableRow key={s.id} className={!s.isActive ? "opacity-60" : undefined}>
               <TableCell className="max-w-[280px]">
                 <div className="flex items-start gap-2">
@@ -104,19 +108,23 @@ export function MonitoredSourceTable({ sources, onChange }: { sources: Monitored
                   </div>
                 </div>
               </TableCell>
-              <TableCell className="text-sm text-muted-foreground">
-                {s.sourceType === "LISTING_PAGE" ? "Listing" : "Pojedinačni event"}
-              </TableCell>
               <TableCell>
                 <div className="flex items-center gap-1.5">
                   {!s.isActive ? <StatusBadge status="archived" /> : s.lastStatus ? <StatusBadge status={s.lastStatus} /> : <span className="text-xs text-muted-foreground">Još nije provjereno</span>}
                 </div>
+                {s.consecutiveFailures > 0 && (
+                  <span className="mt-1 block max-w-[220px] text-xs text-destructive">
+                    Neuspjelih zaredom: {s.consecutiveFailures}{s.lastError ? ` — ${s.lastError}` : ""}
+                  </span>
+                )}
               </TableCell>
-              <TableCell className="text-right tabular-nums">
-                {s.consecutiveFailures > 0 ? <span className="text-destructive">{s.consecutiveFailures}</span> : 0}
-              </TableCell>
+              <TableCell className="text-right tabular-nums">{s.stats.found}</TableCell>
+              <TableCell className="text-right tabular-nums">{s.stats.matched}</TableCell>
+              <TableCell className="text-right tabular-nums">{s.stats.duplicates}</TableCell>
+              <TableCell className="text-right whitespace-nowrap tabular-nums">{formatCost(s.stats.costUsd)}</TableCell>
+              <TableCell className={useful.low ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{useful.label}</TableCell>
               <TableCell className="text-right whitespace-nowrap text-sm text-muted-foreground">
-                {s.lastCheckedAt ? formatRelative(s.lastCheckedAt) : "—"}
+                {s.lastSuccessAt ? formatRelative(s.lastSuccessAt) : "—"}
               </TableCell>
               <TableCell className="text-right whitespace-nowrap text-sm text-muted-foreground">
                 {s.isActive ? formatNextCheck(s.nextCheckAt) : "pauzirano"}
@@ -145,7 +153,7 @@ export function MonitoredSourceTable({ sources, onChange }: { sources: Monitored
                 </div>
               </TableCell>
             </TableRow>
-          ))}
+          )})}
         </TableBody>
       </Table>
     </div>

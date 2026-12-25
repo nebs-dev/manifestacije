@@ -111,7 +111,10 @@ describe("a monitored source check, end to end", () => {
     };
 
     const prisma = {
+      // Nothing spent on the model today.
+      $queryRaw: async () => [{ spent: 0 }],
       event: { findMany: async () => [] },
+      city: { findMany: async () => [] },
       ingestionJob: {
         create: async ({ data }: { data: Row }) => { const j = { id: jobs.length + 1, ...data }; jobs.push(j); return j; },
         update: async ({ where, data }: { where: { id: number }; data: Row }) => {

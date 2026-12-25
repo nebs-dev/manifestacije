@@ -1,12 +1,33 @@
+import { robotsFor } from "./robots";
 import { ResponseTooLargeError, safeFetch, safeFetchFollowingRedirects } from "../common/ssrf";
 
 const USER_AGENT = "Manifestacije/1.0 event-ingestion-bot (+https://manifestacije.hr)";
 const TIMEOUT_MS = 12_000;
 const MAX_BYTES = 5 * 1024 * 1024;
+const DEFAULT_GAP_MS = 1_000;
+
+/** One site gets one request at a time, a second apart or as far apart as it asks. */
+const turns = new Map<string, Promise<void>>();
+async function waitForTurn(host: string, crawlDelayMs: number): Promise<void> {
+  const gap = Math.max(Number(process.env.POLITE_FETCH_GAP_MS ?? DEFAULT_GAP_MS), crawlDelayMs);
+  const before = turns.get(host) ?? Promise.resolve();
+  const mine = before.then(() => new Promise<void>((resolve) => { setTimeout(resolve, gap).unref?.(); }));
+  turns.set(host, mine);
+  void mine.then(() => { if (turns.get(host) === mine) turns.delete(host); });
+  await before;
+}
+
+/** Older Croatian sites still answer in windows-1250; read as UTF-8 they lose every č and ž. */
+export function decodeText(bytes: Buffer, contentType: string): string {
+  const declared = /charset=["']?([\w-]+)/i.exec(contentType)?.[1]
+    ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(bytes.subarray(0, 2048).toString("latin1"))?.[1]
+    ?? /^\s*<\?xml[^>]+encoding=["']([\w-]+)/i.exec(bytes.subarray(0, 200).toString("latin1"))?.[1];
+  try { return new TextDecoder(declared ?? "utf-8").decode(bytes); } catch { return bytes.toString("utf8"); }
+}
 
 export type PoliteFetchResult =
   | { outcome: "not-modified"; httpStatus: 304 }
-  | { outcome: "ok"; httpStatus: number; body: string; etag: string | null; lastModified: string | null; finalUrl: string }
+  | { outcome: "ok"; httpStatus: number; body: string; etag: string | null; lastModified: string | null; finalUrl: string; contentType?: string; bytes?: Buffer }
   | { outcome: "error"; error: string; httpStatus?: number };
 
 // Same fetch shape AdminService.parseUrl/.reparseSource already use (bot UA,
@@ -28,6 +49,11 @@ export async function politeFetch(
   if (opts?.etag) headers["If-None-Match"] = opts.etag;
   if (opts?.lastModified) headers["If-Modified-Since"] = opts.lastModified;
 
+  let robots: Awaited<ReturnType<typeof robotsFor>>;
+  try { robots = await robotsFor(url, USER_AGENT); } catch (err) { return { outcome: "error", error: err instanceof Error ? err.message : String(err) }; }
+  if (!robots.allowed) return { outcome: "error", error: robots.reason! };
+  await waitForTurn(new URL(url).host, robots.crawlDelayMs);
+
   let response: Response;
   let finalUrl: string;
   try {
@@ -40,10 +66,15 @@ export async function politeFetch(
   if (response.status === 304) return { outcome: "not-modified", httpStatus: 304 };
   if (!response.ok) return { outcome: "error", error: `HTTP ${response.status}`, httpStatus: response.status };
 
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const contentType = response.headers.get("content-type") ?? "";
+  const binary = /^(?:image\/|application\/pdf)/i.test(contentType) || bytes.subarray(0, 5).toString("latin1") === "%PDF-";
   return {
     outcome: "ok",
     httpStatus: response.status,
-    body: await response.text(),
+    body: binary ? "" : decodeText(bytes, contentType),
+    contentType,
+    bytes,
     etag: response.headers.get("etag"),
     lastModified: response.headers.get("last-modified"),
     finalUrl,

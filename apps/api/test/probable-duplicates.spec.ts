@@ -71,3 +71,12 @@ it("the quality screen finds the same pairs as the entry form", () => {
   const pairs = findDuplicatePairs([row({ id: 1790 }), row({ id: 1333, title: "Podrumski bećari", address: "Korzo" })]);
   expect(pairs).toHaveLength(1);
 });
+
+describe("one hall written with its initials", () => {
+  const show = (venueName: string, held: string, city = "Osijek") => matchDuplicate(input({ title: "Grofica Marica", cityName: city, cityId: 4, address: "", venueName }), existing({ title: "Opereta – Grofica Marica", cityName: city, cityId: 4, address: null, venue: { name: held } }));
+  it("is the same hall", () => {
+    expect(show("HNK Osijek", "Hrvatsko narodno kazalište u Osijeku")?.score).toBeGreaterThanOrEqual(0.8);
+    expect(show("Hrvatsko narodno kazalište u Osijeku", "HNK")).not.toBeNull();
+  });
+  it.each([["GKO Osijek", "Hrvatsko narodno kazalište u Osijeku"], ["HNK mala scena", "Hrvatsko narodno kazalište u Osijeku"], ["Klub", "Kulturni laboratorij umjetničkih boema"]])("%s is not %s", (a, b) => { expect(show(a, b)).toBeNull(); });
+});

@@ -1,5 +1,6 @@
 import { DuplicatesService } from "../src/duplicates/duplicates.service";
 import { MonitoredSourcesService } from "../src/monitored-sources/monitored-sources.service";
+import { AiBudget } from "../src/monitored-sources/ai-budget";
 import type { ParsedEventCandidate, ParsedSourceResult } from "../src/ai-parser/ai-event-parser.service";
 
 jest.mock("../src/monitored-sources/source-fetch", () => ({
@@ -58,6 +59,7 @@ async function checkListing(listing: ParsedEventCandidate[], detailFor: (title: 
     discoveredEvent: { ...nothing, upsert: async () => ({}), update: async () => ({}) },
     monitoredSource: { update: async () => ({}) },
     event: nothing,
+    city: { findMany: async () => [] },
     eventSource: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
         stored.push(data);
@@ -87,8 +89,8 @@ async function checkListing(listing: ParsedEventCandidate[], detailFor: (title: 
     },
   };
   const service = new MonitoredSourcesService(prisma as never, parser as never, new DuplicatesService(null as never));
-  await (service as never as { processListingPage(s: { id: number; url: string }, h: string): Promise<unknown> })
-    .processListingPage({ id: 1, url: LISTING }, "<html><body>raspored</body></html>");
+  await (service as never as { processListingPage(s: { id: number; url: string }, h: string, b: AiBudget): Promise<unknown> })
+    .processListingPage({ id: 1, url: LISTING }, "<html><body>raspored</body></html>", new AiBudget(0));
   const candidates = stored.flatMap((row) => (row.parsedJson as ParsedSourceResult).candidates);
   return { stored, byTitle: (title: string) => candidates.find((c) => c.title === title) };
 }
@@ -98,7 +100,7 @@ describe("missing fields after enrichment", () => {
 
   beforeEach(() => {
     fetchMock.mockReset();
-    fetchMock.mockImplementation(async (url: string) => ({ outcome: "ok" as const, httpStatus: 200, body: `<html><body>${url}</body></html>`, etag: null, lastModified: null, finalUrl: url }));
+    fetchMock.mockImplementation(async (url: string) => ({ outcome: "ok" as const, httpStatus: 200, body: `<html><head><meta property="og:description" content="Sinopsis filma dovoljno dug za karticu."><meta property="og:image" content="/plakati/${url.split("/").pop()}.jpg"></head><body>${url}</body></html>`, etag: null, lastModified: null, finalUrl: url }));
   });
   afterEach(() => jest.clearAllMocks());
 

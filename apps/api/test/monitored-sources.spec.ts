@@ -1,3 +1,4 @@
+import { AiBudget } from "../src/monitored-sources/ai-budget";
 import { flagAlreadyImported } from "../src/ai-parser/candidate-filters";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { AdminService } from "../src/admin/admin.service";
@@ -436,7 +437,9 @@ describe("listing re-check deduplication", () => {
     return {
       state: { discoveredEvents, eventSources },
       prisma: {
-        event: { findMany: async () => [] },
+        // Published event 42, as an editor approved the first candidate.
+        event: { findMany: async () => [], findUnique: async () => ({ startsAt: new Date(candidateFor(1).startsAt), priceText: "10 €", isFree: false, address: "Trg slobode 1", venue: { name: "Dom kulture", address: null }, occurrences: [] }) },
+        city: { findMany: async () => [] },
         discoveredSourceItem: {
           upsert: async () => ({ status: "NEW", createdAt: new Date(0), updatedAt: new Date(1) }),
           updateMany: async () => ({ count: 0 }),
@@ -499,14 +502,16 @@ describe("listing re-check deduplication", () => {
         stats: { windowsTotal: 1, windowsParsed: 1, charsRead: 0, charsRecovered: 0, reason: "fits", mergedDuplicates: 0 },
       }),
       crawlListingSubPages: async () => ({ subTexts: [], totalFound: 0, fetched: 0 }),
+      textForFingerprint: (html: string) => html,
     };
   }
 
   type Outcome = { candidatesFound: number; candidatesCreated: number; candidatesSkipped: number; eventSourceId?: number };
 
-  const check = (service: MonitoredSourcesService, html: string) =>
-    (service as never as { processListingPage(s: { id: number; url: string }, h: string): Promise<Outcome> })
-      .processListingPage({ id: 1, url: LISTING }, html);
+  const check = (service: MonitoredSourcesService, html: string, id = 1) => {
+    return (service as never as { processListingPage(s: { id: number; url: string }, h: string, b: AiBudget): Promise<Outcome> })
+      .processListingPage({ id, url: LISTING }, html, new AiBudget(0));
+  };
 
   function build(candidates: () => Record<string, unknown>[]) {
     const fake = fakePrisma();
@@ -600,6 +605,17 @@ describe("listing re-check deduplication", () => {
     expect((second as Outcome & { skipReasons: Record<string, number> }).skipReasons).toEqual({ unchanged: 2 });
   });
 
+  it("does not queue a published event again for what does not contradict it", async () => {
+    let roster = [candidateFor(1)];
+    const { service, state } = build(() => roster.map((c) => ({ ...c })));
+
+    await check(service, "<html>v1</html>");
+    for (const row of state.discoveredEvents.values()) row.importedEventId = 42;
+    roster = [candidateFor(1, { ticketUrl: "https://ulaznice.example/1" })];
+
+    expect((await check(service, "<html>v2</html>")).candidatesCreated).toBe(0);
+  });
+
   it("re-queues a changed event once an editor has published it", async () => {
     let roster = [candidateFor(1)];
     const { service, state } = build(() => roster.map((c) => ({ ...c })));
@@ -614,6 +630,7 @@ describe("listing re-check deduplication", () => {
       parsedJson: { candidates: { warnings: string[]; _existingEventId?: number }[] };
     }).parsedJson.candidates[0];
     expect(card._existingEventId).toBe(42);
+    expect(card.warnings.join(" ")).toContain("cijena „25 €”");
     expect(card.warnings.join(" ")).toMatch(/#42/);
   });
 
@@ -628,15 +645,19 @@ describe("listing re-check deduplication", () => {
     expect(first.candidatesCreated).toBe(4);
   });
 
-  it("queues an undated candidate on every check rather than risk merging two events", async () => {
-    const undated = [candidateFor(1, { startsAt: "", missingFields: ["startsAt"] })];
+  it("queues an undated candidate once, and again when its date becomes known", async () => {
+    let undated = [candidateFor(1, { startsAt: "", missingFields: ["startsAt"] })];
     const { service } = build(() => undated.map((c) => ({ ...c })));
 
     const first = await check(service, "<html>v1</html>");
     const second = await check(service, "<html>v2</html>");
 
+    undated = [candidateFor(1)];
+    const dated = await check(service, "<html>v3</html>");
+
     expect(first.candidatesCreated).toBe(1);
-    expect(second.candidatesCreated).toBe(1);
+    expect(second.candidatesCreated).toBe(0);
+    expect(dated.candidatesCreated).toBe(1);
   });
 
   it("stops asking about an event an editor has already published", async () => {
@@ -722,9 +743,7 @@ describe("listing re-check deduplication", () => {
     const { service, state } = build(() => six.map((c) => ({ ...c })));
 
     await check(service, "<html>v1</html>");
-    const readded = await (service as never as {
-      processListingPage(s: { id: number; url: string }, h: string): Promise<Outcome>;
-    }).processListingPage({ id: 99, url: LISTING }, "<html>v1 again, new source row</html>");
+    const readded = await check(service, "<html>v1 again, new source row</html>", 99);
 
     expect(readded.candidatesCreated).toBe(0);
     expect(state.eventSources).toHaveLength(1);

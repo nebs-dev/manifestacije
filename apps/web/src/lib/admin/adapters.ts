@@ -1,3 +1,4 @@
+import { NO_STATS } from "@/lib/admin/source-checks"
 import { safeExternalUrl } from "@/lib/safe-url"
 import type { EventSource, ParsedCandidate, AdminEvent, DuplicateCandidate, MonitoredSource, MonitoredSourceRun } from "./types"
 import { toUiEventStatus } from "./status"
@@ -210,6 +211,10 @@ export function adaptMonitoredSource(src: BE): MonitoredSource {
     lastStatus: (src.lastStatus as MonitoredSource["lastStatus"]) ?? null,
     consecutiveFailures: (src.consecutiveFailures as number) ?? 0,
     lastError: (src.lastError as string | null) ?? null,
+    lastSuccessAt: (src.lastSuccessAt as string | null) ?? null,
+    cityName: (src.cityName as string | null) ?? null,
+    venueName: (src.venueName as string | null) ?? null,
+    stats: { ...NO_STATS, ...(src.stats as Partial<MonitoredSource["stats"]> | undefined) },
   }
 }
 

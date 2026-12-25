@@ -226,6 +226,10 @@ export type IdentityStamp = { _discoveryKey?: string; _discoveryHash: string };
  * Stamping here makes those stages free to improve a card without being able
  * to change what event it is, or whether it counts as changed.
  */
+const undatedKey = (candidate: IdentifiableCandidate, scope: string) => {
+  const title = squash(candidate.title);
+  return title ? `${scope}|undated|${title}|${squash(candidate.city)}` : undefined;
+};
 export function stampCandidates<T extends IdentifiableCandidate>(
   candidates: T[],
   listingUrl: string,
@@ -233,7 +237,7 @@ export function stampCandidates<T extends IdentifiableCandidate>(
 ): (T & IdentityStamp)[] {
   return candidates.map((candidate) => ({
     ...candidate,
-    _discoveryKey: discoveryIdentityKey(candidate, listingUrl, scope) ?? undefined,
+    _discoveryKey: discoveryIdentityKey(candidate, listingUrl, scope) ?? undatedKey(candidate, scope),
     _discoveryHash: discoveryContentHash(candidate),
   }));
 }

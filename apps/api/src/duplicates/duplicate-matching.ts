@@ -21,7 +21,7 @@ export function titleSimilarity(a: string, b: string) {
   return [...left].filter(token => right.has(token)).length / Math.max(left.size, right.size, 1);
 }
 const stopWords = new Set("u i na za od do the a an".split(" "));
-const generic = new Set([..."koncert koncerti vecer festival predstava radionica radionice kviz party live dj jazz rock glazba glazbeni glazbena nastup program sajam izlozba kino film ulaz besplatno presents powered by".split(" "), ...stopWords]);
+const generic = new Set([..."koncert koncerti vecer festival predstava radionica radionice kviz party live dj jazz rock glazba glazbeni glazbena nastup program sajam izlozba kino film opera opereta balet drama mjuzikl ulaz besplatno presents powered by".split(" "), ...stopWords]);
 /** A year says which edition, never which event: "Advent u Našicama 2026". */
 const YEAR = /^20\d{2}$/;
 /** The town in any case: "Đakovo", "u Đakovu", "iz Našica". */
@@ -53,6 +53,12 @@ export function titleMatch(a: string, b: string, cityName = "") {
   const whole = titleSimilarity(a, b);
   const core = coreTitleSimilarity(a, b, cityName);
   return { similarity: Math.max(whole, core), reason: whole === 1 ? "Podudaranje naslova" : core > whole ? CORE_TITLE_REASON : "Sličan naslov" };
+}
+/** "HNK Osijek" and "Hrvatsko narodno kazalište u Osijeku": initials on one side, the words on the other, and nothing else but the town. A vowel makes it a word ("Klub"). */
+function sameByInitials(short: string, long: string, city: string) {
+  const town = tokens(city), words = (value: string) => value.split(" ").filter(token => !stopWords.has(token) && !isTown(token, town));
+  const [initials, ...rest] = words(short), full = words(long);
+  return !rest.length && !!initials && /^[^aeiou]{3,}$/.test(initials) && full.length === initials.length && full.map(word => word[0]).join("") === initials;
 }
 /** One page behind two addresses: tracking parameters, "www.", a trailing slash. */
 const samePage = (a?: string | null, b?: string | null) => {
@@ -101,7 +107,7 @@ export function matchDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   const addressA = normalizeDuplicateText(input.address || ""), addressB = normalizeDuplicateText(event.venue?.address || event.address || "");
   const sameAddress = !!(addressA && addressA === addressB);
   const sameVenue = venueA && venueB
-    ? venueA === venueB || titleSimilarity(venueA, venueB) >= 0.8
+    ? venueA === venueB || titleSimilarity(venueA, venueB) >= 0.8 || sameByInitials(venueA, venueB, cityA || cityB) || sameByInitials(venueB, venueA, cityA || cityB)
     : sameAddress;
   if (venueA && venueB && !sameVenue) return null;
   if (!venueA && !venueB && addressA && addressB && !sameAddress) return null;

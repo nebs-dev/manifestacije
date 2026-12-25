@@ -99,6 +99,10 @@ export type ParsedSourceResult = {
     /** The event it was used to complete, instead of creating another one. */
     _enriched?: boolean;
     _discoveryKey?: string;
+    /** Further pages that announce the same event, found by other sources. */
+    _alsoAt?: string[];
+    /** Fields taken from the source's own settings, not from the page. */
+    _fromSource?: string[];
     /**
      * The content hash taken at extraction time, alongside `_discoveryKey`.
      * Both are stamped before enrichment so that the network-dependent stages
@@ -345,7 +349,9 @@ export class AiEventParserService {
     if (!title) return null;
 
     const startsAt = this.normalizeJsonLdDateTime(str(raw.startDate));
-    const endsAt = this.normalizeJsonLdDateTime(str(raw.endDate));
+    const statedEnd = this.normalizeJsonLdDateTime(str(raw.endDate));
+    // Calendars that require an end repeat the start when nobody entered one.
+    const endsAt = statedEnd === startsAt ? "" : statedEnd;
     const isAllDay = Boolean(str(raw.startDate) && !/[T ]\d{1,2}:\d{2}/.test(str(raw.startDate)));
     const description = this.normalizeDescription(str(raw.description));
     const subEvents = Array.isArray(raw.subEvent) ? raw.subEvent : raw.subEvent ? [raw.subEvent] : [];
@@ -567,7 +573,8 @@ export class AiEventParserService {
     };
   }
 
-  async crawlListingSubPages(html: string, baseUrl: string): Promise<{
+  /** `fetchPage` lets an unattended caller read the pages by its own rules. */
+  async crawlListingSubPages(html: string, baseUrl: string, fetchPage?: (url: string) => Promise<string>): Promise<{
     subTexts: string[];
     totalFound: number;
     fetched: number;
@@ -579,6 +586,7 @@ export class AiEventParserService {
     const toFetch = links.slice(0, MAX);
     const results = await Promise.allSettled(
       toFetch.map(async (url) => {
+        if (fetchPage) return this.htmlToText(await fetchPage(url)).slice(0, 2000);
         // The sub-links come out of a page the submitter controls, so each of
         // them is as untrusted as the URL they sent. Their text is stored in
         // rawText, which GET /api/organizer/sources returns to them verbatim.

@@ -175,9 +175,28 @@ export interface MonitoredSource {
   checkIntervalMinutes: number
   nextCheckAt: string
   lastCheckedAt: string | null
+  lastSuccessAt: string | null
   lastStatus: MonitoredSourceCheckStatus
   consecutiveFailures: number
   lastError: string | null
+  /** Used for candidates whose page names neither. */
+  cityName: string | null
+  venueName: string | null
+  stats: MonitoredSourceStats
+}
+
+/** Checks and what they found over the last 30 days; decisions over all time. */
+export interface MonitoredSourceStats {
+  checks: number
+  failed: number
+  found: number
+  matched: number
+  duplicates: number
+  costUsd: number
+  postponed: number
+  accepted: number
+  rejected: number
+  waiting: number
 }
 
 export interface MonitoredSourceRun {
@@ -185,7 +204,9 @@ export interface MonitoredSourceRun {
   status: "QUEUED" | "RUNNING" | "DONE" | "FAILED"
   createdAt: string
   error: string | null
-  result: { outcome?: string; itemsFound?: number; itemsNew?: number; candidatesCreated?: number; eventSourceId?: number } | null
+  result: { outcome?: string; itemsFound?: number; itemsNew?: number; candidatesCreated?: number; eventSourceId?: number; partial?: boolean; pages?: number
+    counts?: Partial<Record<"new" | "incomplete" | "existing" | "updated" | "duplicates" | "known" | "expired" | "irrelevant" | "failures", number>>
+    ai?: { calls: number; costUsd: number; postponed: number } } | null
 }
 
 export interface DuplicateCandidate {
