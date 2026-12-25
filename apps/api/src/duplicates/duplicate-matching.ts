@@ -189,14 +189,16 @@ function sameTown(input: DuplicateInput, event: DuplicateRecord) {
  */
 function placeConflict(input: DuplicateInput, event: DuplicateRecord) {
   if (!sameTown(input, event)) return null;
-  const title = titleMatch(...titlesOf(input, event));
+  // Two places: a hall in the title is then what tells the two apart, and stays.
+  const [a, b, town] = titlesOf(input, event);
+  const title = titleMatch(a, b, town);
   if (title.similarity < PLACE_CONFLICT_SIMILARITY) return null;
   // Two halls can each hold a "Koncert" at eight.
-  if (!coreTitleSimilarity(...titlesOf(input, event))) return null;
-  for (const a of duplicateSlots(input)) for (const b of duplicateSlots(event)) {
-    if (Math.abs(a.start.getTime() - b.start.getTime()) > SAME_START_MS) continue;
+  if (!coreTitleSimilarity(a, b, town)) return null;
+  for (const own of duplicateSlots(input)) for (const held of duplicateSlots(event)) {
+    if (Math.abs(own.start.getTime() - held.start.getTime()) > SAME_START_MS) continue;
     const venues = Boolean(input.venueName?.trim() && (event.venue?.name || event.venueName));
-    return { score: Math.round(title.similarity * 80) / 100, startsAt: b.start, endsAt: b.end, isAllDay: b.allDay,
+    return { score: Math.round(title.similarity * 80) / 100, startsAt: held.start, endsAt: held.end, isAllDay: held.allDay,
       reasons: [title.reason, "Isti grad i početak", venues ? "Mjesto održavanja se razlikuje: provjerite je li isto mjesto" : "Adresa se razlikuje: provjerite je li isto mjesto"] };
   }
   return null;

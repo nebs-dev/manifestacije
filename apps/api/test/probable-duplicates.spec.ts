@@ -121,6 +121,9 @@ describe("a title that repeats the place", () => {
     const race = show({ title: "44. Novogodišnja utrka", venue: { name: "Promenada" } });
     expect(probableDuplicate(said({ title: "Osijek: 44. Novogodišnja utrka", venueName: "Osijek" }), race)).toMatchObject({ kind: "same", certain: false });
   });
+  it("lets the halls tell two events apart when they are two halls", () => {
+    expect(probableDuplicate(said({ title: "Dom kulture Retfala: Dječja igraonica", venueName: "Dom kulture Retfala" }), show({ title: "Gradska galerija Osijek: Dječja igraonica", venue: { name: "Gradska galerija Osijek" } }))).toBeNull();
+  });
   it.each<[string, Partial<DuplicateInput>, Partial<DuplicateRecord>]>([
     ["a hall only one of them names", { title: "Doček Nove godine", venueName: "Osijek" }, { title: "Doček Nove godine – Dvorana Gradski vrt", venue: { name: "Dvorana Gradski vrt" } }],
     ["no hall in either", { title: "Božićni koncert" }, { title: "Božićni koncert" }],

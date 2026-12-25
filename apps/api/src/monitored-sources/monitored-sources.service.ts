@@ -81,7 +81,6 @@ const MAX_PROGRAMME_PDFS = 3;
 const MAX_POSTERS = 3;
 /** A check the AI budget had no room for tries again after this long. */
 const POSTPONED_MINUTES = 6 * 60;
-/** From this score on, a match is the same event and needs no second card. */
 /** A page with this much text and this few marked-up events lists more than it marks up. */
 const FEATURED_ONLY = 3;
 const LISTING_TEXT = 1500;
