@@ -1,4 +1,4 @@
-import { coreTitleSimilarity, matchDuplicate, probableDuplicate, type DuplicateInput, type DuplicateRecord } from "../src/duplicates/duplicate-matching";
+import { coreTitleSimilarity, sameName, matchDuplicate, probableDuplicate, type DuplicateInput, type DuplicateRecord } from "../src/duplicates/duplicate-matching";
 import { findDuplicatePairs } from "../src/content-quality/content-quality";
 
 const existing = (over: Partial<DuplicateRecord> = {}): DuplicateRecord => ({
@@ -82,4 +82,19 @@ describe("one hall written with its initials", () => {
     expect(show("Hrvatsko narodno kazalište u Osijeku", "HNK")).not.toBeNull();
   });
   it.each([["GKO Osijek", "Hrvatsko narodno kazalište u Osijeku"], ["HNK mala scena", "Hrvatsko narodno kazalište u Osijeku"], ["Klub", "Kulturni laboratorij umjetničkih boema"]])("%s is not %s", (a, b) => { expect(show(a, b)).toBeNull(); });
+});
+
+describe("two names of one event", () => {
+  it.each([
+    ["Koncert – Podrumski bećari", "Podrumski bećari", true],
+    ["Advent u Đakovu 2026", "Advent u Đakovu", true],
+    ["Čudesna šuma", "Čudesna šuma, dječja predstava", true],
+    ["Koncert", "Koncert", true],
+    ["Kino Urania dječji film Snježna kraljica", "Kino Urania dječji film Snježna družina", false],
+    ["Shrek", "Shrek 2", false],
+    ["Radionica keramike, 1. grupa", "Radionica keramike, 2. grupa", false],
+  ])("%s / %s: %s", (a, b, same) => {
+    expect(sameName(a, b, "Đakovo")).toBe(same);
+    expect(sameName(b, a, "Đakovo")).toBe(same);
+  });
 });

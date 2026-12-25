@@ -106,7 +106,7 @@ export type ParsedSourceResult = {
     _aiEnrich?: { traceId: string; observationId?: string; model: string; contentCaptured?: boolean; contentTraceId?: string; candidateIndex?: number };
     _existingEventId?: number;
     /** Why it looks like that event, in the words shown to the editor. */
-    _existingMatch?: { kind: import("../duplicates/duplicate-matching").DuplicateKind; score: number; reasons: string[] };
+    _existingMatch?: { kind: import("../duplicates/duplicate-matching").DuplicateKind; score: number; sameName?: boolean; reasons: string[] };
     /** The event it was used to complete, instead of creating another one. */
     _enriched?: boolean;
     _discoveryKey?: string;

@@ -291,6 +291,14 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     expect(await cards()).toMatchObject([{ startsAt: `${day(9, "18:30")}+01:00` }]);
   });
 
+  it("keeps apart events at one place and hour whose names differ in a word that matters", async () => {
+    await published("Kino Urania dječji film Snježna kraljica", day(9, "18:00"), { address: "Trg 1" });
+    pages.set(ONE, jsonLd(event("Kino Urania dječji film Snježna družina", day(9, "18:00")), event("Kino Urania dječji film Ledena družina", day(9, "18:00"))));
+    expect((await check((await watch(ONE)).id)).result.counts).toMatchObject({ new: 2, existing: 0, duplicates: 0 });
+    pages.set(TWO, jsonLd(event("Kino Urania dječji film Ledena bajka", day(9, "18:00"))));
+    expect((await check((await watch(TWO)).id)).result.counts).toMatchObject({ new: 1, duplicates: 0 });
+  });
+
   it("brings back what was set aside for an entry that was then turned down", async () => {
     const own = await published("Zimski sajam", day(12), { status: "PENDING_REVIEW", publishedAt: null });
     pages.set(ONE, jsonLd(event("Zimski sajam", day(12))));

@@ -47,6 +47,17 @@ where it stopped. A page or programme that did not answer (`toRetry`) is asked
 again at the next ordinary check. `partial` is what no later check will read. A failed check backs off as before; three checks in a row without an
 upcoming event stretch the interval, up to a week.
 
+## When two entries are one event
+
+A check settles a match without an editor only when all of these hold; short
+of that the editor gets a card, with a hint where another source is involved:
+
+- the matcher is certain (title, town, place and start agree)
+- one title only says more than the other. A word that matters on each side
+  ("Snježna kraljica", "Snježna družina") or one more number ("Shrek 2")
+  makes them two events
+- the hours agree, and on one site the hall too
+
 ## Adding a source
 
 Prefer the address of a feed: `/wp-json/tribe/events/v1/events?per_page=50` on

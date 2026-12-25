@@ -127,7 +127,7 @@ function filledFrom(held: Candidate & { _alsoAt?: string[] }, candidate: ParsedE
 const addUp = (a: Record<string, number>, b: Record<string, number>) => Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((key) => [key, (a[key] ?? 0) + (b[key] ?? 0)]));
 /** A candidate in the shape the duplicate matcher compares against. */
 const asRecord = (candidate: ParsedEventCandidate): DuplicateRecord => ({ ...candidate, id: 0, slug: "", status: "PUBLISHED", city: undefined, cityName: candidate.city });
-const isCertain = (match?: { kind: string; score: number } | null) => match?.kind === "same" && match.score >= CERTAIN_MATCH;
+const isCertain = (match?: { kind: string; score: number; sameName?: boolean } | null) => match?.kind === "same" && match.score >= CERTAIN_MATCH && match.sameName === true;
 const sha256Bytes = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const imageType = (bytes: Buffer) => (bytes[0] === 0x89 ? "image/png" : bytes.subarray(8, 12).toString("latin1") === "WEBP" ? "image/webp" : bytes.subarray(0, 3).toString("latin1") === "GIF" ? "image/gif" : "image/jpeg");
 

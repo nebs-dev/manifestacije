@@ -64,7 +64,7 @@ test("@critical a listing page past one model call still reaches the editor, onc
   const label = unique("E2E dugi kalendar");
   // 90 days of programme already over, then 40 still to come — the shape that
   // hid every upcoming event behind the old prefix.
-  const url = calendar({ past: 90, upcoming: 40 });
+  const url = calendar({ past: 90, upcoming: 40, tag: label });
 
   // The long-running exhibition the page repeats under every single day. The
   // stub answers with it for every window it is given, so the only thing
