@@ -3,7 +3,7 @@ import { BadRequestException, Injectable, NotFoundException, Optional } from "@n
 import { EventStatus, EventSourceKind, OrganizerStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { slugify } from "../common/slug";
-import { freeSlug, recordSlugChange, slugAtPublication, slugTaken, UNTITLED } from "./event-slugs";
+import { assertTitled, freeSlug, recordSlugChange, slugAtPublication, slugTaken, UNTITLED } from "./event-slugs";
 import { findOrCreateCity } from "../common/city-resolver";
 import { LocationsService, placeOf } from "../locations/locations.service";
 import { cleanAddress, farFromTown, normalizeText, placeMoved, samePoint, validPoint, type Place, type Point } from "../locations/place";
@@ -133,7 +133,7 @@ export class EventsService {
     const title = dto.title?.trim() || current.title;
     if (!slug && !current.publishedAt && title !== current.title && current.slug.replace(/-\d+$/, "") === slugify(current.title).replace(/-\d+$/, "")) slug = await freeSlug(db, title, id);
     if (!slug && dto.status === EventStatus.PUBLISHED) slug = await slugAtPublication(db, { ...current, title });
-    if (slug) await recordSlugChange(db, current, slug);
+    if (dto.status === EventStatus.PUBLISHED && !current.publishedAt) assertTitled({ title, slug: slug ?? current.slug });
 
     const data: Record<string, unknown> = {
       title: dto.title,
@@ -198,6 +198,7 @@ export class EventsService {
     let event;
     if (occurrences) {
       const writeSchedule = async (tx: Prisma.TransactionClient) => {
+        if (slug && current.publishedAt) await recordSlugChange(tx, id, slug);
         const retainedIds = occurrences.flatMap((item) => item.id ? [item.id] : []);
         await tx.eventOccurrence.deleteMany({
           where: { eventId: id, ...(retainedIds.length ? { id: { notIn: retainedIds } } : {}) },
@@ -222,7 +223,12 @@ export class EventsService {
       };
       event = transaction ? await writeSchedule(transaction) : await this.prisma.$transaction(writeSchedule);
     } else {
-      event = await db.event.update({ where: { id }, data });
+      const save = async (tx: Prisma.TransactionClient) => {
+        if (slug && current.publishedAt) await recordSlugChange(tx, id, slug);
+        return tx.event.update({ where: { id }, data });
+      };
+      // The old address and the new one change hands together, or not at all.
+      event = slug && current.publishedAt && !transaction ? await this.prisma.$transaction(save) : await save(db as Prisma.TransactionClient);
     }
 
     // If categoryIds supplied, replace EventCategory rows

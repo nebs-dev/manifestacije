@@ -21,6 +21,9 @@ describe("facts a text states in so many words", () => {
     ["a range", "Cijena ulaznice: 10-15 €"],
     ["a lowest price", "Ulaznice od 5 €."],
     ["a price for some", "Cijena ulaznice za umirovljenike je 3 €."],
+    ["the price of drinks and of a child's ticket", "Piće 5 €.\nUlaznica za djecu 5 €."],
+    ["free for some, said first", "Za djecu je ulaz besplatan, odrasli plaćaju na blagajni."],
+    ["free for some, without the rest", "Za umirovljenike je ulaz besplatan."],
     ["what a ticket includes", "Ulaznica uključuje bon u vrijednosti 5 €."],
   ])("states no price: %s", (_name, text) => {
     expect(factsIn(text).priceText).toBeUndefined();

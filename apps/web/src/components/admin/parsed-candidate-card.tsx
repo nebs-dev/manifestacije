@@ -126,6 +126,7 @@ export function ParsedCandidateCard({
   const fid = (name: string) => `cand-${candidate.id}-${name}`
   const [busy, setBusy] = useState(false)
   const submitting = useRef(false)
+  const completing = useRef(false)
   const { errors, show, clear } = useFieldErrors()
   const scheduleId = fid("schedule")
   const [allCategories, setAllCategories] = useState<BackendCategory[]>([])
@@ -297,12 +298,14 @@ export function ParsedCandidateCard({
     )
   }
 
-  let duplicateInput = null
+  let duplicateInput: ReturnType<typeof duplicateCheckInput> | null = null
   try {
     const schedule = scheduleRowsToApi(scheduleRows)
     if (isPending) duplicateInput = duplicateCheckInput({ title: form.title, cityName: location?.cityName || form.city, venueName: form.venueName,
       address: location?.address || form.address, sourceUrl: form.sourceUrl.trim() || null, ...schedule[0], occurrences: candidate.occurrences?.length || scheduleRows.length > 1 ? schedule : undefined })
   } catch { /* Incomplete parsed schedule remains for review. */ }
+  // The stored match is about the event as it was read; for one edited into another, the live check above speaks.
+  const asRead = form.title.trim() === candidate.title.trim() && (!candidate.startsAt || new Date(duplicateInput?.occurrences?.[0]?.startsAt ?? duplicateInput?.startsAt ?? "").getTime() === new Date(candidate.startsAt).getTime())
   const duplicates = useEventDuplicateCheck(duplicateInput, authedFetch, "/api/admin/duplicates/check", (id) => void completeExisting(id))
 
   /** Where a "Nedostaje" badge points. Null when that control is not rendered. */
@@ -324,7 +327,7 @@ export function ParsedCandidateCard({
   }
 
   async function createEvent(publish = false) {
-    if (submitting.current) return
+    if (submitting.current || completing.current) return
     const found = validate()
     if (Object.keys(found).length > 0) { show(found); return }
     submitting.current = true
@@ -395,7 +398,9 @@ export function ParsedCandidateCard({
 
   /** The candidate is an event we have: what that one lacks is added to it, and the candidate is settled. */
   async function completeExisting(eventId: number) {
-    if (busy) return
+    // Not `busy`: a save waiting on the duplicate warning is what this replaces.
+    if (completing.current) return
+    completing.current = true
     setBusy(true)
     try {
       const { ok, message } = await completeEvent(eventId, { sourceId: Number(candidate.sourceId), candidateIndex: candidate.candidateIndex, candidate: {
@@ -407,6 +412,7 @@ export function ParsedCandidateCard({
       settle()
       onUpdate?.()
     } finally {
+      completing.current = false
       setBusy(false)
     }
   }
@@ -544,7 +550,7 @@ export function ParsedCandidateCard({
               <span className="text-muted-foreground">
                 Provjeri prije kreiranja — ako je ovo ipak drugi event, kreiraj ga normalno.
               </span>
-              {isPending && candidate._existingMatch?.kind !== "programme" && (
+              {isPending && candidate._existingMatch?.kind !== "programme" && asRead && (
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void completeExisting(candidate._existingEventId!)}>
                   Dopuni postojeći događaj
                 </Button>

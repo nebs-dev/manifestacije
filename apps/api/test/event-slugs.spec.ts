@@ -5,6 +5,7 @@ function tables(events: { id: number; slug: string }[], redirects: Record<string
   return {
     redirects,
     db: {
+      $queryRaw: async (_sql: unknown, id: number) => events.filter((row) => row.id === id),
       event: {
         findFirst: async ({ where }: { where: { OR: [{ slug: string }, unknown]; NOT?: { id: number } } }) => {
           const { slug } = where.OR[0];
@@ -41,13 +42,16 @@ it("settles the address at the first publication, and leaves a published one alo
 });
 
 it("former addresses all lead straight to the event: no chain, no loop, and only once public", async () => {
-  const { db, redirects } = tables([]);
-  await recordSlugChange(db, { id: 5, slug: "a", publishedAt: published }, "b");
-  await recordSlugChange(db, { id: 5, slug: "b", publishedAt: published }, "c");
+  const events = [{ id: 5, slug: "a", publishedAt: published }, { id: 6, slug: "nacrt", publishedAt: null }];
+  const { db, redirects } = tables(events);
+  // As the caller does it: the redirect, then the event's own row.
+  const move = async (id: number, next: string) => { await recordSlugChange(db, id, next); events.find((row) => row.id === id)!.slug = next; };
+  await move(5, "b");
+  await move(5, "c");
   expect(redirects).toEqual({ a: 5, b: 5 });
-  await recordSlugChange(db, { id: 5, slug: "c", publishedAt: published }, "a");
+  await move(5, "a");
   expect(redirects).toEqual({ b: 5, c: 5 });
-  await recordSlugChange(db, { id: 6, slug: "nacrt", publishedAt: null }, "d");
+  await move(6, "d");
   expect(redirects.nacrt).toBeUndefined();
   expect(await slugTaken(db, "b", 6)).toBe(true);
   expect(await slugTaken(db, "b", 5)).toBe(false);

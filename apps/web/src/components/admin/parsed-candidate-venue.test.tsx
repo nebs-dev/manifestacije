@@ -139,3 +139,28 @@ describe("address filled from the poster's venue name (VEN-04)", () => {
     expect(api.mock.calls.map(call => String(call[0])).filter(url => url.includes("/venues/search"))).toHaveLength(0)
   })
 })
+
+describe("completing an event we already have", () => {
+  beforeEach(() => vi.useFakeTimers())
+  const matched = { ...candidate, _existingEventId: 7, _existingMatch: { kind: "same", reasons: ["Isti naslov i termin"] } } as unknown as ParsedCandidate
+  const completion = () => buttons().filter(b => b.textContent === "Dopuni postojeći događaj")
+
+  it("is offered for the event as it was read, not for one edited into another", async () => {
+    await render(<ParsedCandidateCard candidate={matched} />)
+    await expand()
+    expect(completion()).toHaveLength(1)
+    await type(field("Naslov"), "Sasvim druga predstava")
+    expect(completion()).toHaveLength(0)
+  })
+
+  it("replaces a save that waits on the duplicate warning, in one click", async () => {
+    const match = { id: 7, title: candidate.title, startsAt: candidate.startsAt, endsAt: candidate.startsAt, isAllDay: false, cityName: "Osijek", venueName: null, address: null, reasons: [], href: "/admin/events/7", kind: "same" }
+    api.mockImplementation(async (path: string) => response(path.endsWith("/check") ? { hiddenMatch: false, matches: [match] } : path.includes("fill-from-candidate") ? { filled: ["priceText"] } : []))
+    await render(<ParsedCandidateCard candidate={candidate} />)
+    await expand()
+    await click(buttons().find(b => b.textContent?.includes("Kreiraj i objavi")), "save")
+    await click(completion()[0], "complete")
+    expect(api.mock.calls.filter(([path]) => String(path).includes("fill-from-candidate"))).toHaveLength(1)
+    expect(api.mock.calls.filter(([path]) => String(path).includes("create-event"))).toHaveLength(0)
+  })
+})
