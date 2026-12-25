@@ -58,6 +58,9 @@ of that the editor gets a card, with a hint where another source is involved:
   makes them two events
 - the hours agree, and on one site the hall too
 
+Titles are compared without the town and without a hall named in full
+("Dvorana Gradski vrt: Koncert …"). A town given as the hall counts as the town.
+
 ## Adding a source
 
 Prefer the address of a feed: `/wp-json/tribe/events/v1/events?per_page=50` on

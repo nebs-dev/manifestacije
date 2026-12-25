@@ -98,3 +98,26 @@ describe("two names of one event", () => {
     expect(sameName(b, a, "Đakovo")).toBe(same);
   });
 });
+
+describe("a title that repeats the place", () => {
+  const show = (over: Partial<DuplicateRecord>) => existing({ id: 1550, title: "Prljavo kazalište - Osijek", cityId: 1, cityName: "Osijek", address: null, startsAt: "2027-02-13T19:00:00Z", ...over });
+  const said = (over: Partial<DuplicateInput>): DuplicateInput => ({ cityName: "Osijek", startsAt: "2027-02-13T19:00:00Z", ...over });
+  it("is compared without the hall it stands in", () => {
+    expect(probableDuplicate(said({ title: "Dvorana Gradski vrt: Koncert Prljavo kazalište", venueName: "Dvorana Gradski vrt, Osijek" }), show({}))).toMatchObject({ kind: "same", sameName: true });
+    expect(probableDuplicate(said({ title: "Novogodišnji koncert 2026. u Hrvatskom narodnom kazalištu Osijek", venueName: "Hrvatsko narodno kazalište" }),
+      show({ title: "Novogodišnji koncert", venue: { name: "Hrvatsko narodno kazalište u Osijeku" } }))).toMatchObject({ kind: "same", sameName: true });
+  });
+  it("still tells two acts in one hall apart", () => {
+    const match = probableDuplicate(said({ title: "Dvorana Gradski vrt: Koncert Nina Badrić", venueName: "Dvorana Gradski vrt" }), show({ title: "Dvorana Gradski vrt: Koncert Prljavo kazalište", venue: { name: "Dvorana Gradski vrt" } }));
+    expect(match?.sameName ?? false).toBe(false);
+    // One word of the hall in a title is no mention of the hall.
+    expect(sameName("Jurski park", "Jurski svijet", "Osijek", ["Gradski park"])).toBe(false);
+  });
+  it("keeps a title that is nothing but the place", () => {
+    expect(coreTitleSimilarity("Muzej Slavonije", "Muzej Slavonije", "Osijek", ["Muzej Slavonije"])).toBe(1);
+  });
+  it("does not take a town for a hall", () => {
+    const race = show({ title: "44. Novogodišnja utrka", venue: { name: "Promenada" } });
+    expect(probableDuplicate(said({ title: "Osijek: 44. Novogodišnja utrka", venueName: "Osijek" }), race)).toMatchObject({ kind: "same", sameName: true });
+  });
+});

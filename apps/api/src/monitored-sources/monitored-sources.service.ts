@@ -679,7 +679,7 @@ export class MonitoredSourcesService {
    */
   private async settle(source: MonitoredSource, stamped: ParsedSourceResult, links: string[], budget: AiBudget) {
     const found = stamped.candidates.length;
-    const known = await this.setAsideKnown(source, stamped);
+    const known = await this.setAsideKnown(source, await this.townsAsTowns(stamped));
     let parsed = known.parsed;
     const open = parsed.candidates.length;
     parsed = settleCandidates(parsed);
@@ -721,6 +721,18 @@ export class MonitoredSourcesService {
   private sameEvent(a: ParsedEventCandidate, b: ParsedEventCandidate): boolean {
     const match = probableDuplicate({ ...a, cityName: a.city }, asRecord(b));
     return isCertain(match) && sameTerms(a, b) && sameTerms(b, a);
+  }
+
+  /** Many calendars give the town where the hall belongs ("Osijek"): it says where, and names no hall. Settled after the identity, which stays what the page said. */
+  private async townsAsTowns(parsed: ParsedSourceResult): Promise<ParsedSourceResult> {
+    const names = [...new Set(parsed.candidates.map((candidate) => candidate.venueName?.trim()).filter((name): name is string => Boolean(name)))];
+    const towns = names.length ? await this.prisma.city.findMany({ where: { name: { in: names, mode: "insensitive" } }, select: { name: true } }) : [];
+    const townOf = (name?: string) => towns.find((town) => normalizeDuplicateText(town.name) === normalizeDuplicateText(name));
+    return { ...parsed, candidates: parsed.candidates.map((candidate) => {
+      const town = townOf(candidate.venueName);
+      if (!town || (candidate.city?.trim() && normalizeDuplicateText(candidate.city) !== normalizeDuplicateText(town.name))) return candidate;
+      return { ...candidate, venueName: "", city: candidate.city?.trim() || town.name, missingFields: candidate.missingFields.filter((field) => field !== "city") };
+    }) };
   }
 
   /** Permanent displays are no event, and an event in a town we know to be in another region is not ours. A town we do not know is left to the editor. */

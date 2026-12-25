@@ -42,7 +42,7 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     return { status: job.status, error: job.error, result: job.result as { outcome: string; counts: Record<string, number>; partial: boolean; unread: number; toRetry: number; ai: { calls: number; postponed: number }; eventSourceId?: number } };
   };
   const cards = async () => (await prisma.eventSource.findMany({ where: { type: "SCRAPE_DISCOVERY", sourceUrl: { startsWith: "https://qa-otkri-" } }, orderBy: { id: "asc" } }))
-    .flatMap((row) => (row.parsedJson as { candidates: { title: string; startsAt: string; description: string; priceText: string; warnings: string[]; _existingEventId?: number; venueName: string; city: string; _alsoAt?: string[] }[] }).candidates);
+    .flatMap((row) => (row.parsedJson as { candidates: { title: string; startsAt: string; description: string; priceText: string; warnings: string[]; _existingEventId?: number; venueName: string; city: string; missingFields: string[]; _alsoAt?: string[] }[] }).candidates);
   let place: { cityId: number; countyId: number; regionId: number; categoryId: number };
   const published = (title: string, startsAt: string, over: object = {}) => prisma.event.create({ data: { title, slug: `qa-otkri-${Math.random().toString(36).slice(2)}`, description: "Opis.", startsAt: new Date(`${startsAt}+01:00`), status: "PUBLISHED", publishedAt: new Date(), cityName: TOWN, address: "Trg 1", ...place, ...over } as never });
 
@@ -297,6 +297,14 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     expect((await check((await watch(ONE)).id)).result.counts).toMatchObject({ new: 2, existing: 0, duplicates: 0 });
     pages.set(TWO, jsonLd(event("Kino Urania dječji film Ledena bajka", day(9, "18:00"))));
     expect((await check((await watch(TWO)).id)).result.counts).toMatchObject({ new: 1, duplicates: 0 });
+  });
+
+  it("takes a town given as the hall for the town", async () => {
+    pages.set(ONE, jsonLd(event("44. Novogodišnja utrka", day(9), { location: { "@type": "Place", name: TOWN } })));
+    await check((await watch(ONE)).id);
+    const [card] = await cards();
+    expect(card).toMatchObject({ city: TOWN, venueName: "" });
+    expect(card.missingFields).not.toContain("city");
   });
 
   it("brings back what was set aside for an entry that was then turned down", async () => {
