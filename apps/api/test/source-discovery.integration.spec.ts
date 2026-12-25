@@ -1,3 +1,5 @@
+import { BadGatewayException } from "@nestjs/common";
+import { discoveryKeysOf } from "../src/monitored-sources/discovery-identity";
 import { PrismaClient } from "@prisma/client";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { DuplicatesService } from "../src/duplicates/duplicates.service";
@@ -42,7 +44,7 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     return { status: job.status, error: job.error, result: job.result as { outcome: string; counts: Record<string, number>; partial: boolean; unread: number; toRetry: number; ai: { calls: number; postponed: number }; eventSourceId?: number } };
   };
   const cards = async () => (await prisma.eventSource.findMany({ where: { type: "SCRAPE_DISCOVERY", sourceUrl: { startsWith: "https://qa-otkri-" } }, orderBy: { id: "asc" } }))
-    .flatMap((row) => (row.parsedJson as { candidates: { title: string; startsAt: string; description: string; priceText: string; warnings: string[]; _existingEventId?: number; venueName: string; city: string; missingFields: string[]; _alsoAt?: string[] }[] }).candidates);
+    .flatMap((row) => (row.parsedJson as { candidates: { title: string; startsAt: string; description: string; priceText: string; warnings: string[]; _existingEventId?: number; venueName: string; city: string; missingFields: string[]; _alsoAt?: string[]; _discoveryKey?: string; _alsoKeys?: string[] }[] }).candidates);
   let place: { cityId: number; countyId: number; regionId: number; categoryId: number };
   const published = (title: string, startsAt: string, over: object = {}) => prisma.event.create({ data: { title, slug: `qa-otkri-${Math.random().toString(36).slice(2)}`, description: "Opis.", startsAt: new Date(`${startsAt}+01:00`), status: "PUBLISHED", publishedAt: new Date(), cityName: TOWN, address: "Trg 1", ...place, ...over } as never });
 
@@ -281,6 +283,46 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     const [card, ...more] = await cards();
     expect(more).toEqual([]);
     expect(card.warnings.join(" ")).toContain("Izvor je u međuvremenu promijenio podatke: prema izvoru je otkazano; cijena „8");
+  });
+
+  it("tells the card of an event what another source later says about it, and remembers one decision for both", async () => {
+    pages.set(ONE, jsonLd(event("Zimski sajam", day(12))));
+    pages.set(TWO, jsonLd(event("Zimski sajam", day(12), { url: `${TWO}sajam` })));
+    const [one, two] = [await watch(ONE), await watch(TWO)];
+    await check(one.id);
+    expect((await check(two.id)).result.counts).toMatchObject({ duplicates: 1 });
+    pages.set(TWO, jsonLd(event("Zimski sajam", day(12), { url: `${TWO}sajam`, eventStatus: "https://schema.org/EventCancelled" })));
+    await check(two.id);
+    const [card, ...more] = await cards();
+    expect(more).toEqual([]);
+    expect(card.warnings.join(" ")).toContain("prema izvoru je otkazano");
+    const known = await prisma.discoveredEvent.findMany({ where: { title: "Zimski sajam", sourceScope: { startsWith: "qa-otkri-" } } });
+    expect(known.map((row) => row.identityKey).sort()).toEqual(discoveryKeysOf(card).sort());
+  });
+
+  it("shows a cancellation that may be about an event we have", async () => {
+    await published("Kune", day(9), { address: "Trg Ante Starčevića 2" });
+    pages.set(ONE, jsonLd(event("OTKAZANO: Kune", day(9), { location: { name: "Korzo", address: { addressLocality: TOWN } } }), event("OTKAZANO: Nepoznati sastav", day(10))));
+    expect((await check((await watch(ONE)).id)).result.counts).toMatchObject({ new: 1, irrelevant: 1 });
+  });
+
+  it("goes on past a part the model cannot read, and does not buy it again", async () => {
+    const part = (n: number) => `Koncert ${n}, ${day(n + 5).slice(8, 10)}.${day(n + 5).slice(5, 7)}.${day(n + 5).slice(0, 4)}. ${"Program i opis događanja. ".repeat(900)}`;
+    pages.set(ONE, { body: `<html><body>${[1, 2, 3].map((n) => `<p>${part(n)}</p>`).join("")}</body></html>` });
+    model.listing.mockImplementation(readListing);
+    model.batch.mockImplementation(async (input) => {
+      // Each part opens with the first line of the page, so the last name is its own.
+      const n = Number([...((input as { preparedText?: string }).preparedText ?? "").matchAll(/Koncert (\d)/g)].at(-1)?.[1]);
+      if (n === 2) throw new BadGatewayException("nečitljivo");
+      return { sourceUrl: ONE, sourceType: "single", candidates: [read(`Koncert ${n}`, day(n + 5))] } as unknown as Awaited<ReturnType<typeof parser.parseBatchWithLlm>>;
+    });
+    const { id } = await watch(ONE);
+    const { result } = await check(id);
+    expect(result).toMatchObject({ partial: true, counts: { new: 2, failures: 1 } });
+    const calls = model.batch.mock.calls.length;
+    await prisma.monitoredSource.update({ where: { id }, data: { lastFullParseAt: null } });
+    expect((await check(id)).result).toMatchObject({ partial: true });
+    expect(model.batch).toHaveBeenCalledTimes(calls);
   });
 
   it("does not take a second showing for the one we have, nor a day for an hour", async () => {

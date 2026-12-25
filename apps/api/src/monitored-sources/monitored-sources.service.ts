@@ -1,6 +1,6 @@
 import { candidateNeedsReview } from "../ai-parser/date-evidence";
 import { createHash } from "node:crypto";
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { Cron, CronExpression } from "@nestjs/schedule";
 import { DiscoveredEvent, DiscoveredItemStatus, EventSourceType, EventStatus, MonitoredSource, MonitoredSourceCheckStatus, MonitoredSourceType, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -20,7 +20,7 @@ import { scheduleKind } from "../schedule/schedule-rules";
 import { LocationsService } from "../locations/locations.service";
 import { zagrebDateKey } from "../common/zagreb-time";
 import { normalizeUrl } from "./url-normalize";
-import { decideDiscovery, discoveryScope, discoveryTitleKey, isUndatedKey, stampCandidates, stampDated } from "./discovery-identity";
+import { decideDiscovery, discoveryScope, discoveryKeysOf, discoveryTitleKey, isUndatedKey, stampCandidates, stampDated } from "./discovery-identity";
 import { differencesFrom, isCancelled, sameTerms, type Held } from "./source-differences";
 import { contentFingerprint, structuredPayloads } from "./content-fingerprint";
 
@@ -82,7 +82,6 @@ const MAX_POSTERS = 3;
 /** A check the AI budget had no room for tries again after this long. */
 const POSTPONED_MINUTES = 6 * 60;
 /** From this score on, a match is the same event and needs no second card. */
-const CERTAIN_MATCH = 0.8;
 /** A page with this much text and this few marked-up events lists more than it marks up. */
 const FEATURED_ONLY = 3;
 const LISTING_TEXT = 1500;
@@ -106,28 +105,36 @@ const UNDATED_MEMORY_MS = 30 * 86_400_000;
 /** Event pages one check reads when the listing itself says nothing, and how much of each. */
 const MAX_SUBPAGES = 10;
 const SUBPAGE_CHARS = 8_000;
+/** The model answered, and nothing usable: a refusal, an unreadable reply. Asking the same again only costs the same again; an outage is another matter. */
+const isUnreadable = (error: unknown) => error instanceof HttpException && error.getStatus() !== 503;
 /** "Danas u 20 h" means another day tomorrow, so such a text is read anew each day. */
 const RELATIVE_DAY = /(?<!\p{L})(?:danas|sutra|večeras|sinoć|jučer)(?!\p{L})/iu;
 
 type Candidate = ParsedSourceResult["candidates"][number];
-const withoutCancelled = (title: string) => title.replace(/^\s*otkazan[aeio]?\s*[:!–-]*\s*|\s*[(–-]*\s*otkazan[aeio]?\s*[)!]*\s*$/giu, "") || title;
+const withoutCancelled = (title: string) => title.replace(/^\s*(?:otkazan|odgo[đd]en)[aeio]?\s*[:!–-]*\s*|\s*[(–-]*\s*(?:otkazan|odgo[đd]en)[aeio]?\s*[)!]*\s*$/giu, "") || title;
+/** The card, still undecided, that stands for one identity. */
+const cardIndex = (parsed: ParsedSourceResult | null | undefined, key: string) => parsed?.candidates?.findIndex((held) => discoveryKeysOf(held).includes(key) && (held._status ?? "pending") === "pending") ?? -1;
 /** Both name the hall, and it is the same one. */
 const samePlaceStated = (a: ParsedEventCandidate, b: ParsedEventCandidate) => Boolean(a.venueName?.trim()) && normalizeDuplicateText(a.venueName) === normalizeDuplicateText(b.venueName);
 const heldAs = (candidate: Candidate): Held => ({ ...candidate, cityName: candidate.city });
 /** What one candidate lacks and another, about the same event, has. */
-function filledFrom(held: Candidate & { _alsoAt?: string[] }, candidate: ParsedEventCandidate) {
+function filledFrom(held: Candidate & { _alsoAt?: string[] }, candidate: Candidate) {
   const fields = ["description", "imageUrl", "venueName", "address", "ticketUrl", "priceText", "organizerName", "endsAt"] as const;
   const added = Object.fromEntries(fields.filter((field) => !held[field]?.trim() && candidate[field]?.trim()).map((field) => [field, candidate[field]]));
   // A price says nothing about an event held as free, and the other way round.
   if (held.isFree === true) delete added.priceText;
   const isFree = held.isFree ?? (held.priceText?.trim() && candidate.isFree ? null : candidate.isFree);
-  return { ...held, ...added, isFree, _alsoAt: [...new Set([...(held._alsoAt ?? []), candidate.sourceUrl].filter((url) => url && url !== held.sourceUrl))].slice(0, 10) };
+  // What the other entry says differently is not filled in, and not kept quiet either.
+  const differences = differencesFrom(heldAs(held), heldAs(candidate), { place: false });
+  const warnings = differences.length ? [...held.warnings, `Druga najava istog događaja navodi drukčije: ${differences.join("; ")}.`] : held.warnings;
+  const _alsoKeys = [...new Set([...(held._alsoKeys ?? []), ...discoveryKeysOf(candidate)])].filter((key) => key !== held._discoveryKey);
+  return { ...held, ...added, isFree, warnings, _alsoKeys, _alsoAt: [...new Set([...(held._alsoAt ?? []), candidate.sourceUrl].filter((url) => url && url !== held.sourceUrl))].slice(0, 10) };
 }
 
 const addUp = (a: Record<string, number>, b: Record<string, number>) => Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((key) => [key, (a[key] ?? 0) + (b[key] ?? 0)]));
 /** A candidate in the shape the duplicate matcher compares against. */
 const asRecord = (candidate: ParsedEventCandidate): DuplicateRecord => ({ ...candidate, id: 0, slug: "", status: "PUBLISHED", city: undefined, cityName: candidate.city });
-const isCertain = (match?: { kind: string; score: number; sameName?: boolean } | null) => match?.kind === "same" && match.score >= CERTAIN_MATCH && match.sameName === true;
+const isCertain = (match?: { certain?: boolean } | null) => match?.certain === true;
 const sha256Bytes = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const imageType = (bytes: Buffer) => (bytes[0] === 0x89 ? "image/png" : bytes.subarray(8, 12).toString("latin1") === "WEBP" ? "image/webp" : bytes.subarray(0, 3).toString("latin1") === "GIF" ? "image/gif" : "image/jpeg");
 
@@ -580,9 +587,11 @@ export class MonitoredSourcesService {
     // long listing does not fit in one call, and a blind prefix of it read the
     // wrong third of a month calendar (see `listing-windows.ts`).
     let listing: ListingParseStats | null = null;
-    const windows = this.windowReader(source.id, source.url, budget);
+    let unreadable = 0;
+    const onUnreadable = () => { unreadable += 1; };
+    const windows = this.windowReader(source.id, source.url, budget, onUnreadable);
     const nothing: ParsedSourceResult = { sourceUrl: source.url, sourceType: "batch", candidates: [] };
-    let parsed = document ? await this.readDocument(source.id, source.url, document.bytes, document.format, budget)
+    let parsed = document ? await this.readDocument(source.id, source.url, document.bytes, document.format, budget, onUnreadable)
       : this.parser.extractEmbeddedEvents(html, source.url) ?? this.parser.extractJsonLdEvents(html, source.url);
     // Some pages mark up only the event they feature and list the rest as text.
     const featured = parsed && parsed.candidates.length <= FEATURED_ONLY && this.parser.textForFingerprint(html).length > LISTING_TEXT ? parsed : null;
@@ -606,14 +615,15 @@ export class MonitoredSourcesService {
       const file = await politeFetch(url);
       if (file.outcome !== "ok" || formatOf(file) !== "pdf") { failures += 1; if (mayRecover(file)) toRetry += 1; continue; }
       try {
-        const programme = await this.readDocument(source.id, url, file.bytes!, "pdf", budget);
+        const programme = await this.readDocument(source.id, url, file.bytes!, "pdf", budget, onUnreadable);
         parsed = { ...parsed, sourceType: "batch", candidates: [...parsed.candidates, ...programme.candidates] };
       } catch (error) {
         if (!isExpectedError(error)) throw error;
         failures += 1;
       }
     }
-    const partial = shortened || (listing?.beyond ?? 0) > 0 || parsed.candidates.some((candidate) => candidate.warnings?.includes(CUT_OFF_REPLY));
+    failures += unreadable;
+    const partial = shortened || unreadable > 0 || (listing?.beyond ?? 0) > 0 || parsed.candidates.some((candidate) => candidate.warnings?.includes(CUT_OFF_REPLY));
 
     // Identity and change-detection are stamped HERE, on the extraction, and
     // never recomputed. Everything below this line fetches over the network,
@@ -658,12 +668,14 @@ export class MonitoredSourcesService {
     };
   }
 
-  /** What the page is about when it does not say: a theatre's programme names neither its town nor its hall. */
+  /** The identity, from the page alone and before anything is filled in: giving a source a town later must not make strangers of all the events it brought before. */
   private stamp(source: MonitoredSource, parsed: ParsedSourceResult): ParsedSourceResult {
-    // The identity comes first, from the page alone: filling in a source's
-    // town later must not make strangers of all the events it brought before.
-    const stamped = stampCandidates(parsed.candidates, parsed.sourceUrl || source.url);
-    const candidates = stamped.map((candidate) => {
+    return { ...parsed, candidates: stampCandidates(parsed.candidates, parsed.sourceUrl || source.url) };
+  }
+
+  /** Where it is, when the page does not say: a theatre's programme names neither its town nor its hall. */
+  private placedBySource(source: MonitoredSource, parsed: ParsedSourceResult): ParsedSourceResult {
+    const candidates = parsed.candidates.map((candidate) => {
       const city = !candidate.city?.trim() && source.cityName ? source.cityName : undefined;
       const venueName = !candidate.venueName?.trim() && !candidate.address?.trim() && source.venueName && (city || normalizeDuplicateText(candidate.city) === normalizeDuplicateText(source.cityName ?? "")) ? source.venueName : undefined;
       if (!city && !venueName) return candidate;
@@ -679,7 +691,7 @@ export class MonitoredSourcesService {
    */
   private async settle(source: MonitoredSource, stamped: ParsedSourceResult, links: string[], budget: AiBudget) {
     const found = stamped.candidates.length;
-    const known = await this.setAsideKnown(source, await this.townsAsTowns(stamped));
+    const known = await this.setAsideKnown(source, stamped);
     let parsed = known.parsed;
     const open = parsed.candidates.length;
     parsed = settleCandidates(parsed);
@@ -690,7 +702,7 @@ export class MonitoredSourcesService {
     const dated = await this.setAsideKnown(source, enriched.parsed);
     known.skipped.push(...dated.skipped);
     known.skipReasons = addUp(known.skipReasons, dated.skipReasons);
-    parsed = settleCandidates(dated.parsed);
+    parsed = this.placedBySource(source, await this.townsAsTowns(settleCandidates(dated.parsed)));
     const expired = open - enriched.waiting - dated.skipped.length - parsed.candidates.length;
     parsed = await this.leaveOutIrrelevant(parsed);
     const irrelevant = open - enriched.waiting - dated.skipped.length - expired - parsed.candidates.length;
@@ -763,7 +775,7 @@ export class MonitoredSourcesService {
       this.prisma.discoveredEvent.findMany({ where: { identityKey: { notIn: triage.queuedAssessments.flatMap((item) => item.identityKey ?? []) }, importedEventId: null, lastEventSourceId: { not: null }, startsAt: { gte: from, lte: to } } }),
     ]);
     const heldIn = twins.length ? await this.prisma.eventSource.findMany({ where: { id: { in: [...new Set(twins.map((row) => row.lastEventSourceId!))] } }, select: { parsedJson: true } }) : [];
-    const waiting = new Map(heldIn.flatMap((row) => ((row.parsedJson as ParsedSourceResult | null)?.candidates ?? []).map((held) => [held._discoveryKey, held] as const)));
+    const waiting = new Map(heldIn.flatMap((row) => ((row.parsedJson as ParsedSourceResult | null)?.candidates ?? []).flatMap((held) => discoveryKeysOf(held).map((key) => [key, held] as const))));
     const queued: typeof triage.queuedAssessments = [];
     for (const item of triage.queuedAssessments) {
       const { candidate } = item;
@@ -780,8 +792,6 @@ export class MonitoredSourcesService {
         queued.push({ ...item, candidate: { ...candidate, _existingEventId: eventId, warnings: [...candidate.warnings, `Razlika prema događaju #${eventId}: ${differences.join("; ")}.`] } });
         continue;
       }
-      // Off, and nothing of ours is about it.
-      if (isCancelled(candidate.title)) { counts.cancelled += 1; continue; }
       const earlier = queued.findIndex((other) => other.candidate._existingEventId === candidate._existingEventId && this.sameEvent(candidate, other.candidate) && samePlaceStated(candidate, other.candidate));
       if (earlier >= 0) {
         queued[earlier] = { ...queued[earlier], candidate: filledFrom(queued[earlier].candidate, candidate) };
@@ -803,6 +813,8 @@ export class MonitoredSourcesService {
       // Not certain, or already turned down elsewhere: the editor decides, and is told.
       const hint = entered ? `Možda isti kao događaj #${entered.event.id} koji čeka objavu: „${entered.event.title}”.`
         : twin && (oneEvent || twin.row.sourceScope !== ownHost) ? (twin.row.ignoredAt ? `Sličan događaj iz drugog izvora već je odbačen: „${twin.row.title}”.` : `Možda isti događaj već čeka pregled iz drugog izvora: „${twin.row.title}”.`) : "";
+      // Off, and nothing of ours is, or may be, about it.
+      if (isCancelled(candidate.title) && !hint && !candidate._existingEventId) { counts.cancelled += 1; continue; }
       queued.push(hint ? { ...item, candidate: { ...candidate, warnings: [...candidate.warnings, hint] } } : item);
     }
     triage.queuedAssessments = queued;
@@ -828,7 +840,7 @@ export class MonitoredSourcesService {
       await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${twin.lastEventSourceId} FOR UPDATE`;
       const row = await tx.eventSource.findUnique({ where: { id: twin.lastEventSourceId! }, select: { parsedJson: true } });
       const parsed = row?.parsedJson as ParsedSourceResult | null | undefined;
-      const index = parsed?.candidates?.findIndex((held) => held._discoveryKey === twin.identityKey && (held._status ?? "pending") === "pending") ?? -1;
+      const index = cardIndex(parsed, twin.identityKey);
       if (!parsed || index < 0) return false;
       const candidates = parsed.candidates.map((item, at) => (at === index ? filledFrom(item, candidate) : item));
       await tx.eventSource.update({ where: { id: twin.lastEventSourceId! }, data: { parsedJson: { ...parsed, candidates } as object } });
@@ -848,15 +860,22 @@ export class MonitoredSourcesService {
    * budget interrupts goes on at the next check where it stopped, instead of
    * buying the beginning again and never reaching the end.
    */
-  private windowReader(sourceId: number, url: string, budget: AiBudget): WindowReader {
+  private windowReader(sourceId: number, url: string, budget: AiBudget, onUnreadable: () => void): WindowReader {
     return async (text, ask) => {
       const key = `${url}#window-${sha256(RELATIVE_DAY.test(text) ? `${zagrebDateKey()}\n${text}` : text).slice(0, 32)}`;
       const held = await this.prisma.discoveredSourceItem.findUnique({ where: this.itemKey(sourceId, key), select: { parsedDetail: true } });
-      const stored = (held?.parsedDetail as { window?: ParsedEventCandidate[] } | null)?.window;
-      if (stored) return stored;
+      const stored = held?.parsedDetail as { window?: ParsedEventCandidate[]; unreadable?: boolean } | null;
+      if (stored?.unreadable) onUnreadable();
+      if (stored?.window) return stored.window;
       if (!budget.allows()) return null;
-      const window = await ask();
-      await this.keep(sourceId, key, url, { window });
+      let unreadable = false;
+      const window = await ask().catch((error) => {
+        if (!isUnreadable(error)) throw error;
+        unreadable = true;
+        onUnreadable();
+        return [];
+      });
+      await this.keep(sourceId, key, url, { window, ...(unreadable ? { unreadable } : {}) });
       await this.prisma.discoveredSourceItem.deleteMany({ where: { monitoredSourceId: sourceId, normalizedUrl: { contains: "#window-" }, lastSeenAt: { lt: new Date(Date.now() - 30 * 86_400_000) } } });
       return window;
     };
@@ -899,7 +918,15 @@ export class MonitoredSourcesService {
     for (let at = 0; at < texts.length; at += 3) {
       const some = texts.slice(at, at + 3);
       if (!budget.allows()) break;
-      const read = await this.parser.parseBatchWithLlm({ preparedText: some.map(({ text }) => text).join("\n\n---\n\n"), sourceUrl: source.url, telemetry: { operation: "monitored_source.subpages", ids: { monitored_source_id: source.id }, contentOrigin: "automated", onUsage: budget.onUsage } });
+      let read: ParsedSourceResult;
+      try {
+        read = await this.parser.parseBatchWithLlm({ preparedText: some.map(({ text }) => text).join("\n\n---\n\n"), sourceUrl: source.url, telemetry: { operation: "monitored_source.subpages", ids: { monitored_source_id: source.id }, contentOrigin: "automated", onUsage: budget.onUsage } });
+      } catch (error) {
+        if (!isUnreadable(error)) throw error;
+        outcome.failures += some.length; outcome.shortened = true;
+        for (const { page } of some) await store(page, []);
+        continue;
+      }
       candidates.push(...read.candidates);
       for (const [index, { page }] of some.entries()) await store(page, index === 0 ? read.candidates : []);
     }
@@ -911,7 +938,7 @@ export class MonitoredSourcesService {
   }
 
   /** A PDF programme or a poster. Read once: the same file is never paid for twice. */
-  private async readDocument(sourceId: number, url: string, bytes: Buffer, format: SourceFormat, budget: AiBudget): Promise<ParsedSourceResult> {
+  private async readDocument(sourceId: number, url: string, bytes: Buffer, format: SourceFormat, budget: AiBudget, onUnreadable: () => void): Promise<ParsedSourceResult> {
     const normalizedUrl = normalizeUrl(url, url) ?? url;
     const key = { monitoredSourceId_normalizedUrl: { monitoredSourceId: sourceId, normalizedUrl } };
     const contentHash = sha256Bytes(bytes);
@@ -921,12 +948,16 @@ export class MonitoredSourcesService {
     if (stored) return result(stored);
 
     const pdf = format === "pdf" ? await readPdf(bytes) : null;
-    const read = this.windowReader(sourceId, url, budget);
+    const read = this.windowReader(sourceId, url, budget, onUnreadable);
     const before = budget.use.postponed;
     if (pdf?.readMode !== "text" && !budget.allows()) return result([]);
-    const { candidates } = pdf?.readMode === "text" ? await this.parser.parseTextWindowsWithLlm({ windows: pdf.windows, read, telemetry: { operation: "monitored_source.pdf", ids: { monitored_source_id: sourceId }, contentOrigin: "automated", onUsage: budget.onUsage } })
-      : pdf ? await this.parser.parseBatchWithLlm({ documents: [{ base64: bytes.toString("base64") }], telemetry: { operation: "monitored_source.pdf", ids: { monitored_source_id: sourceId }, contentOrigin: "automated", onUsage: budget.onUsage } })
-      : await this.readPoster(bytes, sourceId, budget);
+    const { candidates } = await (pdf?.readMode === "text" ? this.parser.parseTextWindowsWithLlm({ windows: pdf.windows, read, telemetry: { operation: "monitored_source.pdf", ids: { monitored_source_id: sourceId }, contentOrigin: "automated", onUsage: budget.onUsage } })
+      : pdf ? this.parser.parseBatchWithLlm({ documents: [{ base64: bytes.toString("base64") }], telemetry: { operation: "monitored_source.pdf", ids: { monitored_source_id: sourceId }, contentOrigin: "automated", onUsage: budget.onUsage } })
+      : this.readPoster(bytes, sourceId, budget)).catch((error) => {
+        if (!isUnreadable(error)) throw error;
+        onUnreadable();
+        return result([]);
+      });
     // What was read of an unfinished programme is kept window by window, and shown already.
     if (budget.use.postponed > before) return result(candidates);
     const data = { contentHash, parsedDetail: { programme: candidates } as unknown as object, status: DiscoveredItemStatus.PROCESSED, lastSeenAt: new Date() };
@@ -1017,7 +1048,7 @@ export class MonitoredSourcesService {
       await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${record.lastEventSourceId} FOR UPDATE`;
       const row = await tx.eventSource.findUnique({ where: { id: record.lastEventSourceId! }, select: { parsedJson: true } });
       const parsed = row?.parsedJson as ParsedSourceResult | null | undefined;
-      const index = parsed?.candidates?.findIndex((held) => held._discoveryKey === record.identityKey && (held._status ?? "pending") === "pending") ?? -1;
+      const index = cardIndex(parsed, record.identityKey);
       const differences = parsed && index >= 0 ? differencesFrom(heldAs(parsed.candidates[index]), heldAs(candidate)) : [];
       if (differences.length) {
         const note = `Izvor je u međuvremenu promijenio podatke: ${differences.join("; ")}.`;

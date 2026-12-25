@@ -36,7 +36,9 @@ export function sameTerms(stated: Pick<Held, "startsAt" | "endsAt" | "isAllDay" 
 }
 
 const CANCELLED = /(?<!\p{L})otkazan[aeio]?(?!\p{L})/iu;
+const POSTPONED = /(?<!\p{L})odgo[đd]en[aeio]?(?!\p{L})/iu;
 export const isCancelled = (title?: string | null) => CANCELLED.test(title ?? "");
+export const isPostponed = (title?: string | null) => POSTPONED.test(title ?? "");
 
 /** `place` is left out when two sources merely word one place in two ways, which the match has already weighed. */
 export function differencesFrom(held: Held, stated: Held, { place = true } = {}): string[] {
@@ -46,6 +48,7 @@ export function differencesFrom(held: Held, stated: Held, { place = true } = {})
   };
   const found: string[] = [];
   if (isCancelled(stated.title) && !isCancelled(held.title)) found.push("prema izvoru je otkazano");
+  else if (isPostponed(stated.title) && !isPostponed(held.title)) found.push("prema izvoru je odgođeno");
   else if (place && other(held.title, stated.title) && coreTitleSimilarity(held.title, stated.title, held.cityName ?? "") < 0.5) found.push(`naslov „${stated.title}”`);
   if (termsOf(held).length && !sameTerms(stated, held)) found.push("termin");
   else {

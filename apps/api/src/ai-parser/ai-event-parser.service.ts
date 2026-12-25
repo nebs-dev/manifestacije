@@ -106,7 +106,7 @@ export type ParsedSourceResult = {
     _aiEnrich?: { traceId: string; observationId?: string; model: string; contentCaptured?: boolean; contentTraceId?: string; candidateIndex?: number };
     _existingEventId?: number;
     /** Why it looks like that event, in the words shown to the editor. */
-    _existingMatch?: { kind: import("../duplicates/duplicate-matching").DuplicateKind; score: number; sameName?: boolean; reasons: string[] };
+    _existingMatch?: { kind: import("../duplicates/duplicate-matching").DuplicateKind; score: number; certain?: boolean; reasons: string[] };
     /** The event it was used to complete, instead of creating another one. */
     _enriched?: boolean;
     _discoveryKey?: string;
@@ -114,6 +114,8 @@ export type ParsedSourceResult = {
     _alsoAt?: string[];
     /** Fields taken from the source's own settings, not from the page. */
     _fromSource?: string[];
+    /** Identities under which other sources announce it (see `_discoveryKey`). */
+    _alsoKeys?: string[];
     /**
      * The content hash taken at extraction time, alongside `_discoveryKey`.
      * Both are stamped before enrichment so that the network-dependent stages
@@ -356,8 +358,11 @@ export class AiEventParserService {
 
   private jsonLdEventToCandidate(raw: Record<string, unknown>, sourceUrl: string): ParsedEventCandidate | null {
     const str = (v: unknown): string => (typeof v === "string" ? this.htmlToText(v).trim() : "");
-    const title = str(raw.name);
-    if (!title) return null;
+    const name = str(raw.name);
+    if (!name) return null;
+    // schema.org says it beside the title, an editor has to see it in the title.
+    const status = /Event(Cancelled|Postponed)$/.exec(str(raw.eventStatus))?.[1];
+    const title = status && !/otkazan|odgo[đd]en/i.test(name) ? `${status === "Cancelled" ? "OTKAZANO" : "ODGOĐENO"}: ${name}` : name;
 
     const startsAt = this.normalizeJsonLdDateTime(str(raw.startDate));
     const statedEnd = this.normalizeJsonLdDateTime(str(raw.endDate));

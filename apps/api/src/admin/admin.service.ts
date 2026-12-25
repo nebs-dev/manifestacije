@@ -1,3 +1,4 @@
+import { discoveryKeysOf } from "../monitored-sources/discovery-identity";
 import { assertTitled, freeSlug, slugAtPublication } from "../events/event-slugs";
 import { candidateNeedsReview } from "../ai-parser/date-evidence";
 import { currentEventsWhere, LocationsService } from "../locations/locations.service";
@@ -1233,7 +1234,7 @@ export class AdminService {
     // Record the decision against the discovered event, not just this review
     // row: the next check has to recognise that this event is dealt with even
     // though the row it arrived in may later be deleted.
-    await this.recordDiscoveryDecision(db, originalCandidate._discoveryKey, { importedEventId: event.id });
+    await this.recordDiscoveryDecision(db, originalCandidate, { importedEventId: event.id });
 
     return { event, candidateIndex, feedback };
   }
@@ -1262,12 +1263,13 @@ export class AdminService {
    */
   private async recordDiscoveryDecision(
     db: Prisma.TransactionClient,
-    discoveryKey: string | undefined,
+    card: { _discoveryKey?: string; _alsoKeys?: string[] },
     data: { importedEventId?: number; ignoredAt?: Date | null },
   ) {
-    if (!discoveryKey) return;
+    const keys = discoveryKeysOf(card);
+    if (!keys.length) return;
     try {
-      await db.discoveredEvent.updateMany({ where: { identityKey: discoveryKey }, data });
+      await db.discoveredEvent.updateMany({ where: { identityKey: { in: keys } }, data });
     } catch {
       /* advisory — see the doc comment */
     }
@@ -1301,7 +1303,7 @@ export class AdminService {
       else reopened = result.candidates[candidateIndex];
       const allDone = updatedCandidates.every((c) => c._status === "created" || c._status === "ignored");
 
-      await this.recordDiscoveryDecision(db, result.candidates[candidateIndex]._discoveryKey, {
+      await this.recordDiscoveryDecision(db, result.candidates[candidateIndex], {
         ignoredAt: undo ? null : new Date(),
       });
 
@@ -1363,7 +1365,7 @@ export class AdminService {
       const allDone = updatedCandidates.every((c) => c._status === "created" || c._status === "ignored");
 
       for (const index of unique) {
-        await this.recordDiscoveryDecision(db, result.candidates[index]._discoveryKey, { ignoredAt });
+        await this.recordDiscoveryDecision(db, result.candidates[index], { ignoredAt });
       }
 
       await db.eventSource.update({

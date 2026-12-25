@@ -268,6 +268,9 @@ export function stampDated<T extends IdentifiableCandidate & Partial<IdentitySta
 }
 
 
+/** Every identity one card stands for: its own, and those of the sources whose entries it took in. */
+export const discoveryKeysOf = (card: { _discoveryKey?: string; _alsoKeys?: string[] }): string[] => [card._discoveryKey, ...(card._alsoKeys ?? [])].filter((key): key is string => Boolean(key));
+
 /** What is already on record for one identity key. */
 export type DiscoveryRecord = {
   identityKey: string;

@@ -13,7 +13,7 @@ MonitoredSourcesService.runDueChecks (every 5 minutes, due sources only)
   contentFingerprint     same content as last time -> stop here, no model call
   read                   structured data first; the model only for what is stated nowhere else
                          a long text window by window, each stored and paid for once
-  stampCandidates        identity from the page alone, before anything is filled in
+  stampCandidates        identity from the page alone; the source's town and hall are filled in after it
   settle                 known, over, permanent and out-of-region events set aside
                          thin ones completed from their own page; an undated one is identified by the date there
   settleMatches          an event we have   -> what the source adds is offered to it (ContentFinding)
@@ -52,14 +52,22 @@ upcoming event stretch the interval, up to a week.
 A check settles a match without an editor only when all of these hold; short
 of that the editor gets a card, with a hint where another source is involved:
 
-- the matcher is certain (title, town, place and start agree)
+- the matcher finds title, town and start alike
+- the place is known on both sides and agrees: the same hall, the same address
+  or the same page. "Doček Nove godine" without a hall may be any of the town's
 - one title only says more than the other. A word that matters on each side
   ("Snježna kraljica", "Snježna družina") or one more number ("Shrek 2")
   makes them two events
 - the hours agree, and on one site the hall too
 
-Titles are compared without the town and without a hall named in full
-("Dvorana Gradski vrt: Koncert …"). A town given as the hall counts as the town.
+For the hint alone, titles are also compared without the hall they repeat
+("Dvorana Gradski vrt: Koncert …"). A town given as the hall counts as the
+town. A card that took in another source's entry stands for both: one decision
+settles both, and what either source changes later is written on it.
+
+A cancelled entry is left out only when nothing of ours may be about it. A part
+the model refuses or answers unreadably is not asked again; the check goes on
+and says `partial`.
 
 ## Adding a source
 
