@@ -38,4 +38,6 @@ export async function middleware(request: NextRequest, event: NextFetchEvent) {
   return NextResponse.redirect(url, 301)
 }
 
-export const config = { matcher: ["/eventi/:slug"] }
+// Not "/eventi/:slug": Next 14 appends "(.json)?" to it, which then reads as
+// the parameter's own pattern, and the matcher matches no event at all.
+export const config = { matcher: ["/eventi/:slug*"] }
