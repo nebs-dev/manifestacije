@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ErrorEvent } from "@sentry/nextjs"
-import { scrubEvent, sentryOptions } from "./sentry-options"
+import { redactString, scrubEvent, sentryOptions } from "./sentry-options"
 
 const event = (over: Partial<ErrorEvent>): ErrorEvent => ({ type: undefined, ...over }) as ErrorEvent
 
@@ -19,6 +19,12 @@ describe("what the web app sends to Sentry", () => {
   it("drops an error that is an expected 4xx answer", () => {
     expect(scrubEvent(event({ message: "x" }), { originalException: Object.assign(new Error("Bad"), { status: 400 }) })).toBeNull()
     expect(scrubEvent(event({ message: "x" }), { originalException: Object.assign(new Error("Down"), { status: 503 }) })).not.toBeNull()
+  })
+
+  it("keeps a request ID that starts like a phone number, and still removes phones", () => {
+    const id = "02098719-6cd7-44f5-a89b-738dcc063eda"
+    expect(redactString(`${id}, 091 234 5678`)).toBe(`${id}, [phone]`)
+    expect(redactString("Nazovite 02098719")).toBe("Nazovite [phone]")
   })
 
   it("strips request data and redacts tokens, keys, emails, phones and base64 from what is left", () => {
