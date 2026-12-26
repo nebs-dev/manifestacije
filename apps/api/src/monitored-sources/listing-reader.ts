@@ -2,7 +2,7 @@ import { zagrebDateKey, parseZagrebWallTime } from "../common/zagreb-time";
 import { factsIn } from "../enrichment/facts";
 import type { ParsedEventCandidate } from "../ai-parser/ai-event-parser.service";
 import type { FragmentEvent } from "../ai-parser/discovery-reader";
-import { explicitlyDatedDays, isTimeRange, quoteDates, sourceDates, sourceTimes } from "../ai-parser/date-evidence";
+import { explicitlyDatedDays, isTimeRange, quoteDates, quoteStatedBySource, sourceDates, sourceTimes } from "../ai-parser/date-evidence";
 import type { DateField } from "./date-field";
 import { NO_HOUR, NO_YEAR, eventDay } from "./detail-page";
 import { notAnEvent } from "./not-an-event";
@@ -240,21 +240,29 @@ export function readListing(html: string, url: string, textOf: (html: string) =>
 
 /**
  * A model's answer as a candidate. Only what the fragment itself says counts:
- * a quote that is not in it, or names no day, leaves the field empty.
+ * a quote that is not in it, or names no day, leaves the field empty. A day or
+ * an hour written another way ("9. siječnja" for "9.1.2027.", "19" for "19
+ * sati") counts when the fragment states that very day or hour.
  */
 export function candidateFromQuotes(event: FragmentEvent, fragment: { title?: string; text: string; published?: string }, base: Discovered, knowledge: Knowledge, now = new Date()): Discovered | null {
   const squash = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
   const whole = squash(`${fragment.title ?? ""}\n${fragment.text}`);
   const stated = (quote: string) => (quote.trim() && whole.includes(squash(quote)) ? quote.trim() : "");
   const reference = fragment.published ? new Date(`${fragment.published}T12:00:00Z`) : now;
-  const [date, time, until, place, price, free] = [event.date, event.time, event.until, event.place, event.price, event.free].map(stated);
+  const [place, price, free] = [event.place, event.price, event.free].map(stated);
+  const text = `${fragment.title ?? ""}\n${fragment.text}`;
+  const [date, until] = [event.date, event.until].map((quote) => stated(quote) || (quoteStatedBySource(quote, text, "date", reference) ? quote.trim() : ""));
+  // "17:00 – 20:00" for "17:00 i 20:00" would make one event of two performances.
+  const sameKind = (quote: string, source: string) => { const own = sourceTimes(quote); return own.length < 2 || source.split("\n").some((line) => { const bare = line.replace(/\d{4}-\d{2}-\d{2}/g, " "); return own.every((hour) => sourceTimes(bare).includes(hour)) && isTimeRange(bare) === isTimeRange(quote); }); };
+  const spoken = /^\s*(?:u\s+)?\d{1,2}\s*$/i.test(event.time) ? `${event.time.replace(/\D/g, "")}:00` : event.time;
+  const time = (spoken === event.time && stated(event.time)) || (quoteStatedBySource(spoken, text, "time") && sameKind(spoken, text) ? spoken.trim() : "");
   const days = date ? quoteDates(date, fragment.text, reference) : [], ends = until ? quoteDates(until, fragment.text, reference) : [];
   const hours = sourceTimes(time);
   const day = days[0], last = [...days, ...ends].sort().pop();
   const title = fragment.title && !base.title ? fragment.title : base.title || event.title.trim();
   if (!title) return null;
   // A name the text does not hold was made up.
-  const named = [...wordsOf(event.title)], words = wordsOf(whole);
+  const named = [...wordsOf(event.title)], words = wordsOf(whole), headline = wordsOf(base.title);
   if (!base.title && named.length && named.filter((word) => [...words].some((other) => other.slice(0, 4) === word.slice(0, 4))).length * 2 < named.length) return null;
   // "27. i 28. prosinca" is two terms, "27. do 28. prosinca" one that lasts.
   const several = days.length > 1 && !until && !/[-–—]|\bdo\b/.test(date) ? [...new Set(days)].sort() : [];
@@ -267,7 +275,7 @@ export function candidateFromQuotes(event: FragmentEvent, fragment: { title?: st
   const occurrences = [...several.map((some) => ({ day: some, time: hours[0] })), ...showings.map((hour) => ({ day, time: hour }))].map((some) => { const { startsAt, endsAt, isAllDay } = termOf({ day: some.day, ...(some.time ? { time: some.time } : {}), yearStated: true, posted: false }); return { startsAt, endsAt: endsAt || null, isAllDay }; });
   return required({
     ...base, ...term, ...(occurrences.length ? { startsAt: occurrences[0].startsAt, occurrences } : {}), title, confidence: 0.7,
-    warnings: [...base.warnings, ...term.warnings, ...(occurrences.length ? ["Izvor navodi više termina. Provjerite ih."] : [])],
+    warnings: [...base.warnings, ...term.warnings, ...(base.title && named.filter((word) => headline.has(word)).length * 2 < named.length ? [`Tekst objave najavljuje „${event.title.trim().slice(0, 120)}”. Provjerite naziv.`] : []), ...(occurrences.length ? ["Izvor navodi više termina. Provjerite ih."] : [])],
     venueName: base.venueName || place, city: base.city || townIn(place, knowledge.towns) || townInTitle(title, knowledge.towns) || townIn(fragment.text, knowledge.towns),
     priceText: base.priceText || (facts.isFree?.value ? "" : facts.priceText?.value ?? (priced ? price : "")), isFree: base.isFree ?? facts.isFree?.value ?? (priced ? false : null),
     category: base.category !== "ostalo" ? base.category : knowledge.guessCategory(title) || "ostalo",

@@ -14,7 +14,8 @@ const PATTERNS: [RegExp, string][] = [
   [/\b(sk-ant-[A-Za-z0-9_-]+|sk-lf-[A-Za-z0-9-]+|pk-lf-[A-Za-z0-9-]+|re_[A-Za-z0-9_]{16,})\b/g, "[key]"],
   [/((?:api[_-]?key|secret|password|token|signature)["']?\s*[:=]\s*["']?)[^"'\s&,}]+/gi, "$1[Filtered]"],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]"],
-  [/(?:\+385|00385|\b0)\s?\(?\d{1,2}\)?[\s/-]?\d{3}[\s/-]?\d{3,4}\b/g, "[phone]"],
+  // Not a request ID (a UUID) that happens to start with 0 and seven more digits.
+  [/(?!0\d{7}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\b)(?:\+385|00385|\b0)\s?\(?\d{1,2}\)?[\s/-]?\d{3}[\s/-]?\d{3,4}\b/g, "[phone]"],
 ]
 
 export function redactString(value: string): string {
