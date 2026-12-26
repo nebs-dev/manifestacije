@@ -1,8 +1,9 @@
 import { zagrebDateKey, parseZagrebWallTime } from "../common/zagreb-time";
+import { coreTitleSimilarity } from "../duplicates/duplicate-matching";
 import { factsIn } from "../enrichment/facts";
 import type { ParsedEventCandidate } from "../ai-parser/ai-event-parser.service";
 import type { FragmentEvent } from "../ai-parser/discovery-reader";
-import { explicitlyDatedDays, isTimeRange, quoteDates, sourceDates, sourceTimes } from "../ai-parser/date-evidence";
+import { explicitlyDatedDays, isTimeRange, quoteDates, quoteStatedBySource, sourceDates, sourceTimes } from "../ai-parser/date-evidence";
 import type { DateField } from "./date-field";
 import { NO_HOUR, NO_YEAR, eventDay } from "./detail-page";
 import { notAnEvent } from "./not-an-event";
@@ -240,14 +241,20 @@ export function readListing(html: string, url: string, textOf: (html: string) =>
 
 /**
  * A model's answer as a candidate. Only what the fragment itself says counts:
- * a quote that is not in it, or names no day, leaves the field empty.
+ * a quote that is not in it, or names no day, leaves the field empty. A day or
+ * an hour written another way ("9. siječnja" for "9.1.2027.", "19" for "19
+ * sati") counts when the fragment states that very day or hour.
  */
 export function candidateFromQuotes(event: FragmentEvent, fragment: { title?: string; text: string; published?: string }, base: Discovered, knowledge: Knowledge, now = new Date()): Discovered | null {
   const squash = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
   const whole = squash(`${fragment.title ?? ""}\n${fragment.text}`);
   const stated = (quote: string) => (quote.trim() && whole.includes(squash(quote)) ? quote.trim() : "");
   const reference = fragment.published ? new Date(`${fragment.published}T12:00:00Z`) : now;
-  const [date, time, until, place, price, free] = [event.date, event.time, event.until, event.place, event.price, event.free].map(stated);
+  const [place, price, free] = [event.place, event.price, event.free].map(stated);
+  const text = `${fragment.title ?? ""}\n${fragment.text}`;
+  const [date, until] = [event.date, event.until].map((quote) => stated(quote) || (quoteStatedBySource(quote, text, "date", reference) ? quote.trim() : ""));
+  const spoken = /^\s*(?:u\s+)?\d{1,2}\s*$/i.test(event.time) ? `${event.time.replace(/\D/g, "")}:00` : event.time;
+  const time = (spoken === event.time && stated(event.time)) || (quoteStatedBySource(spoken, text, "time") ? spoken.trim() : "");
   const days = date ? quoteDates(date, fragment.text, reference) : [], ends = until ? quoteDates(until, fragment.text, reference) : [];
   const hours = sourceTimes(time);
   const day = days[0], last = [...days, ...ends].sort().pop();
@@ -267,7 +274,7 @@ export function candidateFromQuotes(event: FragmentEvent, fragment: { title?: st
   const occurrences = [...several.map((some) => ({ day: some, time: hours[0] })), ...showings.map((hour) => ({ day, time: hour }))].map((some) => { const { startsAt, endsAt, isAllDay } = termOf({ day: some.day, ...(some.time ? { time: some.time } : {}), yearStated: true, posted: false }); return { startsAt, endsAt: endsAt || null, isAllDay }; });
   return required({
     ...base, ...term, ...(occurrences.length ? { startsAt: occurrences[0].startsAt, occurrences } : {}), title, confidence: 0.7,
-    warnings: [...base.warnings, ...term.warnings, ...(occurrences.length ? ["Izvor navodi više termina. Provjerite ih."] : [])],
+    warnings: [...base.warnings, ...term.warnings, ...(base.title && event.title.trim() && !coreTitleSimilarity(base.title, event.title) ? [`Tekst objave najavljuje „${event.title.trim().slice(0, 120)}”. Provjerite naziv.`] : []), ...(occurrences.length ? ["Izvor navodi više termina. Provjerite ih."] : [])],
     venueName: base.venueName || place, city: base.city || townIn(place, knowledge.towns) || townInTitle(title, knowledge.towns) || townIn(fragment.text, knowledge.towns),
     priceText: base.priceText || (facts.isFree?.value ? "" : facts.priceText?.value ?? (priced ? price : "")), isFree: base.isFree ?? facts.isFree?.value ?? (priced ? false : null),
     category: base.category !== "ostalo" ? base.category : knowledge.guessCategory(title) || "ostalo",
