@@ -280,9 +280,16 @@ describe("a quote that is not word for word", () => {
     expect(read(text, { date: "27. prosinca", time: "u 19:00" }).startsAt).toBe("2026-12-27T19:00:00+01:00");
     expect(read(text, { date: "27. prosinca", time: "27" })).toMatchObject({ startsAt: "2026-12-27T00:00:00+01:00", isAllDay: true });
   });
+  it("does not turn two performances into a span, nor a span into two", () => {
+    const on = { date: "27. prosinca" };
+    expect(read("27. prosinca u 17:00 i 20:00 Buvljak bez novca", { ...on, time: "17:00 – 20:00" })).toMatchObject({ isAllDay: true, endsAt: "" });
+    expect(read("27. prosinca od 17 do 20 sati Buvljak bez novca", { ...on, time: "17:00 i 20:00" }).occurrences).toBeUndefined();
+    expect(read("27. prosinca od 17 do 20 sati Buvljak bez novca", { ...on, time: "17:00 – 20:00" })).toMatchObject({ startsAt: "2026-12-27T17:00:00+01:00", endsAt: "2026-12-27T20:00:00+01:00" });
+  });
   it("says what a post announces when its headline does not", () => {
     const text = "„Buvljak bez novca“ održat će se 9.1.2027.";
     expect(read(text, { date: "9.1.2027." }, "Valpovo – najčišći grad u Hrvatskoj").warnings.join()).toContain("„Buvljak bez novca”");
+    expect(read(text, { title: "Valpovo: Buvljak bez novca", date: "9.1.2027." }, "Valpovo – najčišći grad u Hrvatskoj").warnings.join()).toContain("Buvljak");
     expect(read(text, { date: "9.1.2027." }, "Novi buvljak bez novca u Valpovu").warnings.join()).not.toContain("Buvljak");
   });
 });
