@@ -8,6 +8,7 @@ import { DuplicatesService } from "../src/duplicates/duplicates.service";
 import { EnrichmentService } from "../src/enrichment/enrichment.service";
 import type { DiscoveryReader, FragmentEvent } from "../src/ai-parser/discovery-reader";
 import { MonitoredSourcesService } from "../src/monitored-sources/monitored-sources.service";
+import { parseZagrebWallTime } from "../src/common/zagreb-time";
 import { politeFetch } from "../src/monitored-sources/source-fetch";
 
 jest.mock("../src/monitored-sources/source-fetch", () => ({ ...jest.requireActual("../src/monitored-sources/source-fetch"), politeFetch: jest.fn(), imageIsReachable: jest.fn(async () => true) }));
@@ -223,7 +224,7 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     model.mockImplementation(answers(say("Koncert zbora", day(14), { price: "15 €" }), say("Smotra folklora", day(16), { date: "31. svibnja 2030." })));
     const { id } = await watch(ONE, { cityName: TOWN });
     expect((await check(id)).result).toMatchObject({ counts: { new: 1 }, ai: { calls: 1 } });
-    expect(await cards()).toMatchObject([{ title: "Koncert zbora", startsAt: `${day(14)}+01:00`, priceText: "", isFree: null }]);
+    expect(await cards()).toMatchObject([{ title: "Koncert zbora", startsAt: parseZagrebWallTime(day(14).slice(0, 10), "19:00"), priceText: "", isFree: null }]);
 
     pages.set(ONE, prose("Koncert zbora", day(14), "Smotra folklora", day(16)));
     expect((await check(id)).result).toMatchObject({ counts: { new: 0, known: 1 } });
@@ -572,6 +573,19 @@ integration("discovering events from public sources, in PostgreSQL", () => {
       await prisma.event.delete({ where: { id: own.id } });
       await prisma.venue.deleteMany({ where: { slug: "qa-club-oxygene" } });
     }
+  });
+
+  it("asks for a poster again that did not arrive", async () => {
+    const film = `${ONE}film-`, image = `${new URL(ONE).origin}/plakat.jpg`;
+    pages.set(ONE, { body: `<html><body><main>${["Fjord", "Debi", "Vatra"].map((name, n) => `<div class="film"><h3><a href="${film}${n}">Film ${name}</a></h3></div>`).join("")}</main></body></html>` });
+    for (const n of [0, 1, 2]) pages.set(`${film}${n}`, { body: `<html><head><meta property="og:image" content="${image}"></head><body><article><h1>Film</h1><p>${"Priča o ljudima i moru, u režiji poznatog redatelja i uz sjajnu glumačku postavu. ".repeat(4)}</p></article></body></html>` });
+    down.add(image);
+    const { id } = await watch(ONE, { cityName: TOWN });
+    const first = await check(id);
+    expect(first.result.toRetry).toBeGreaterThan(0);
+    down.delete(image); pages.set(image, poster(7));
+    model.mockImplementation(answers(say("Film", day(18))));
+    expect((await check(id)).result.counts.new).toBeGreaterThan(0);
   });
 
   it("counts what a check spent before midnight against its own day's limit", async () => {

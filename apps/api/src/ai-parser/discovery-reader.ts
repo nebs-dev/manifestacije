@@ -120,7 +120,8 @@ export class DiscoveryReader {
     const cut = parsed.whole ? 0 : parsed.events[parsed.events.length - 1].n;
     // When that leaves nothing, asking again would end the same way: what it finished is kept, as a part.
     if (answered.size > 1) answered.delete(cut);
-    const readings = fragments.map((_fragment, index) => (answered.has(index + 1) || parsed.whole ? parsed.events.filter((event) => event.n === index + 1).map(({ n: _n, ...event }) => event) : null));
+    // A text the answer passes over was not read. Asked alone the next time, silence is an answer.
+    const readings = fragments.map((_fragment, index) => (answered.has(index + 1) || (parsed.whole && fragments.length === 1) ? parsed.events.filter((event) => event.n === index + 1).map(({ n: _n, ...event }) => event) : null));
     const partial = readings.map((events, index) => (events?.length ?? 0) >= (file ? MAX_FILE_EVENTS : MAX_EVENTS) || (events !== null && index + 1 === cut));
     return { readings, partial, ...(trace.traceId ? { ai: { traceId: trace.traceId, observationId: trace.observationId, model } } : {}) };
   }

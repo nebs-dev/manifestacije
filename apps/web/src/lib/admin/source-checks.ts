@@ -32,7 +32,7 @@ export function leftUndone(result?: Pick<NonNullable<MonitoredSourceRun["result"
   if (!result) return []
   return [
     result.partial ? "Dio popisa nije pročitan; provjerite izvor." : "",
-    result.outcome === "postponed" ? (result.ai?.postponed ? "Iznos za AI čitanje danas je iskorišten; ostatak se čita u sljedećim provjerama." : "Ostatak se čita u sljedećim provjerama.") : "",
+    result.outcome === "postponed" ? (result.ai?.postponed ? "AI čitanje dijela sadržaja je odgođeno; ostatak se čita u sljedećim provjerama." : "Ostatak se čita u sljedećim provjerama.") : "",
     result.ai?.resting ? "AI čitanje ovog izvora miruje jer zadnje tri provjere nisu donijele ništa; ponovno se pokušava za najviše tjedan dana." : "",
     result.toRetry ? "Neke stranice nisu odgovorile; pokušat će se ponovno." : "",
   ].filter(Boolean)

@@ -66,9 +66,14 @@ test("@critical a long page of running text reaches the editor once, and only it
   // Bounded: a longer page must not buy an unbounded number of requests.
   expect(calls).toBeGreaterThan(0);
   expect(calls).toBeLessThanOrEqual(2);
-  const sent = (await ai.lastCall())!.text;
+  const sent = (await ai.allTexts()).join("\n");
   expect(sent).toContain(label);
-  for (const over of [1, 45, 90]) expect(sent).not.toContain(`program dana ${over}\n`);
+  // The exhibition stands under every past day too, with a date ahead of its own.
+  // It is told five times at most, each with a line or two around it, and
+  // that is all any request may carry of the 90 days gone by.
+  const past = Array.from({ length: 90 }, (_, index) => index + 1).filter((over) => sent.includes(`program dana ${over}\n`));
+  expect(past.length).toBeLessThanOrEqual(5);
+  for (const over of [45, 90]) expect(past).not.toContain(over);
 
   const cards = cardsIn(await myRows(adminApi, label));
   expect(cards.map((card) => card.title)).toEqual([`${label} trajna izložba`]);

@@ -14,7 +14,7 @@ import { filmTitle } from "./programme-schedule";
 import { MAYBE_OFF, NO_HOUR, readOwnPage, withHourFromText } from "./detail-page";
 import { asCard, blankCandidate, candidateFromQuotes, filmKey, gatherScreenings, readListing, screeningCandidate, sortOut, townIn, upcomingBlocks, withScreening, asMeant, type Discovered, type LeftOut } from "./listing-reader";
 import { PaidReading } from "./paid-reading";
-import { readSchedule } from "./programme-schedule";
+import { besideSchedule, readSchedule } from "./programme-schedule";
 import { calendarAsHtml, eventsApiAsHtml, feedAsHtml, formatOf, nextPageUrl, programmePdfs, type SourceFormat } from "./source-formats";
 import { nextCheckAfter } from "./source-pacing";
 import { readPdf } from "../ai-intake/pdf-document";
@@ -589,7 +589,7 @@ export class MonitoredSourcesService {
     if (!document && (!structured || (structured.candidates.length <= FEATURED_ONLY && textOf(html).length > LISTING_TEXT))) {
       const reading = readListing(html, source.url, textOf, this.parser);
       const known = [...candidates];
-      candidates.push(...reading.candidates.filter((candidate) => !known.some((held) => this.sameEvent(candidate, held) || this.sameEntry(candidate, held))));
+      candidates.push(...reading.candidates.filter((candidate) => !known.some((held) => this.isRepeated(candidate, held))));
       leftOut.push(...reading.leftOut);
       ({ entries } = reading); partial ||= reading.more; unresolved = reading.unresolved.length;
       const read = await this.readBlocks(reading.unresolved, source.url, paid, { telemetry: { operation: "monitored_source.listing", ids: { monitored_source_id: source.id }, contentOrigin: "automated" } });
@@ -964,10 +964,11 @@ export class MonitoredSourcesService {
     if (pdf?.readMode === "text") {
       const text = pdf.windows.join("\n");
       const screenings = readSchedule(text);
-      if (screenings.length >= 2) return { candidates: screenings.map((screening) => screeningCandidate(screening, { sourceUrl: url })), leftOut: [], unread: 0, more: false };
-      const { blocks, more } = upcomingBlocks(text.split("\n").map((line) => line.trim()).filter(Boolean));
+      const films = screenings.length >= 2 ? screenings.map((screening) => screeningCandidate(screening, { sourceUrl: url })) : [];
+      const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+      const { blocks, more } = upcomingBlocks(films.length ? besideSchedule(lines) : lines);
       const read = await this.readBlocks(blocks, url, paid, { telemetry: { operation: "monitored_source.pdf", ids: { monitored_source_id: paid.sourceId }, contentOrigin: "automated" } });
-      return { ...read, more: more || read.more };
+      return { ...read, candidates: [...films, ...read.candidates], more: more || read.more };
     }
     const programme = { text: "Program događanja" };
     const { events, unreadable, partial, resting, ai } = pdf
@@ -1461,6 +1462,7 @@ export class MonitoredSourcesService {
         if (posters === 0) { held.add(i); unread += 1; continue; }
         posters -= 1;
         const poster = await politeFetch(page.detail.imageUrl);
+        if (mayRecover(poster)) { held.add(i); failures += 1; continue; }
         if (poster.outcome === "ok" && poster.bytes && formatOf(poster) === "image") {
           reading = await paid.file(poster.bytes, imageType(poster.bytes), { title: candidate.title, text: "" }, { telemetry: { operation: "monitored_source.poster", ids: { monitored_source_id: sourceId }, contentOrigin: "automated" } });
           if (!reading.events) { wait(); continue; }

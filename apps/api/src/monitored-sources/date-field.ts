@@ -98,6 +98,8 @@ export function readDateField(raw: string, now = new Date()): DateField | null {
     const between = text.slice(first.at + first.length, last.at);
     const same = first.month === last.month && first.day === last.day && (first.year ?? last.year) === (last.year ?? first.year);
     if (!same && !/[-–—]|\bdo\b/.test(between)) return null;
+    // The day said twice, with "i" between: two performances again.
+    if (same && clock.times.length > 1 && /\b(?:i|ili|te)\b|[;+&]/.test(between) && !/[-–—]|\bdo\b/.test(between)) return null;
   }
   const endYear = last.year ?? (first.year !== undefined ? first.year + (last.month < first.month ? 1 : 0) : nearestYear(last.month, last.day, now));
   const startYear = first.year ?? (first === last ? endYear : endYear - (first.month > last.month ? 1 : 0));

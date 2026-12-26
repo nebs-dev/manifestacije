@@ -1,5 +1,6 @@
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { zagrebDateKey } from "../common/zagreb-time";
+import { coreTitleSimilarity } from "../duplicates/duplicate-matching";
 import { readDateField, readTimeField, type DateField } from "./date-field";
 
 /**
@@ -130,6 +131,9 @@ function timeElement(element: Element, page: Page, now: Date): DateField | null 
   const match = /^(20\d{2}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?)?/.exec(attribute(element, "datetime").trim());
   if (!match) return null;
   const [, date, hour, minute, second = "00", zone] = match;
+  // "25:61", "2027-02-31": the markup is wrong, and the page may still say it right.
+  const noon = new Date(`${date}T12:00:00Z`);
+  if (+(hour ?? 0) > 23 || +(minute ?? 0) > 59 || !Number.isFinite(noon.getTime()) || noon.toISOString().slice(0, 10) !== date) return readDateField(page.text(element), now);
   const instant = hour && zone ? new Date(attribute(element, "datetime")) : null;
   if (instant && !Number.isFinite(instant.getTime())) return null;
   const local = instant ? new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Zagreb", dateStyle: "short", timeStyle: "short" }).format(instant) : hour ? `${date} ${hour}:${minute}` : date;
@@ -277,8 +281,9 @@ function monthCalendar(page: Page, url: string, now: Date): { table: Element; en
       for (const title of titlesIn(page, cell, now)) {
         const block = eventBlock(page, title, cell, now);
         const entry = entryOf(page, block, title, { day: `${month}${String(days[index]).padStart(2, "0")}`, yearStated: true, posted: false }, url, now);
-        const own = held.get(entry.url || entry.title);
-        if (own) own.days.push(days[index]); else held.set(entry.url || entry.title, { entry, days: [days[index]] });
+        // Two events of one programme may share its address.
+        const key = `${entry.url}\n${entry.title.toLowerCase()}`, own = held.get(key);
+        if (own) own.days.push(days[index]); else held.set(key, { entry, days: [days[index]] });
       }
     });
     if (!held.size) continue;
@@ -346,7 +351,9 @@ export function readEntries(html: string, url: string, now = new Date()): PageRe
     for (const { entry, when } of list) {
       // An hour alone does not tell, since news is posted at one too: a recent entry is settled by its own page.
       const unsure = !ahead && !when.until && when.day >= recent && Boolean(entry.url);
-      if ((ahead || scheduled) && !unsure) entries.push({ ...entry, kind: "dated" });
+      // The day it was put on the page, whatever its neighbours say.
+      const stamped = when.posted && when.day <= today && !when.until && Boolean(entry.url);
+      if ((ahead || scheduled) && !unsure && !stamped) entries.push({ ...entry, kind: "dated" });
       else if (when.day >= recent && entry.url) entries.push({ ...entry, when, kind: "open" });
     }
   }
@@ -388,7 +395,7 @@ function once(entries: PageEntry[]): PageEntry[] {
   // The same entry once dated and once not: the date answers.
   // Once with the hour and once without: the hour answers. Two hours are two performances.
   for (const [key, entry] of held) if (entry.kind === "dated" && !entry.when?.time && [...held.keys()].some((other) => other !== key && other.startsWith(key))) held.delete(key);
-  return [...held.values()].filter((entry) => entry.kind === "dated" || ![...held.values()].some((other) => other.kind === "dated" && other.url && other.url === entry.url));
+  return [...held.values()].filter((entry) => entry.kind === "dated" || ![...held.values()].some((other) => other.kind === "dated" && other.url && other.url === entry.url && coreTitleSimilarity(other.title, entry.title, "") >= 0.5));
 }
 
 /** The page's lines outside its entries. */

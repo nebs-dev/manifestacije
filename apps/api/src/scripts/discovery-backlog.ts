@@ -35,7 +35,8 @@ export type SetAside = { by: "backlog"; reason: Reason; note: string; at: string
 /** What was written elsewhere for this card, so that exactly that is taken back: identities decided, and what the standing card took over. */
 type Done = { decided?: string[]; keys?: string[]; at?: string[]; moved?: string[] };
 export type PlanItem = { source: number; index: number; title: string; startsAt: string; reason: Reason; note: string; /** What the whole card said when the plan was made. */ said?: string; eventId?: number; /** The card that stands for a repeated one. */ into?: Standing };
-type Standing = { source: number; index: number; title: string; startsAt: string; key?: string };
+type Standing = { source: number; index: number; title: string; startsAt: string; key?: string; /** What it said, beside what it answers for: both grow as cards are handed over to it. */ said?: string };
+const ownWords = ({ _alsoKeys: _keys, _alsoAt: _at, ...card }: Card) => saidBy(card);
 const saidBy = (card: Card) => createHash("sha256").update(JSON.stringify(card)).digest("hex").slice(0, 16);
 export type Plan = {
   madeAt: string;
@@ -72,7 +73,7 @@ export function planBacklog(rows: Row[], events: DuplicateRecord[], now = new Da
   const items: PlanItem[] = [];
   const kept: { card: Card; row: Row; index: number }[] = [];
   const byKey = new Map<string, { row: Row; index: number; card: Card }>();
-  const standing = (held: { row: Row; index: number; card: Card }): Standing => ({ source: held.row.id, index: held.index, title: held.card.title ?? "", startsAt: held.card.startsAt ?? "", ...(held.card._discoveryKey ? { key: held.card._discoveryKey } : {}) });
+  const standing = (held: { row: Row; index: number; card: Card }): Standing => ({ source: held.row.id, index: held.index, title: held.card.title ?? "", startsAt: held.card.startsAt ?? "", ...(held.card._discoveryKey ? { key: held.card._discoveryKey } : {}), said: ownWords(held.card) });
   const sayTheSame = (held: object, card: Card) => !differencesFrom(asHeld(held), asHeld(card), { place: false }).length;
   let undated = 0, maybePublished = 0, differ = 0;
   for (const { row, card, index } of newest) {
@@ -160,12 +161,12 @@ async function rewrite(db: Prisma.TransactionClient, at: Standing, change: (card
 /**
  * The card that stands for a repeated one answers for it from now on: a later
  * change or decision finds it by either identity. Null when that card is no
- * longer waiting, and the repeated one then has to stay.
+ * longer waiting or says something else by now, and the repeated one then has to stay.
  */
 async function handOver(db: Prisma.TransactionClient, item: PlanItem, repeated: Card): Promise<Done | null> {
   const theirs = discoveryKeysOf(repeated), done: Done = {};
   const taken = await rewrite(db, item.into!, (card) => {
-    if (!isWaiting(card)) return null;
+    if (!isWaiting(card) || (item.into!.said && item.into!.said !== ownWords(card))) return null;
     done.keys = theirs.filter((key) => !discoveryKeysOf(card).includes(key));
     done.at = [repeated.sourceUrl].filter((url): url is string => Boolean(url) && url !== card.sourceUrl && !card._alsoAt?.includes(url!));
     return { ...card, ...(done.keys.length ? { _alsoKeys: [...(card._alsoKeys ?? []), ...done.keys] } : {}), ...(done.at.length ? { _alsoAt: [...(card._alsoAt ?? []), ...done.at] } : {}) };

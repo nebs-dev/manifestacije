@@ -7,7 +7,7 @@ import type { DateField } from "./date-field";
 import { NO_HOUR, NO_YEAR, eventDay } from "./detail-page";
 import { notAnEvent } from "./not-an-event";
 import { readEntries, type PageEntry } from "./page-entries";
-import { isCinemaProgramme, readSchedule, type Screening } from "./programme-schedule";
+import { besideSchedule, isCinemaProgramme, readSchedule, type Screening } from "./programme-schedule";
 
 /** What a candidate carries only while its listing is being read. */
 export type Discovered = ParsedEventCandidate & {
@@ -108,7 +108,7 @@ export function candidateOf(entry: PageEntry, listingUrl: string, knowledge: Kno
   const city = townIn(place.slice(1).join(", "), knowledge.towns) || townInTitle(entry.title, knowledge.towns) || townIn(entry.text.split("\n").filter((line) => line.length < 60).join("\n"), knowledge.towns);
   const dated = entry.kind === "dated" && entry.when ? termOf({ ...entry.when, time: entry.when.time ?? (entry.when.until ? undefined : hourIn(entry.text, entry.when.day)) }) : {};
   return required({
-    ...blankCandidate(entry.url || listingUrl), title: entry.title, description: prose(entry.text), imageUrl: entry.imageUrl, category: knowledge.guessCategory(entry.title) || knowledge.guessCategory(entry.text) || "ostalo", city,
+    ...blankCandidate(entry.url || listingUrl), title: entry.title, description: isCinemaProgramme(entry.title) ? entry.text : prose(entry.text), imageUrl: entry.imageUrl, category: knowledge.guessCategory(entry.title) || knowledge.guessCategory(entry.text) || "ostalo", city,
     venueName: place[0] && place[0] !== city ? place[0] : facts.venueName?.value ?? "", address: facts.address?.value ?? "", isFree: facts.isFree?.value ?? null, priceText: facts.priceText?.value ?? "", ticketUrl: facts.ticketUrl?.value ?? "",
     ...dated, ...(entry.kind === "open" ? { _open: true, ...(entry.when?.posted === false ? { _fallback: termOf(entry.when) } : {}), ...(entry.when ? { _published: entry.when.day } : {}) } : {}),
   });
@@ -143,6 +143,23 @@ const MAX_BLOCKS = 60;
 /** No title is longer than this. */
 const TITLE_CHARS = 200;
 const CHROME = /neradni dan|\d+ doga[đd]a(?:nj)?[aei]$|cookie|(?:koristi|prihva[cć]|postavk|politik|pravil|upotreb|uporab|obavijest)\p{L}*\s+(?:o\s+)?(?:web\s+)?kola[cč]i[cć]|kola[cč]i[cć]\p{L}*\s+(?:za\s+(?:anali|statis|pra[cć]enj)|stranic|web|preglednik)/iu;
+const WEEKDAY = /(nedjelj|ponedjelj|utor|srijed|[cč]etvrt|pet[ak]k|subot)\p{L}*,?\s{1,3}(\d{1,2}\.\s?(?:\d{1,2}\.|\p{L}{3,10}))/iu;
+const WEEKDAYS = ["nedjelj", "ponedjelj", "utor", "srijed", "cetvrt", "pet", "subot"];
+/** "Četvrtak, 12. veljače" is no day of a year in which the 12th is a Friday. */
+function otherWeekday(line: string, reference: Date): boolean {
+  const said = WEEKDAY.exec(line), [day] = said ? sourceDates(said[2], reference) : [];
+  return Boolean(day) && !fold(said![1]).toLowerCase().startsWith(WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCDay()]);
+}
+/** A long line in sentences put together again, each part short enough to be sent whole. */
+const inParts = (line: string): string[] => {
+  if (line.length <= PART_CHARS || line.length > LINE_CHARS) return [line];
+  const parts: string[] = [];
+  for (const sentence of line.split(/(?<=\p{L}{3}[.!?])\s+|(?<=[.!?])\s+(?=\p{Lu})/u).flatMap((some) => some.match(/[\s\S]{1,1200}(?=\s|$)|\S{1200}/g) ?? [])) {
+    if (parts.length && parts[parts.length - 1].length + sentence.length < PART_CHARS) parts[parts.length - 1] += ` ${sentence}`; else parts.push(sentence);
+  }
+  return parts;
+};
+const PART_CHARS = 1_200;
 /** A line longer than this is no announcement a reader is given. */
 const LINE_CHARS = 4_000;
 const wordsOf = (text: string) => new Set(fold(text).toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 5).map((word) => word.slice(0, 5)));
@@ -156,7 +173,7 @@ export type KnownEntry = { title: string; day?: string; until?: string };
 export function upcomingBlocks(written: string[], now = new Date(), known: KnownEntry[] = []): { blocks: string[]; more: boolean } {
   const today = zagrebDateKey(now), year = Number(today.slice(0, 4));
   // An address says nothing, and "/uploads/2026/01/" is no date. The weather changes daily, and would make an old text a new one.
-  const lines = written.filter((line) => !/^https?:\/\/\S+$/.test(line) && !(line.length < 160 && /\d\s?°/.test(line) && /°.*°|oborin/i.test(line)) && !/^\d{1,2}\.?$/.test(line));
+  const lines = written.flatMap(inParts).filter((line) => !/^https?:\/\/\S+$/.test(line) && !(line.length < 160 && /\d\s?°/.test(line) && /°.*°|oborin/i.test(line)) && !/^\d{1,2}\.?$/.test(line));
   const upcoming = (line: string) => sourceDates(line, now).some((day) => day >= today);
   const read = known.map((entry) => ({ ...entry, words: wordsOf(entry.title) })).filter(({ words }) => words.size >= 2);
   const DATE_WORDS = /(?<!\p{L})(?:sije[cč]|velja[cč]|o[zž]uj|travnj|svibnj|lipnj|srpnj|kolovoz|rujn|listopad|studen|prosin|ponedjelj|utor|srijed|[cč]etvrt|pet[ak]k|subot|nedjelj|datum|vrijeme|po[cč]et)\p{L}*/giu;
@@ -176,7 +193,9 @@ export function upcomingBlocks(written: string[], now = new Date(), known: Known
   };
   // In the first months the season's heading still names last year; "2010 – 2020" is what a retrospective covers.
   const lately = Number(today.slice(5, 7)) <= 2 ? year - 1 : year;
-  const old = (block: string) => { const years = [...block.replace(/(?<!\d)20[0-3]\d\.?\s*[-–—/]\s*20[0-3]\d(?!\d)/g, " ").matchAll(/(?<!\d)20[0-3]\d(?!\d)/g)].map(([value]) => Number(value)); const stated = explicitlyDatedDays(block); return (years.length > 0 && years.every((value) => value < lately)) || (stated.length > 0 && stated.every((day) => day < today)); };
+  // "Prethodni je održan 20. prosinca 2026. Sljedeći je 28. prosinca": a day without a year goes by the last one that has it.
+  const next = (block: string, stated: string[]) => { const last = new Date(`${[...stated].sort().pop()}T12:00:00Z`); return block.split("\n").some((line) => !explicitlyDatedDays(line).length && !otherWeekday(line, last) && sourceDates(line, last).some((day) => day >= today)); };
+  const old = (block: string) => { const years = [...block.replace(/(?<!\d)20[0-3]\d\.?\s*[-–—/]\s*20[0-3]\d(?!\d)/g, " ").matchAll(/(?<!\d)20[0-3]\d(?!\d)/g)].map(([value]) => Number(value)); const stated = explicitlyDatedDays(block); return (years.length > 0 && years.every((value) => value < lately)) || (stated.length > 0 && stated.every((day) => day < today) && !next(block, stated)); };
   const wanted = new Set<number>(), told = new Map<string, number>();
   let tooLong = false;
   lines.forEach((line, index) => {
@@ -209,7 +228,8 @@ export function readListing(html: string, url: string, textOf: (html: string) =>
   const schedule = readSchedule(text, { now });
   if (schedule.length >= 2) {
     const city = townIn(text, knowledge.towns);
-    return { candidates: schedule.map((screening) => screeningCandidate(screening, { sourceUrl: url, city })), leftOut: [], unresolved: [], more: false, entries: schedule.length };
+    const { blocks, more } = upcomingBlocks(besideSchedule(text.split("\n").map((line) => line.trim()).filter(Boolean), now), now);
+    return { candidates: schedule.map((screening) => screeningCandidate(screening, { sourceUrl: url, city })), leftOut: [], unresolved: blocks, more, entries: schedule.length };
   }
   const { entries, rest } = readEntries(html, url, now);
   const sorted = sortOut(entries.map((entry) => candidateOf(entry, url, knowledge)), now);
@@ -243,7 +263,7 @@ export function candidateFromQuotes(event: FragmentEvent, fragment: { title?: st
   // "Ulaznice na blagajni" gives no price, and says neither that it is paid nor that it is free.
   const priced = /\d\s*(?:€|eur|kn(?!\p{L})|kun)|€\s*\d/iu.test(price);
   const facts = factsIn([priced && `Ulaznica: ${price}`, !priced && price, free].filter(Boolean).join("\n"));
-  const term = day ? termOf({ day, ...(!several.length && last && last > day ? { until: last } : {}), ...(hours[0] ? { time: hours[0] } : {}), yearStated: Boolean(fragment.published) || whole.includes(day.slice(0, 4)), posted: false }) : { startsAt: "", endsAt: "", isAllDay: false, warnings: [] };
+  const term = day ? termOf({ day, ...(!several.length && last && last > day ? { until: last } : {}), ...(hours[0] ? { time: hours[0] } : {}), ...(hours.length === 2 && !several.length && isTimeRange(time) ? { endTime: hours[1] } : {}), yearStated: Boolean(fragment.published) || whole.includes(day.slice(0, 4)), posted: false }) : { startsAt: "", endsAt: "", isAllDay: false, warnings: [] };
   const occurrences = [...several.map((some) => ({ day: some, time: hours[0] })), ...showings.map((hour) => ({ day, time: hour }))].map((some) => { const { startsAt, endsAt, isAllDay } = termOf({ day: some.day, ...(some.time ? { time: some.time } : {}), yearStated: true, posted: false }); return { startsAt, endsAt: endsAt || null, isAllDay }; });
   return required({
     ...base, ...term, ...(occurrences.length ? { startsAt: occurrences[0].startsAt, occurrences } : {}), title, confidence: 0.7,

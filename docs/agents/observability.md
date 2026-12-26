@@ -372,16 +372,19 @@ columns that are not plain from their names:
   call. `ai_cached`: texts whose stored answer was used instead of a new call.
 - `usd`: cost at list price, with what is still reserved for a request that
   never reported back. The provider's invoice is the authority.
-- `by_rule`: entries read without the model. `new`: cards for an editor.
+- `by_rule`: entries read without the model. `new`: cards for an editor, as the
+  checks counted them; `queued`: the same cards as they stand in the inbox.
 - `matched`: events we already had. `duplicates`: the same event from another
   source. `irrelevant`: outside the region, permanent, or no event at all.
-- `accepted`, `rejected`: what editors decided about cards first seen in the
-  window. `usd_per_useful`: cost per new card that was not rejected.
+- `accepted`, `rejected`: what editors decided about the cards queued in the
+  window. `usd_per_useful`: cost per queued card that was not rejected.
 
-The second table counts requests to the map provider. A source check makes
-none, so they come from editors saving events.
+The second table counts the places looked up at the map provider in the window.
+A source check looks up none, so they come from editors saving events.
+`lookups_ever` counts every lookup of those places since they are known, and
+one lookup may take several requests: the provider's own console is the
+authority on requests.
 
 To check the cost against the provider's own token counts, take the same
 window from Langfuse: `obs.py parser-quality 7`, operations
 `monitored_source.*`.
-

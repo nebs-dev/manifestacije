@@ -40,7 +40,7 @@ export function sameTerms(stated: Pick<Held, "startsAt" | "endsAt" | "isAllDay" 
 const CANCELLED = /(?<!\p{L})(?:otkazan[aeio]?|otkazuj[eu]|ne odr[zž]ava(?:ju)? se|ne[cć]e se odr[zž]ati)(?!\p{L})/iu;
 const POSTPONED = /(?<!\p{L})(?:odgo[đd]en[aeio]?|odga[đd]a(?:ju)?|odgod[aeiu])(?!\p{L})/iu;
 /** "Otkazano vjenčanje" is the name of a play; "Otkazan koncert" and "OTKAZANO Kandžija" are notices. */
-const NAMED_SO = /^\s*[„"]?(?:Otkazan|otkazan)[aeio]?\s+(?!koncert|predstav|projekcij|utrk|festival|program|nastup|izvedb|radionic|turnir|do[cč]ek|sve[cč]an|doga[đd]|manifestacij|gostovanj|susret|izlo[zž]b|sajam|otvorenj|utakmic|kviz)\p{Ll}/u;
+const NAMED_SO = /^\s*[„"]?(?:Otkazan|otkazan)[aeio]?\s+(?!(?:je|su)\s|koncert|predstav|projekcij|utrk|festival|program|nastup|izvedb|radionic|turnir|do[cč]ek|sve[cč]an|doga[đd]|manifestacij|gostovanj|susret|izlo[zž]b|sajam|otvorenj|utakmic|kviz)\p{Ll}/u;
 export const isCancelled = (title?: string | null) => CANCELLED.test(title ?? "") && !NAMED_SO.test(title ?? "");
 export const isPostponed = (title?: string | null) => POSTPONED.test(title ?? "");
 
@@ -65,8 +65,8 @@ export function differencesFrom(held: Held, stated: Held, { place = true } = {})
   // "15 € (do 10. siječnja)" names one price.
   const amounts = (value?: string | null) => (value?.match(/\d+(?:[.,]\d+)?(?=\s*(?:€|eur))/gi) ?? value?.match(/\d+(?:[.,]\d+)?/g) ?? []).map((amount) => Number(amount.replace(",", ".")));
   const [asked, said] = [amounts(held.priceText), amounts(stated.priceText)];
-  // "5 €" is in "15 €" as a text, and not as a price.
-  if (asked.length && said.length ? !said.some((amount) => asked.includes(amount)) : other(held.priceText, stated.priceText)) found.push(`cijena „${stated.priceText}”`);
+  // "5 €" is in "15 €" as a text, and not as a price. Of "10 €, djeca 5 €" each has to be known.
+  if (asked.length && said.length ? !said.every((amount) => asked.includes(amount)) : other(held.priceText, stated.priceText)) found.push(`cijena „${stated.priceText}”`);
   if (typeof stated.isFree === "boolean" && typeof held.isFree === "boolean" && stated.isFree !== held.isFree) found.push(stated.isFree ? "ulaz slobodan" : "ulaz se plaća");
   return found;
 }

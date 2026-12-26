@@ -104,7 +104,7 @@ const server = createServer(async (req, res) => {
     return json(res, 200, { ok: true });
   }
   if (req.method === "GET" && url.pathname === "/__requests") {
-    return json(res, 200, { count: requests.length, last: requests.at(-1) ?? null });
+    return json(res, 200, { count: requests.length, last: requests.at(-1) ?? null, texts: requests.map(({ text }) => text) });
   }
 
   /**

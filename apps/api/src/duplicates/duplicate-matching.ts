@@ -175,7 +175,9 @@ export function matchDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   if (!shared.length && !(similarity === 1 && sameVenue && temporal.exact)) return null;
   if (!sameCity && !sameVenue && !sameSource && (similarity < 0.9 || shared.length < 2)) return null;
   const score = Math.min(1, similarity * 0.6 + (temporal.exact ? 0.2 : 0.15) + (sameVenue ? 0.15 : sameCity ? 0.05 : 0) + (sameSource ? 0.05 : 0));
-  return { score, samePlace: Boolean(sameVenue || sameAddress || sameSource), startsAt: temporal.start, endsAt: temporal.end, isAllDay: temporal.allDay,
+  // One page may announce a town's events in many halls: it settles the place only where neither names one.
+  const samePlace = Boolean(sameVenue || sameAddress || (sameSource && Boolean(venueA) === Boolean(venueB)));
+  return { score, samePlace, startsAt: temporal.start, endsAt: temporal.end, isAllDay: temporal.allDay,
     reasons: [title.reason, temporal.reason, ...(sameVenue ? ["Podudaranje mjesta"] : sameCity ? ["Isti grad"] : []), ...(sameSource ? ["Ista poveznica izvora"] : [])] };
 }
 
@@ -282,8 +284,12 @@ function likelySame(input: DuplicateInput, event: DuplicateRecord) {
   const title = { a: placeWords(input.title, town), b: placeWords(event.title, town) };
   const hall = { a: placeWords(input.venueName, town), b: placeWords(event.venue?.name || event.venueName, town) };
   const street = { a: placeWords(input.address, town), b: placeWords(event.venue?.address || event.address, town) };
-  const agree = oneHall(hall.a, hall.b) || oneHall(street.a, street.b) || inTitle(hall.b, title.a) || inTitle(hall.a, title.b)
+  const oneRoom = oneHall(hall.a, hall.b) || inTitle(hall.b, title.a) || inTitle(hall.a, title.b)
     || Boolean(input.venueName && (sameByInitials(normalizeDuplicateText(input.venueName), normalizeDuplicateText(event.venue?.name || event.venueName), cityB) || sameByInitials(normalizeDuplicateText(event.venue?.name || event.venueName), normalizeDuplicateText(input.venueName), cityB)));
+  const agree = oneRoom || oneHall(street.a, street.b);
+  // "Dvorana 1" and "Dvorana 2" of one house: the street does not settle it.
+  const rooms = (some: string[]) => some.filter(word => /^\d+$/.test(word)).join(" ");
+  const twoRooms = !oneRoom && rooms(hall.a) !== rooms(hall.b) && hall.a.length > 0 && hall.b.length > 0;
   const conflict = !agree && ((hall.a.length > 0 && hall.b.length > 0) || (street.a.length > 0 && street.b.length > 0));
 
   // A hall in front of the title says where, not what: "Club Oxygene: Kandžija".
@@ -331,7 +337,7 @@ function likelySame(input: DuplicateInput, event: DuplicateRecord) {
   const counted = (value?: string | null) => normalizeDuplicateText((value ?? "").replace(/(?<!\d)\d{1,2}\.(?=\s)/g, " ")).split(" ").filter(word => /^\d+$/.test(word) && !YEAR.test(word));
   const titleNumbers = (value: string | null | undefined, venue: string | null | undefined) => { const rest = counted(value); if (tokens(value ?? "").size > tokens(venue ?? "").size) for (const number of counted(venue)) { const at = rest.indexOf(number); if (at >= 0) rest.splice(at, 1); } return rest.join(" "); };
   const sameNumbers = titleNumbers(input.title, input.venueName) === titleNumbers(event.title, event.venue?.name || event.venueName);
-  const certain = sameNumbers && ((whole && agree && sameStart && (inTown || Boolean(!cityA))) || (telling && !conflict && sameTown(input, event) && oneTime));
+  const certain = sameNumbers && !twoRooms && ((whole && agree && sameStart && (inTown || Boolean(!cityA))) || (telling && !conflict && sameTown(input, event) && oneTime));
   const reasons = [named ? `Isto ime u naslovu: ${shared.join(", ")}` : "Isti povod u naslovu", sameStart ? "Isti ili bliski početak (do 30 minuta)" : pair.sameDay ? "Isti dan" : "Preklapanje datuma",
     ...(agree ? ["Podudaranje mjesta"] : inTown ? ["Isti grad"] : []),
     ...(pair.sameDay && !pair.open && !sameStart ? [`Sat se razlikuje: ${formatHour(pair.x.start)} i ${formatHour(pair.y.start)}`] : []),

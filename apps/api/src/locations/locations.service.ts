@@ -262,7 +262,7 @@ export class LocationsService {
         const row: Resolved | undefined = options.knownOnly ? settled.get(placeKey(place)) : await this.resolve(place, town);
         const venue = known.find((item) => same(item.name, place.venueName) && same(item.city.name, place.cityName));
         const onRecord = row?.status === LocationStatus.RESOLVED ? validPoint(row.lat, row.lng) : null;
-        const point = [onRecord, options.knownOnly && venue ? validPoint(venue.lat, venue.lng) : null].find((some) => some && !(options.knownOnly && farFromTown(some, town))) ?? null;
+        const point = [onRecord, options.knownOnly && venue && (!place.address || same(venue.address, place.address)) ? validPoint(venue.lat, venue.lng) : null].find((some) => some && !(options.knownOnly && farFromTown(some, town))) ?? null;
         const state = point || !row ? null : locationState(row, true);
         const address = row?.street ?? venue?.address;
         for (const index of indexes) {

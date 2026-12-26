@@ -19,7 +19,7 @@ export function filmTitle(raw: string): string {
   let title = raw.trim();
   for (let before = ""; before !== title;) { before = title; title = title.replace(VERSION, "").trim(); }
   // "Harry Potter - Kamen mudraca" is one name; only what reads as an English original is cut off.
-  const cut = /(?<=[\p{L}\d])-\s|\s[-–]\s(?!part|chapter|vol)(?=(?:.*\s)?(?:the|of|and|part|movie|chapter)(?:\s|$))/iu.exec(title);
+  const cut = /(?<=[\p{L}\d])-\s(?!.*[\p{L}\d]-\s)|\s[-–]\s(?!part|chapter|vol)(?=(?:.*\s)?(?:the|of|and|part|movie|chapter)(?:\s|$))/iu.exec(title);
   const own = cut && cut.index > 2 ? title.slice(0, cut.index) : title;
   return own.replace(/[\s–-]+$/, "").trim() || title;
 }
@@ -42,6 +42,11 @@ export function readSchedule(text: string, { day, now = new Date() }: { day?: st
   }
   // A running length is what makes a list of hours a cinema's programme rather than a day's agenda.
   return found.length && found.filter((item) => item.minutes).length >= found.length / 2 ? found : [];
+}
+
+/** What a page says beside its programme: its lines without the screenings, the days above them, the days it is closed and the span of it all. */
+export function besideSchedule(lines: string[], now = new Date()): string[] {
+  return lines.filter((line, index) => !LINE.test(line) && !(readDateField(line, now) && (LINE.test(lines[index + 1] ?? "") || /\bne radi\b/i.test(lines[index + 1] ?? "") || /program$/i.test(lines[index - 1] ?? ""))));
 }
 
 /** "Kino Urania – Subota, 26. prosinca 2026.", "CineStar Osijek [24.-30.12.2026.] [program]": the name of a cinema and a date, and no film. */

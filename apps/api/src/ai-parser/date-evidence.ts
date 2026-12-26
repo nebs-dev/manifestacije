@@ -198,7 +198,7 @@ export function sourceTimes(text: string): string[] {
   // Read first, so the opening hour comes before the closing one.
   // Not after ":", "." or ",": the minutes of "10:00 do 18 sati" are not an hour.
   const hourRange = new RegExp(`(?<![\\w:.,])([01]?\\d|2[0-3])\\s*${RANGE}\\s*([01]?\\d|2[0-3])\\s*(?:h|sat[ia]?)\\b`, "gi");
-  for (const match of masked.matchAll(hourRange)) times.push(`${match[1].padStart(2, "0")}:00`);
+  for (const match of masked.matchAll(hourRange)) times.push(`${match[1].padStart(2, "0")}:00`, `${match[2].padStart(2, "0")}:00`);
   // "u 17 i 20 h": two performances, and one hour word for both.
   for (const match of masked.matchAll(/(?<![\w:.,])([01]?\d|2[0-3])\s{0,3}(?:i|ili|te|\/)\s{0,3}(?:[01]?\d|2[0-3])\s{0,3}(?:h|sati|sat)\b/gi)) times.push(`${match[1].padStart(2, "0")}:00`);
   // "u 23 sata": after two, three and four the hour word ends in -a. Without "u" the small ones are how long something lasts.

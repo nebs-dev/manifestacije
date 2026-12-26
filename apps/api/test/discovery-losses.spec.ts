@@ -1,10 +1,13 @@
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { sourceTimes } from "../src/ai-parser/date-evidence";
+import { FRAGMENT_CHARS } from "../src/ai-parser/discovery-reader";
 import { probableDuplicate, type DuplicateRecord } from "../src/duplicates/duplicate-matching";
 import { factsIn } from "../src/enrichment/facts";
 import { readDateField, readTimeField } from "../src/monitored-sources/date-field";
 import { eventDay, readOwnPage } from "../src/monitored-sources/detail-page";
 import { blankCandidate, candidateFromQuotes, readListing, upcomingBlocks } from "../src/monitored-sources/listing-reader";
+import { filmTitle } from "../src/monitored-sources/programme-schedule";
+import { readEntries } from "../src/monitored-sources/page-entries";
 import { MonitoredSourcesService } from "../src/monitored-sources/monitored-sources.service";
 import { notAnEvent } from "../src/monitored-sources/not-an-event";
 import { differencesFrom, isCancelled, isPostponed } from "../src/monitored-sources/source-differences";
@@ -147,4 +150,118 @@ describe("what is free and what is an event", () => {
   it.each(["Ulaz slobodan za sve posjetitelje!", "Ulaz je slobodan za sve.", "Ulaz besplatan za sve građane.", "ULAZ SLOBODAN", "Ulaz slobodan za sve uz prethodnu prijavu."])("%s is free", (text) => expect(factsIn(text).isFree?.value).toBe(true));
   it.each(["Čestitka majci – priredba učenika", "Obavijest: maskenbal u Belišću"])("%s is held", (title) => expect(notAnEvent(title)).toBeNull());
   it("a greeting is still a greeting", () => expect(notAnEvent("Čestitka gradonačelnika povodom Božića")).toBe("čestitka"));
+});
+
+describe("a page read by rule", () => {
+  const site = "https://izvor.example/dogadanja";
+  const list = (body: string) => readListing(`<html><body><main>${body}</main></body></html>`, site, textOf, parser, now);
+  const entries = (body: string) => readEntries(`<html><body><main>${body}</main></body></html>`, site, now).entries;
+
+  it("sends all of a long line, in parts no longer than a reader is given", () => {
+    const line = `Koncert Klape Cambi 27. prosinca u 19 h. ${"Program je bogat i raznolik. ".repeat(90)}Izložba starih razglednica 28. prosinca u 18 h.`;
+    const { blocks: parts } = upcomingBlocks([line], now);
+    expect(parts.join("\n")).toContain("Cambi");
+    expect(parts.join("\n")).toContain("razglednica 28. prosinca");
+    for (const part of parts) expect(part.length).toBeLessThanOrEqual(FRAGMENT_CHARS);
+  });
+  it("keeps an announcement beside a sentence about the past, and not a report of last winter", () => {
+    expect(blocks(["Prethodni koncert održan je 20. prosinca 2026.", "Sljedeći koncert je 28. prosinca u 19 sati."])).toContain("Sljedeći");
+    expect(blocks(["Objavljeno 5. siječnja 2026.", "Koncert je 15. siječnja u 19 sati."])).toBe("");
+    // A Thursday in 2026, and no Thursday in 2027.
+    expect(blocks(["2.12.2026. 20:00", "Pozivamo vas na koncert u četvrtak, 12. veljače u 19 sati."])).toBe("");
+    expect(blocks(["Izložba je trajala od 5. siječnja do 20. prosinca 2026."])).toBe("");
+  });
+  it("finds the exhibition under a cinema's programme", () => {
+    const page = list("<p>Nedjelja, 27. prosinca 2026.</p><p>19:00 Fjord (90 min)</p><p>21:00 Debi (105 min)</p><p>U predvorju kina izložba starih filmskih plakata otvorena je do 20. siječnja 2027.</p>");
+    expect(page.candidates.map((some) => some.title)).toEqual(["Fjord", "Debi"]);
+    expect(page.unresolved.join()).toContain("plakata");
+    expect(page.unresolved.join()).not.toContain("Fjord");
+  });
+  it("asks nobody about the days a cinema is closed", () => {
+    const page = list("<p>kino urania: program</p><p>24.12.2026.-6.1.2027.</p><p>nedjelja 27.12.2026.</p><p>19:00 Fjord (90 min)</p><p>21:00 Debi (105 min)</p><p>petak 1.1.2027.</p><p>Kino ne radi</p>");
+    expect(page.candidates).toHaveLength(2);
+    expect(page.unresolved).toEqual([]);
+  });
+  it("reads the one film of a day's programme", () => {
+    const page = list('<article><h3><a href="/k">Kino Urania – Nedjelja, 27. prosinca 2026.</a></h3><time>27.12.2026.</time><p>19:00 Fjord (90 min)</p></article>');
+    expect(page.candidates.map((some) => some.title)).toEqual(["Fjord"]);
+  });
+  it("keeps two events of a calendar that share one address", () => {
+    const cell = (day: number) => `<td>${day} ${day === 4 ? '<a href="/program">Koncert Alfa</a>' : day === 5 ? '<a href="/program">Predstava Beta</a>' : ""}</td>`;
+    const table = `<h2>Siječanj 2027.</h2><table><tr>${Array.from({ length: 31 }, (_, index) => cell(index + 1)).join("")}</tr></table>`;
+    expect(entries(table).map((entry) => [entry.title, entry.when?.day])).toEqual([["Koncert Alfa", "2027-01-04"], ["Predstava Beta", "2027-01-05"]]);
+  });
+  it("does not take the day a post was written for the day of its concert", () => {
+    const item = (title: string, stamp: string, posted = "") => `<div class="item"><h3><a href="/${title.length}">${title}</a></h3><span class="date${posted}">${stamp}</span></div>`;
+    const found = entries(item("Koncert zbora Jeka najavljen", "24.12.2026.", " published") + item("Predstava Beta", "28.12.2026."));
+    expect(found.map((entry) => entry.kind)).toEqual(["open", "dated"]);
+  });
+  it("does not drop a post because another event stands at the same address", () => {
+    const found = entries('<div class="news"><h3><a href="/program">Koncert Alfa</a></h3><span class="published">25.12.2026.</span></div><section><p class="t"><a href="/program"><strong>Predstava Beta</strong></a></p><time datetime="2026-12-29T19:00">29.12.2026. 19:00</time></section>');
+    expect(found.map((entry) => entry.title)).toContain("Koncert Alfa");
+  });
+  it("believes the page where its markup states an impossible hour", () => {
+    const [entry] = entries('<article><h3><a href="/a">Koncert Alfa</a></h3><time datetime="2027-01-14T25:61">14.1.2027. 19:00</time></article>');
+    expect(entry.when).toMatchObject({ day: "2027-01-14", time: "19:00" });
+  });
+  it("cuts a film's original name at the last hyphen", () => {
+    expect(filmTitle("Jumanji- Otvoreni svijet- Jumanji: Open World")).toBe("Jumanji- Otvoreni svijet");
+    expect(filmTitle("Dina: Treći Dio- Dune: Part 3")).toBe("Dina: Treći Dio");
+  });
+});
+
+describe("an hour, twice", () => {
+  it("each with the date before it is two performances", () => {
+    expect(readDateField("27.12.2026. u 17:00 i 27.12.2026. u 20:00", now)).toBeNull();
+    expect(readDateField("27.12.2026. u 17:00 - 27.12.2026. u 20:00", now)).toMatchObject({ time: "17:00", endTime: "20:00" });
+  });
+  it("after a date with hyphens is no range", () => {
+    expect(eventDay("Predstava 2026-12-27 u 17:00 i 20:00", { now })).toMatchObject({ hourMissing: true });
+    expect(eventDay("Predstava 2026-12-27 17:00 - 20:00", { now })).toMatchObject({ startsAt: "2026-12-27T17:00:00+01:00" });
+  });
+  it("in „od 2 do 4 sata” and in a quoted span also says when it ends", () => {
+    expect(sourceTimes("od 2 do 4 sata")).toEqual(["02:00", "04:00"]);
+    const text = "Koncert 27. prosinca 2026. 19:00 – 21:00.";
+    const card = candidateFromQuotes({ title: "Koncert", date: "27. prosinca 2026.", time: "19:00 – 21:00", until: "", place: "", price: "", free: "" }, { text }, blankCandidate("https://izvor.example/"), parser, now)!;
+    expect([card.startsAt, card.endsAt]).toEqual(["2026-12-27T19:00:00+01:00", "2026-12-27T21:00:00+01:00"]);
+  });
+  it("is read from a page's own short date and hour elements", () => {
+    const page = `<html><body><h1>Koncert Alfa</h1><time>27.12.2026.</time><p>20:00</p><p>${"Glazbena večer u dvorani uz domaće izvođače i goste. ".repeat(3)}</p></body></html>`;
+    expect(readOwnPage(page, "https://izvor.example/a", textOf, { now }).detail.startsAt).toBe("2026-12-27T20:00:00+01:00");
+  });
+});
+
+describe("what must not be settled without a person", () => {
+  const start = { title: "Snježna kraljica", startsAt: "2026-12-28T18:00:00+01:00", cityName: "Osijek" };
+  const pair = (a: object, b: object) => probableDuplicate({ ...start, ...a }, { id: 1, slug: "", status: "PUBLISHED", ...start, ...b } as DuplicateRecord)?.certain === true;
+  it("two halls at one address", () => {
+    const address = "Trg slobode 1";
+    expect(pair({ venueName: "Dvorana 1", address }, { venueName: "Dvorana 2", address })).toBe(false);
+    expect(pair({ venueName: "Dvorana 1", address }, { venueName: "Dvorana 1", address })).toBe(true);
+  });
+  it("a hall named on one side only, on the one page of a town's programme", () => {
+    const of = { title: "Doček Nove godine", sourceUrl: "https://izvor.example/program" };
+    expect(pair({ ...of, venueName: "Trg slobode" }, of)).toBe(false);
+    expect(pair(of, of)).toBe(true);
+  });
+  it("a cancellation in other words", () => {
+    for (const title of ["Otkazan je koncert Klape Cambi", "Otkazane su predstave"]) expect(isCancelled(title)).toBe(true);
+    const page = "<html><body><article><h1>Koncert Klape Cambi</h1><p>Koncert Klape Cambi trebao se održati 28. prosinca 2026. u 19 h u crkvi sv. Mihaela u osječkoj Tvrđi, na Trgu Jurja Križanića.</p><p>Koncert je otkazan, novi termin još nije poznat. Hvala na razumijevanju i strpljenju svim posjetiteljima.</p></article></body></html>";
+    expect(readOwnPage(page, "https://izvor.example/a", textOf, { now }).warnings.join()).toMatch(/otkaz/i);
+  });
+  it("one changed price of two", () => {
+    const priced = (priceText: string) => ({ ...start, priceText });
+    expect(differencesFrom(priced("Odrasli 10 €, djeca 5 €"), priced("Odrasli 12 €, djeca 5 €"))).toHaveLength(1);
+    expect(differencesFrom(priced("Odrasli 10 €, djeca 5 €"), priced("10 €"))).toEqual([]);
+  });
+  it("a second hall in the page's own text", () => {
+    const service = new MonitoredSourcesService({} as never, parser, {} as never) as never as { isRepeated(a: object, b: object): boolean };
+    const at = (venueName: string) => ({ ...blankCandidate("https://izvor.example/"), ...start, city: "Osijek", venueName });
+    expect(service.isRepeated(at("Dom kulture"), at("Kino Urania"))).toBe(false);
+  });
+});
+
+describe("a tender and an exhibition of its entries", () => {
+  it.each(["Javni poziv za izbor predstavnika mladih", "Pravilnik o predstavljanju grada", "Natječaj za dodjelu stipendija"])("%s is no event", (title) => expect(notAnEvent(title)).not.toBeNull());
+  it.each(["Izložba radova s natječaja za dodjelu nagrada", "Dječja predstava: Javni poziv"])("%s is held", (title) => expect(notAnEvent(title)).toBeNull());
 });

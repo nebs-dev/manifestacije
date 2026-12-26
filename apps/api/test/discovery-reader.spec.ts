@@ -46,6 +46,14 @@ describe("what discovery asks a model", () => {
     expect(readings).toEqual([[expect.objectContaining({ title: "Koncert 1" })], null, null]);
     expect(parseReply("not json")).toBeNull();
   });
+  it("does not take a text the answer says nothing about for one without events", async () => {
+    create.mockResolvedValue(reply({ events: [event(1)], none: [] }));
+    const two = await reader.read([{ text: "Koncert 1" }, { text: "Druga najava" }]);
+    expect(two.readings).toEqual([[expect.objectContaining({ title: "Koncert 1" })], null]);
+    // Asked alone and still nothing: then there is nothing.
+    create.mockResolvedValue(reply({ events: [], none: [] }));
+    expect((await reader.read([{ text: "Druga najava" }])).readings).toEqual([[]]);
+  });
   it("keeps the finished part of one dense text, since asking again would end the same way", async () => {
     create.mockResolvedValue(reply(`{"events":[${JSON.stringify(event(1))},${JSON.stringify(event(1, { title: "Drugi" }))},{"n":1,"tit`, { stop_reason: "max_tokens" }));
     const { readings, partial } = await reader.read([{ text: "Program" }]);

@@ -47,6 +47,11 @@ describe("what in the review queue needs no editor", () => {
     const at = "2026-12-28T18:00:00Z", url = "https://izvor1.example/program";
     expect(planBacklog([row(1, [card("Klapa Cambi", at, { sourceUrl: url }), card("Izložba starih razglednica", at, { sourceUrl: url })])], [], now).items).toEqual([]);
   });
+  it("remembers what the card said that stands for a repeated one", () => {
+    const at = "2026-12-28T18:00:00Z";
+    const [item] = planBacklog([1, 2].map((id) => row(id, [card("Klapa Cambi", at, { _discoveryKey: "k" })])), [], now).items;
+    expect(item).toMatchObject({ reason: "repeated", into: { said: expect.any(String) } });
+  });
   it("lets go of an old announcement that never got a date", () => {
     expect(planBacklog([row(1, [card("Mačak u šeširu", "")], "2026-09-01T10:00:00Z")], [], now).byReason.stale).toBe(1);
   });

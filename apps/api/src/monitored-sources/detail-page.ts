@@ -1,6 +1,7 @@
 import { explicitlyDatedDays, isTimeRange, sourceDates, sourceTimes } from "../ai-parser/date-evidence";
 import type { ParsedEventCandidate } from "../ai-parser/ai-event-parser.service";
 import { parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
+import { readTimeField } from "./date-field";
 import { factsIn } from "../enrichment/facts";
 import { normalizeDuplicateText } from "../duplicates/duplicate-matching";
 
@@ -39,7 +40,7 @@ function monthsOver(text: string, today: string): boolean {
 export const NO_HOUR = "Izvor ne navodi sat početka. Provjerite vrijeme.";
 export const MAYBE_OFF = "Tekst izvora spominje otkazivanje ili odgodu. Provjerite održava li se događaj.";
 /** "Koncert je otkazan": this one is off. "Prethodna izvedba je otkazana" speaks of another. */
-const saysOff = (text: string) => text.split(/(?<=[.!?])\s+|\n/).some((sentence) => /(?<!\p{L})(?:(?:je|su|bit [cć]e)\s+(?:\p{L}+\s+)?(?:otkazan|odgo[đd]en)[aeio]?|(?:otkazan|odgo[đd]en)[aeio]?\s+(?:je|su)|(?:se\s+)?(?:otkazuj|odga[đd]a)\p{L}*(?:\s+se)?|ne[cć]e se odr[zž]ati|ne odr[zž]ava se)(?!\p{L})/iu.test(sentence) && !/prethodn|pro[sš]l|lani|zamjensk|novi termin/iu.test(sentence));
+const saysOff = (text: string) => text.split(/(?<=[.!?])\s+|\n/).some((sentence) => /(?<!\p{L})(?:(?:je|su|bit [cć]e)\s+(?:\p{L}+\s+)?(?:otkazan|odgo[đd]en)[aeio]?|(?:otkazan|odgo[đd]en)[aeio]?\s+(?:je|su)|(?:se\s+)?(?:otkazuj|odga[đd]a)\p{L}*(?:\s+se)?|ne[cć]e se odr[zž]ati|ne odr[zž]ava se)(?!\p{L})/iu.test(sentence) && !/prethodn|pro[sš]l|lani|zamjensk/iu.test(sentence));
 export const NO_YEAR = "Izvor ne navodi godinu; upisana je najbliža. Provjerite datum.";
 
 export type EventDay = { startsAt: string; endsAt: string; isAllDay: boolean; hourMissing: boolean; yearAssumed: boolean } | "over";
@@ -70,7 +71,7 @@ export function eventDay(written: string, { published, now = new Date() }: { pub
   const [day] = ahead;
   const beside = lines.filter((line) => sourceDates(line, reference).includes(day));
   // The hour beside the day, or the only one there is. Doors and sales have hours of their own.
-  const hoursIn = (some: string[]) => { const hours = [...new Set(some.filter((line) => !/vrata|blagajn|radno vrijeme|okupljanj/i.test(line)).flatMap((line) => { const times = sourceTimes(line); return times.length === 2 && isTimeRange(line) ? times.slice(0, 1) : times; }))]; return hours.length === 1 ? hours[0] : hours.length ? null : undefined; };
+  const hoursIn = (some: string[]) => { const hours = [...new Set(some.filter((line) => !/vrata|blagajn|radno vrijeme|okupljanj/i.test(line)).flatMap((line) => { const times = sourceTimes(line); return times.length === 2 && isTimeRange(line.replace(/\d{4}-\d{2}-\d{2}/g, " ")) ? times.slice(0, 1) : times; }))]; return hours.length === 1 ? hours[0] : hours.length ? null : undefined; };
   const either = beside.some((line) => /\d\s+ili\s+\d/i.test(line));
   const near = either ? null : hoursIn(beside), hour = near === undefined ? hoursIn(lines) : near;
   const startsAt = parseZagrebWallTime(day, hour ?? "00:00");
@@ -103,7 +104,7 @@ export function articleText(html: string, textOf: (html: string) => string): str
   const article = articleOf(html);
   if (article !== html) return textOf(article);
   const title = textOf(/<h1\b[^<>]*>([\s\S]{0,2000}?)<\/h1>/i.exec(html)?.[1] ?? "");
-  const paragraphs = bodiesOf(html, "p|li|h[2-4]|td|time").map(textOf).filter((line) => line.length >= 12 && line.length < 2_000);
+  const paragraphs = bodiesOf(html, "p|li|h[2-4]|td|time").map(textOf).filter((line) => line.length < 2_000 && (line.length >= 12 || explicitlyDatedDays(line).length > 0 || readTimeField(line) !== null));
   const said = [title, textOf(meta(html, "og:description") || meta(html, "description")), ...paragraphs].filter(Boolean).join("\n");
   return paragraphs.length ? said : textOf(html);
 }

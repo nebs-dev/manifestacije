@@ -36,6 +36,8 @@ export type AiUse = {
 /** Paid checks in a row that brought nothing, after which a source is read by the model once a week. */
 const PATIENCE = 3;
 const REST_MS = 7 * 86_400_000;
+/** A check that began this long before midnight may still be spending after it, so it counts for both days. */
+const OVERLAP_MS = 3_600_000;
 const LOCK = 7_402_511;
 const round = (usd: number) => Math.round(usd * 1e6) / 1e6;
 
@@ -88,7 +90,7 @@ export class AiBudget {
         const [row] = await tx.$queryRaw<{ spent: number; own: number }[]>`
           SELECT coalesce(sum(usd), 0)::float AS spent, coalesce(sum(usd) FILTER (WHERE source = ${this.sourceId}::int), 0)::float AS own FROM (
             SELECT coalesce((result->'ai'->>'costUsd')::float, 0) + coalesce((result->'ai'->>'reservedUsd')::float, 0) AS usd, (payload->>'monitoredSourceId')::int AS source
-            FROM "IngestionJob" WHERE type = 'SOURCE_CHECK' AND ("createdAt" >= ${since} OR id = ${this.jobId}::int)) AS checks`;
+            FROM "IngestionJob" WHERE type = 'SOURCE_CHECK' AND ("createdAt" >= ${new Date(since.getTime() - OVERLAP_MS)} OR id = ${this.jobId}::int)) AS checks`;
         const fits = (spent: number, limit: number) => spent + usd <= limit + 1e-9;
         if (!row || !fits(row.spent, dailyBudgetUsd()) || !fits(row.own ?? 0, checkBudgetUsd())) return false;
         this.use.reservedUsd = round(this.use.reservedUsd + usd);
