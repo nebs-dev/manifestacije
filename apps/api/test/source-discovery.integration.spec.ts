@@ -617,6 +617,23 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     expect((await cards()).map((card) => card.title).sort()).toEqual(["Radionica izrade nakita", "Radionica izrade čestitki"].sort());
   });
 
+  it("says so when the page now words an entry differently that already waits, and hides neither", async () => {
+    // Seen on compas.com.hr: the hall moved into the title, and four events stood in the queue twice without a word.
+    const at = day(9, "21:00"), hall = "gradski šator Udinska ulica", again = "već čeka pregled s istog izvora";
+    const inTent = { location: { name: hall, address: { addressLocality: TOWN } } }, bare = { location: undefined };
+    pages.set(ONE, jsonLd(event("Koncert grupe Grey Band", at, inTent)));
+    const { id } = await watch(ONE);
+    await check(id);
+    pages.set(ONE, jsonLd(event(`Koncert grupe „Grey Band”, ${hall}`, at, bare), event(`Koncert grupe „Grey Band”, ${hall} – kasni nastup`, day(9, "23:00"), bare), event("Koncert grupe Joks Band", at, bare)));
+    expect((await check(id)).result.counts).toMatchObject({ new: 3, duplicates: 0 });
+    const said = Object.fromEntries((await cards()).map((card) => [card.title, card.warnings.join(" ")]));
+    expect(said[`Koncert grupe „Grey Band”, ${hall}`]).toContain(`${again}: „Koncert grupe Grey Band”`);
+    // Another hour or another name is another event, and nothing is said.
+    expect(said[`Koncert grupe „Grey Band”, ${hall} – kasni nastup`]).not.toContain(again);
+    expect(said["Koncert grupe Joks Band"]).not.toContain(again);
+    expect((await check(id)).result.counts).toMatchObject({ new: 0, known: 3 });
+  });
+
   it("refuses to watch one page twice", async () => {
     await service.create({ name: "QA", url: ONE } as never);
     await expect(service.create({ name: "QA opet", url: ONE.replace("https://", "http://www.").replace(/\/$/, "") } as never)).rejects.toThrow("već prati");
