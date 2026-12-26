@@ -1,4 +1,5 @@
 import { AiBudget } from "../src/monitored-sources/ai-budget";
+import type { DiscoveryReader } from "../src/ai-parser/discovery-reader";
 import { flagAlreadyImported } from "../src/ai-parser/candidate-filters";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { AdminService } from "../src/admin/admin.service";
@@ -72,6 +73,11 @@ describe("embedded event extraction", () => {
 
     expect(summer?.candidates[0].startsAt).toBe("2026-07-29T18:00:00+02:00");
     expect(winter?.candidates[0].startsAt).toBe("2026-01-15T19:30:00+01:00");
+  });
+
+  it("takes a bare \"not free\" for a form nobody filled in, not for a statement that it is paid", () => {
+    const read = (over: object) => parser.extractEmbeddedEvents(flightPayload([{ name: "Emanuel", date: "2026-12-27", city: "vinkovci", ...over }]), "https://www.kuda.hr/")?.candidates[0].isFree;
+    expect([read({ is_free: false }), read({ is_free: false, price_info: "" }), read({ is_free: false, price_info: "20 €" }), read({ is_free: true })]).toEqual([null, null, false, true]);
   });
 
   it("prefers the source's own category over keyword guessing", () => {
@@ -498,32 +504,24 @@ describe("listing re-check deduplication", () => {
     return fake;
   }
 
-  /** A parser that returns a fixed listing and never calls a model. */
+  /** A page whose own markup states a fixed list of events. */
   function fakeParser(candidates: () => Record<string, unknown>[]) {
     return {
       extractEventSubLinks: () => [],
       extractAllPageLinks: () => [],
       extractEmbeddedEvents: () => null,
-      extractJsonLdEvents: () => null,
-      parseBatchWithLlm: async () => ({ sourceUrl: LISTING, sourceType: "batch", candidates: candidates() }),
-      // The listing read goes through the window selection in the real parser;
-      // here the page is a stub string, so there is exactly one window and the
-      // stats say so. These tests are about what reaches the queue, not about
-      // how the page was cut up.
-      parseListingWithLlm: async () => ({
-        result: { sourceUrl: LISTING, sourceType: "batch", candidates: candidates() },
-        stats: { windowsTotal: 1, windowsParsed: 1, charsRead: 0, charsRecovered: 0, reason: "fits", mergedDuplicates: 0 },
-      }),
-      crawlListingSubPages: async () => ({ subTexts: [], totalFound: 0, fetched: 0 }),
+      extractJsonLdEvents: () => ({ sourceUrl: LISTING, sourceType: "batch", candidates: candidates() }),
+      guessCategory: () => "ostalo", towns: [],
       textForFingerprint: (html: string) => html,
     };
   }
 
   type Outcome = { candidatesFound: number; candidatesCreated: number; candidatesSkipped: number; eventSourceId?: number };
 
-  const check = (service: MonitoredSourcesService, html: string, id = 1) => {
+  const freeBudget = { spend: (_most: number, request: (onUsage: () => void) => unknown) => request(() => undefined), use: { resting: 0, postponed: 0 } } as unknown as AiBudget;
+  const check = (service: MonitoredSourcesService, html: string, id = 1, budget = freeBudget) => {
     return (service as never as { processListingPage(s: { id: number; url: string }, h: string, b: AiBudget): Promise<Outcome> })
-      .processListingPage({ id, url: LISTING }, html, new AiBudget(0));
+      .processListingPage({ id, url: LISTING }, html, budget);
   };
 
   function build(candidates: () => Record<string, unknown>[]) {
@@ -537,20 +535,15 @@ describe("listing re-check deduplication", () => {
   }
 
   it("marks the listing read and the sub-page read as automated ingestion, so a listed operator pressing Run now captures no page text", async () => {
-    // The listing finds nothing, so the sub-pages are read too: both model
-    // calls must say their text came from automated ingestion.
+    // A block only a reader can settle on the listing, and three pages behind it.
     const telemetry: { operation?: string }[] = [];
-    const parser = fakeParser(() => []);
-    const recording = {
-      ...parser,
-      extractEventSubLinks: () => ["/a", "/b", "/c"].map((path) => new URL(path, LISTING).href),
-      parseBatchWithLlm: async (input: { telemetry: { operation?: string } }) => { telemetry.push(input.telemetry); return parser.parseBatchWithLlm(); },
-      parseListingWithLlm: async (input: { telemetry: { operation?: string } }) => { telemetry.push(input.telemetry); return parser.parseListingWithLlm(); },
-    };
-    const service = new MonitoredSourcesService(fakePrisma().prisma as never, recording as never, new DuplicatesService(null as never));
+    const reader = { read: async (fragments: unknown[], asked: { telemetry: { operation?: string } }) => { telemetry.push(asked.telemetry); return { readings: fragments.map(() => []), partial: fragments.map(() => false) }; } };
+    const year = new Date().getFullYear() + 1;
+    const page = { ...fakeParser(() => []), extractJsonLdEvents: () => null, extractEventSubLinks: () => ["/a", "/b", "/c"].map((path) => new URL(path, LISTING).href) };
+    const service = new MonitoredSourcesService(fakePrisma().prisma as never, page as never, new DuplicatesService(null as never), undefined, undefined, reader as unknown as DiscoveryReader);
 
-    (politeFetch as jest.Mock).mockResolvedValue({ outcome: "ok", httpStatus: 200, body: "<p>Koncert 20.12. u 19h</p>", etag: null, lastModified: null, finalUrl: LISTING });
-    await check(service, "<html>program</html>");
+    (politeFetch as jest.Mock).mockResolvedValue({ outcome: "ok", httpStatus: 200, body: `Koncerti su 20. siječnja ${year}. i 21. veljače ${year}. u dvorani`, etag: null, lastModified: null, finalUrl: LISTING });
+    await check(service, `Najava za 20. siječnja ${year}. godine, dvorana doma kulture`);
 
     expect(telemetry.map((call) => call.operation)).toEqual(["monitored_source.listing", "monitored_source.subpages"]);
     for (const call of telemetry) expect(call).toMatchObject({ contentOrigin: "automated" });

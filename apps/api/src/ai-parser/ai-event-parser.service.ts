@@ -17,16 +17,10 @@ import type { DocumentBlockParam, ImageBlockParam, TextBlockParam } from "@anthr
 
 const UNREADABLE_AI_OUTPUT = "AI nije vratio čitljiv rezultat. Pokušajte ponovno ili unesite događaj ručno.";
 
-/** What one listing read cost and recovered, for the run log. */
-/**
- * Who pays for reading a window, and whether now: the caller answers from what
- * it has stored, or lets the model be asked, or puts the window off (null).
- */
-export type WindowReader = (text: string, ask: () => Promise<ParsedEventCandidate[]>) => Promise<ParsedEventCandidate[] | null>;
-
 /** On every candidate of a reply that was cut short: what is missing cannot be seen from any one of them. */
 export const CUT_OFF_REPLY = "AI odgovor je prekinut prije kraja (predug izvor); neki događaji ili polja možda nedostaju. Provjerite izvor.";
 
+/** What one listing read cost and recovered. */
 export type ListingParseStats = {
   windowsTotal: number;
   windowsParsed: number;
@@ -106,7 +100,7 @@ export type ParsedSourceResult = {
     _aiEnrich?: { traceId: string; observationId?: string; model: string; contentCaptured?: boolean; contentTraceId?: string; candidateIndex?: number };
     _existingEventId?: number;
     /** Why it looks like that event, in the words shown to the editor. */
-    _existingMatch?: { kind: import("../duplicates/duplicate-matching").DuplicateKind; score: number; sameName?: boolean; reasons: string[] };
+    _existingMatch?: { kind: import("../duplicates/duplicate-matching").DuplicateKind; score: number; certain?: boolean; reasons: string[] };
     /** The event it was used to complete, instead of creating another one. */
     _enriched?: boolean;
     _discoveryKey?: string;
@@ -114,6 +108,8 @@ export type ParsedSourceResult = {
     _alsoAt?: string[];
     /** Fields taken from the source's own settings, not from the page. */
     _fromSource?: string[];
+    /** Identities under which other sources announce it (see `_discoveryKey`). */
+    _alsoKeys?: string[];
     /**
      * The content hash taken at extraction time, alongside `_discoveryKey`.
      * Both are stamped before enrichment so that the network-dependent stages
@@ -217,6 +213,9 @@ export class AiEventParserService {
     "nocni-zivot":         ["party", "klub", "noćni život", "night"],
     "ostalo":              [],
   };
+
+  /** The towns the rule readers recognise by name. */
+  get towns(): readonly string[] { return this.KNOWN_CITIES; }
 
   // ── Public API ────────────────────────────────────────────────────────────────
 
@@ -356,8 +355,11 @@ export class AiEventParserService {
 
   private jsonLdEventToCandidate(raw: Record<string, unknown>, sourceUrl: string): ParsedEventCandidate | null {
     const str = (v: unknown): string => (typeof v === "string" ? this.htmlToText(v).trim() : "");
-    const title = str(raw.name);
-    if (!title) return null;
+    const name = str(raw.name);
+    if (!name) return null;
+    // schema.org says it beside the title, an editor has to see it in the title.
+    const status = /Event(Cancelled|Postponed)$/.exec(str(raw.eventStatus))?.[1];
+    const title = status && !/otkazan|odgo[đd]en/i.test(name) ? `${status === "Cancelled" ? "OTKAZANO" : "ODGOĐENO"}: ${name}` : name;
 
     const startsAt = this.normalizeJsonLdDateTime(str(raw.startDate));
     const statedEnd = this.normalizeJsonLdDateTime(str(raw.endDate));
@@ -549,6 +551,7 @@ export class AiEventParserService {
     const description = this.normalizeDescription(str(raw.description));
     const city = str(raw.city);
     const isFreeRaw = raw.is_free ?? raw.isFree;
+    const priceText = str(raw.price_info) || str(raw.priceText);
 
     const missingFields: string[] = [];
     if (!title) missingFields.push("title");
@@ -572,8 +575,9 @@ export class AiEventParserService {
       category: this.mapSourceCategory(str(raw.category))
         || this.guessCategory(`${title} ${description}`)
         || "ostalo",
-      isFree: typeof isFreeRaw === "boolean" ? isFreeRaw : null,
-      priceText: str(raw.price_info) || str(raw.priceText),
+      // "Not free" without a price is what an untouched form stores.
+      isFree: isFreeRaw === true ? true : isFreeRaw === false && priceText ? false : null,
+      priceText,
       ticketUrl: str(raw.ticket_url) || str(raw.ticketUrl),
       sourceUrl: str(raw.original_url) || str(raw.source_url) || sourceUrl,
       organizerName: "",
@@ -1139,7 +1143,6 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     maxWindows?: number;
     now?: Date;
     telemetry?: AiTelemetry;
-    read?: WindowReader;
   }): Promise<{ result: ParsedSourceResult; stats: ListingParseStats }> {
     const text = this.textForFingerprint(input.rawHtml);
     const selection = selectListingWindows({
@@ -1149,18 +1152,13 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
     });
 
     const groups: ParsedEventCandidate[][] = [];
-    const read = input.read ?? ((_text, ask) => ask());
-    const taken: typeof selection.windows = [];
     for (const window of selection.windows) {
-      const candidates = await read(window.text, async () => (await this.parseBatchWithLlm({
+      groups.push((await this.parseBatchWithLlm({
         preparedText: window.text,
         rawHtml: input.rawHtml,
         sourceUrl: input.sourceUrl,
         telemetry: input.telemetry,
       })).candidates);
-      if (!candidates) continue;
-      taken.push(window);
-      groups.push(candidates);
     }
 
     const { candidates, merged } = this.mergeWindowCandidates(groups, input.sourceUrl);
@@ -1172,9 +1170,9 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       },
       stats: {
         windowsTotal: selection.total,
-        windowsParsed: taken.length,
+        windowsParsed: selection.windows.length,
         beyond: selection.beyond,
-        charsRead: taken.reduce((sum, w) => sum + w.text.length, 0),
+        charsRead: selection.windows.reduce((sum, w) => sum + w.text.length, 0),
         charsRecovered: selection.recovered,
         reason: selection.reason,
         mergedDuplicates: merged,
@@ -1202,15 +1200,13 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
    * bounds the number of windows and refuses what does not fit; nothing here
    * shortens the text.
    */
-  async parseTextWindowsWithLlm(input: { windows: string[]; supplementText?: string; contextHint?: string; telemetry?: AiTelemetry; read?: WindowReader }): Promise<ParsedSourceResult> {
-    if (input.windows.length === 1 && !input.read) {
+  async parseTextWindowsWithLlm(input: { windows: string[]; supplementText?: string; contextHint?: string; telemetry?: AiTelemetry }): Promise<ParsedSourceResult> {
+    if (input.windows.length === 1) {
       return this.parseBatchWithLlm({ preparedText: input.windows[0], supplementText: input.supplementText, contextHint: input.contextHint, telemetry: input.telemetry });
     }
     const groups: ParsedEventCandidate[][] = [];
-    const read = input.read ?? ((_text, ask) => ask());
     for (const window of input.windows) {
-      const candidates = await read(window, async () => (await this.parseBatchWithLlm({ preparedText: window, supplementText: input.supplementText, contextHint: input.contextHint, telemetry: input.telemetry })).candidates);
-      if (candidates) groups.push(candidates);
+      groups.push((await this.parseBatchWithLlm({ preparedText: window, supplementText: input.supplementText, contextHint: input.contextHint, telemetry: input.telemetry })).candidates);
     }
     const { candidates } = this.mergeWindowCandidates(groups, "");
     return { sourceUrl: "", sourceType: candidates.length > 1 ? "batch" : "single", candidates };

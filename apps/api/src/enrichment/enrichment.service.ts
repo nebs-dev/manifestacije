@@ -9,6 +9,7 @@ import { plainText } from "../common/rich-text";
 import { slugify } from "../common/slug";
 import { safeHttpUrlOrUndefined } from "../common/safe-url";
 import { formatZagrebIso, parseZagrebWallTime, zagrebDateKey } from "../common/zagreb-time";
+import { discoveryKeysOf } from "../monitored-sources/discovery-identity";
 import { coreTitleSimilarity, probableDuplicate } from "../duplicates/duplicate-matching";
 import { freeSlug } from "../events/event-slugs";
 import type { EventUpsertDto } from "../events/event.dto";
@@ -248,7 +249,7 @@ export class EnrichmentService {
       const candidates = parsed.candidates.map((row, index) => (index === candidateIndex ? { ...row, _status: "created" as const, _eventId: eventId, _enriched: true } : row));
       const done = candidates.every((row) => row._status === "created" || row._status === "ignored");
       await tx.eventSource.update({ where: { id: sourceId }, data: { parsedJson: { ...parsed, candidates } as object, status: done ? "LINKED" : "PARSED" } });
-      if (target._discoveryKey) await tx.discoveredEvent.updateMany({ where: { identityKey: target._discoveryKey }, data: { importedEventId: eventId } });
+      await tx.discoveredEvent.updateMany({ where: { identityKey: { in: discoveryKeysOf(target) } }, data: { importedEventId: eventId } });
     });
     return { eventId, filled };
   }

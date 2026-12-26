@@ -4,25 +4,29 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { Cron, CronExpression } from "@nestjs/schedule";
 import { DiscoveredEvent, DiscoveredItemStatus, EventSourceType, EventStatus, MonitoredSource, MonitoredSourceCheckStatus, MonitoredSourceType, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { AiEventParserService, CUT_OFF_REPLY, ListingParseStats, ParsedEventCandidate, ParsedSourceResult, WindowReader } from "../ai-parser/ai-event-parser.service";
+import { AiEventParserService, ParsedEventCandidate, ParsedSourceResult } from "../ai-parser/ai-event-parser.service";
+import { DiscoveryReader, type AiCall, type Fragment, type FragmentEvent } from "../ai-parser/discovery-reader";
 import { DuplicatesService } from "../duplicates/duplicates.service";
 import { settleCandidates, flagAlreadyImported } from "../ai-parser/candidate-filters";
 import { imageIsReachable, mayRecover, politeFetch } from "./source-fetch";
-import { AiBudget } from "./ai-budget";
-import { detailFacts } from "./detail-page";
+import { AiBudget, type AiUse } from "./ai-budget";
+import { filmTitle } from "./programme-schedule";
+import { MAYBE_OFF, NO_HOUR, readOwnPage, withHourFromText } from "./detail-page";
+import { asCard, blankCandidate, candidateFromQuotes, filmKey, gatherScreenings, readListing, screeningCandidate, sortOut, townIn, upcomingBlocks, withScreening, asMeant, type Discovered, type LeftOut } from "./listing-reader";
+import { PaidReading } from "./paid-reading";
+import { besideSchedule, readSchedule } from "./programme-schedule";
 import { calendarAsHtml, eventsApiAsHtml, feedAsHtml, formatOf, nextPageUrl, programmePdfs, type SourceFormat } from "./source-formats";
 import { nextCheckAfter } from "./source-pacing";
 import { readPdf } from "../ai-intake/pdf-document";
 import { normalizeDuplicateText, probableDuplicate, type DuplicateRecord } from "../duplicates/duplicate-matching";
 import { EnrichmentService, offeredBy } from "../enrichment/enrichment.service";
-import { zagrebLocalToUtc } from "../common/weekend";
 import { scheduleKind } from "../schedule/schedule-rules";
 import { LocationsService } from "../locations/locations.service";
 import { zagrebDateKey } from "../common/zagreb-time";
 import { normalizeUrl } from "./url-normalize";
-import { decideDiscovery, discoveryScope, discoveryTitleKey, isUndatedKey, stampCandidates, stampDated } from "./discovery-identity";
-import { differencesFrom, isCancelled, sameTerms, type Held } from "./source-differences";
-import { contentFingerprint, structuredPayloads } from "./content-fingerprint";
+import { decideDiscovery, discoveryScope, discoveryKeysOf, discoveryTitleKey, isUndatedKey, readAnotherWay, stampCandidates, stampDated, READING } from "./discovery-identity";
+import { differencesFrom, isCancelled, isPostponed, sameTerms, type Held } from "./source-differences";
+import { contentFingerprint } from "./content-fingerprint";
 
 /** Two names for the same place, allowing for casing and diacritics. */
 const squashedEqual = (a: string | null | undefined, b: string | null | undefined) =>
@@ -75,14 +79,12 @@ const MAX_ENRICH_FETCHES = 20;
 const MAX_AJAX_PAGES = 5;
 /** Further pages of an ordinary listing; a list of news goes back for years. */
 const MAX_LISTING_PAGES = 3;
-/** Windows of one listing the model may read. What is left over is reported, never silently dropped. */
-const MAX_LISTING_WINDOWS = 24;
 const MAX_PROGRAMME_PDFS = 3;
 const MAX_POSTERS = 3;
+/** Entries a check names among those it took for no event. */
+const MAX_LEFT_OUT = 40;
 /** A check the AI budget had no room for tries again after this long. */
 const POSTPONED_MINUTES = 6 * 60;
-/** From this score on, a match is the same event and needs no second card. */
-const CERTAIN_MATCH = 0.8;
 /** A page with this much text and this few marked-up events lists more than it marks up. */
 const FEATURED_ONLY = 3;
 const LISTING_TEXT = 1500;
@@ -103,31 +105,41 @@ const STOPWORDS = new Set([
 const READ_AGAIN_MS = FULL_PARSE_AFTER_DAYS * 86_400_000;
 /** An undated event that was turned down says nothing about one announced this much later. */
 const UNDATED_MEMORY_MS = 30 * 86_400_000;
-/** Event pages one check reads when the listing itself says nothing, and how much of each. */
+/** Event pages one check reads when the listing itself says nothing. */
 const MAX_SUBPAGES = 10;
-const SUBPAGE_CHARS = 8_000;
-/** "Danas u 20 h" means another day tomorrow, so such a text is read anew each day. */
-const RELATIVE_DAY = /(?<!\p{L})(?:danas|sutra|večeras|sinoć|jučer)(?!\p{L})/iu;
+/** Texts of one listing that are new to the model, per check; the rest waits for the next one. */
+const MAX_NEW_BLOCKS = 12;
+const OVER = "svi navedeni datumi su prošli";
+const NO_DATE = "Izvor ne objavljuje datum. Provjerite kod organizatora.";
+const FROM_FILE = "Pročitano s plakata ili skeniranog programa. Usporedite s izvorom.";
 
-type Candidate = ParsedSourceResult["candidates"][number];
-const withoutCancelled = (title: string) => title.replace(/^\s*otkazan[aeio]?\s*[:!–-]*\s*|\s*[(–-]*\s*otkazan[aeio]?\s*[)!]*\s*$/giu, "") || title;
+type Candidate = ParsedSourceResult["candidates"][number] & Partial<Discovered>;
+/** What an event's own page said, as it is remembered for a week. */
+type Detail = ParsedEventCandidate & Pick<Candidate, "_ai"> & { _readAt?: string; _over?: boolean; _notEvent?: boolean; _hourMissing?: boolean };
+const withoutCancelled = (title: string) => (isCancelled(title) || isPostponed(title) ? title : "").replace(/^\s*(?:(?:otkazan|odgo[đd]en)[aeio]?|odgoda|otkazuje se|odga[đd]a se|ne odr[zž]ava se)(?!\p{L})\s*[:!–-]*\s*|\s*[(–-]*\s*(?:(?:je\s+|se\s+)?(?:otkazan|odgo[đd]en)[aeio]?|se\s+(?:otkazuje|odga[đd]a)|ne odr[zž]ava se)\s*[)!.]*\s*$/giu, "") || title;
+/** The card, still undecided, that stands for one identity. */
+const cardIndex = (parsed: ParsedSourceResult | null | undefined, key: string) => parsed?.candidates?.findIndex((held) => discoveryKeysOf(held).includes(key) && (held._status ?? "pending") === "pending") ?? -1;
 /** Both name the hall, and it is the same one. */
 const samePlaceStated = (a: ParsedEventCandidate, b: ParsedEventCandidate) => Boolean(a.venueName?.trim()) && normalizeDuplicateText(a.venueName) === normalizeDuplicateText(b.venueName);
 const heldAs = (candidate: Candidate): Held => ({ ...candidate, cityName: candidate.city });
 /** What one candidate lacks and another, about the same event, has. */
-function filledFrom(held: Candidate & { _alsoAt?: string[] }, candidate: ParsedEventCandidate) {
+function filledFrom(held: Candidate & { _alsoAt?: string[] }, candidate: Candidate) {
   const fields = ["description", "imageUrl", "venueName", "address", "ticketUrl", "priceText", "organizerName", "endsAt"] as const;
   const added = Object.fromEntries(fields.filter((field) => !held[field]?.trim() && candidate[field]?.trim()).map((field) => [field, candidate[field]]));
   // A price says nothing about an event held as free, and the other way round.
   if (held.isFree === true) delete added.priceText;
   const isFree = held.isFree ?? (held.priceText?.trim() && candidate.isFree ? null : candidate.isFree);
-  return { ...held, ...added, isFree, _alsoAt: [...new Set([...(held._alsoAt ?? []), candidate.sourceUrl].filter((url) => url && url !== held.sourceUrl))].slice(0, 10) };
+  // What the other entry says differently is not filled in, and not kept quiet either.
+  const differences = differencesFrom(heldAs(held), heldAs(candidate), { place: false });
+  const warnings = differences.length ? [...held.warnings, `Druga najava istog događaja navodi drukčije: ${differences.join("; ")}.`] : held.warnings;
+  const _alsoKeys = [...new Set([...(held._alsoKeys ?? []), ...discoveryKeysOf(candidate)])].filter((key) => key !== held._discoveryKey);
+  return { ...held, ...added, isFree, warnings, _alsoKeys, _alsoAt: [...new Set([...(held._alsoAt ?? []), candidate.sourceUrl].filter((url) => url && url !== held.sourceUrl))].slice(0, 10) };
 }
 
 const addUp = (a: Record<string, number>, b: Record<string, number>) => Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((key) => [key, (a[key] ?? 0) + (b[key] ?? 0)]));
 /** A candidate in the shape the duplicate matcher compares against. */
 const asRecord = (candidate: ParsedEventCandidate): DuplicateRecord => ({ ...candidate, id: 0, slug: "", status: "PUBLISHED", city: undefined, cityName: candidate.city });
-const isCertain = (match?: { kind: string; score: number; sameName?: boolean } | null) => match?.kind === "same" && match.score >= CERTAIN_MATCH && match.sameName === true;
+const isCertain = (match?: { certain?: boolean } | null) => match?.certain === true;
 const sha256Bytes = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const imageType = (bytes: Buffer) => (bytes[0] === 0x89 ? "image/png" : bytes.subarray(8, 12).toString("latin1") === "WEBP" ? "image/webp" : bytes.subarray(0, 3).toString("latin1") === "GIF" ? "image/gif" : "image/jpeg");
 
@@ -145,20 +157,21 @@ export class MonitoredSourcesService {
     private readonly duplicates: DuplicatesService,
     @Optional() private readonly locations?: LocationsService,
     @Optional() private readonly enrichment?: EnrichmentService,
+    @Optional() private readonly reader?: DiscoveryReader,
   ) {}
 
   /** Every source with what it brought over the last 30 days and what it cost. */
   async list() {
     const [sources, checks, decisions] = await Promise.all([
       this.prisma.monitoredSource.findMany({ include: { organizer: true }, orderBy: { nextCheckAt: "asc" } }),
-      this.prisma.$queryRaw<{ id: number; checks: number; failed: number; found: number; matched: number; duplicates: number; costUsd: number; postponed: number; last: { outcome?: string; partial?: boolean; toRetry?: number } | null }[]>`
+      this.prisma.$queryRaw<{ id: number; checks: number; failed: number; found: number; matched: number; duplicates: number; costUsd: number; postponed: number; last: { outcome?: string; partial?: boolean; toRetry?: number; ai?: Partial<AiUse> } | null }[]>`
         SELECT (payload->>'monitoredSourceId')::int AS id, count(*)::int AS checks, (count(*) FILTER (WHERE status = 'FAILED'))::int AS failed,
           coalesce(sum((result->'counts'->>'new')::int), 0)::int AS found,
           coalesce(sum(coalesce((result->'counts'->>'existing')::int, 0) + coalesce((result->'counts'->>'updated')::int, 0)), 0)::int AS matched,
           coalesce(sum((result->'counts'->>'duplicates')::int), 0)::int AS duplicates,
-          coalesce(sum((result->'ai'->>'costUsd')::float), 0)::float AS "costUsd",
+          coalesce(sum(coalesce((result->'ai'->>'costUsd')::float, 0) + coalesce((result->'ai'->>'reservedUsd')::float, 0)), 0)::float AS "costUsd",
           coalesce(sum((result->'ai'->>'postponed')::int), 0)::int AS postponed,
-          (array_agg(jsonb_build_object('outcome', result->'outcome', 'partial', result->'partial', 'toRetry', result->'toRetry') ORDER BY id DESC))[1] AS last
+          (array_agg(jsonb_build_object('outcome', result->'outcome', 'partial', result->'partial', 'toRetry', result->'toRetry', 'ai', result->'ai') ORDER BY id DESC))[1] AS last
         FROM "IngestionJob" WHERE type = 'SOURCE_CHECK' AND "createdAt" >= now() - make_interval(days => ${STATS_DAYS}::int) GROUP BY 1`,
       this.prisma.$queryRaw<{ id: number; accepted: number; rejected: number; waiting: number }[]>`
         SELECT "monitoredSourceId" AS id, (count(*) FILTER (WHERE "importedEventId" IS NOT NULL))::int AS accepted,
@@ -322,7 +335,7 @@ export class MonitoredSourcesService {
       data: { type: "SOURCE_CHECK", status: "RUNNING", payload: { monitoredSourceId: source.id, sourceType: source.sourceType, url: source.url } },
     });
     const started = Date.now();
-    const budget = new AiBudget(await this.spentToday().catch(() => null));
+    const budget = new AiBudget(this.prisma, job.id, source.id);
     // One PostHog event per check, whatever its outcome: counts and IDs only.
     let summary: Record<string, unknown> = { outcome: "failed" };
 
@@ -377,7 +390,8 @@ export class MonitoredSourcesService {
       // What was put off is read soon, and what a site could not answer at the
       // next ordinary visit. Either way the page is not marked as read.
       const read = budget.use.postponed === 0 && outcome.unread === 0;
-      const complete = read && !page.failed && outcome.toRetry === 0;
+      // While the model rests, the page stays unread for it, and is taken up when the rest is over.
+      const complete = read && !page.failed && outcome.toRetry === 0 && budget.use.resting === 0;
       // "Not modified" speaks for the first page alone, so it is asked only where that page is everything.
       const alone = page.pages === 1 && !page.composed && outcome.attachments === 0;
       await this.recordSuccess(source.id, {
@@ -419,15 +433,6 @@ export class MonitoredSourcesService {
       });
       await this.prisma.monitoredSource.update({ where: { id: source.id }, data: { checkingSince: null } });
     }
-  }
-
-  /** What today's checks have spent on the model so far, by their own account. */
-  private async spentToday(): Promise<number> {
-    const [year, month, day] = zagrebDateKey().split("-").map(Number);
-    const [row] = await this.prisma.$queryRaw<{ spent: number }[]>`
-      SELECT coalesce(sum((result->'ai'->>'costUsd')::float), 0)::float AS spent FROM "IngestionJob"
-      WHERE type = 'SOURCE_CHECK' AND "createdAt" >= ${zagrebLocalToUtc(year, month, day)}`;
-    return row?.spent ?? 0;
   }
 
   /** The whole listing as one document, whatever form and however many pages it comes in: `more` when it goes on past what was read, `failed` when a further page did not answer, `composed` when it was put together from other requests. */
@@ -564,40 +569,42 @@ export class MonitoredSourcesService {
       if (upserted.status === DiscoveredItemStatus.NEW && upserted.createdAt.getTime() === upserted.updatedAt.getTime()) newCount++;
     }
 
-    // Try the page's own content first — many listing/calendar pages (e.g. a
-    // tourist board's "kalendar manifestacija") already list full event
-    // details inline as plain text rather than linking out to separate
-    // per-event pages. Crawling sub-links is only worth the extra fetches
-    // and a second LLM call when the page itself turns out to be a thin
-    // directory of teasers with nothing real on it.
-    // JS-rendered sites embed their full event data as JSON in the page and
-    // render nothing scrapeable, and schema.org markup states the same facts
-    // structurally — either beats anything an LLM can recover from the
-    // rendered shell, and costs no LLM call.
-    // The page's own structured data costs no model call and states the facts
-    // the model would otherwise have to re-derive, so it still goes first. Only
-    // when neither is present does the text get read, and then by window: a
-    // long listing does not fit in one call, and a blind prefix of it read the
-    // wrong third of a month calendar (see `listing-windows.ts`).
-    let listing: ListingParseStats | null = null;
-    const windows = this.windowReader(source.id, source.url, budget);
-    const nothing: ParsedSourceResult = { sourceUrl: source.url, sourceType: "batch", candidates: [] };
-    let parsed = document ? await this.readDocument(source.id, source.url, document.bytes, document.format, budget)
-      : this.parser.extractEmbeddedEvents(html, source.url) ?? this.parser.extractJsonLdEvents(html, source.url);
-    // Some pages mark up only the event they feature and list the rest as text.
-    const featured = parsed && parsed.candidates.length <= FEATURED_ONLY && this.parser.textForFingerprint(html).length > LISTING_TEXT ? parsed : null;
-    if ((!parsed || featured) && this.parser.textForFingerprint(html).length > 0) {
-      const read = await this.parser.parseListingWithLlm({ rawHtml: html, sourceUrl: source.url, maxWindows: MAX_LISTING_WINDOWS, read: windows, telemetry: { operation: "monitored_source.listing", ids: { monitored_source_id: source.id }, contentOrigin: "automated", onUsage: budget.onUsage } });
-      parsed = featured ? { ...read.result, candidates: [...featured.candidates, ...read.result.candidates.filter((candidate) => !featured.candidates.some((held) => this.sameEvent(candidate, held)))] } : read.result;
-      listing = read.stats;
-    }
-    parsed ??= nothing;
+    // What a page states in a form made for reading goes first: event data
+    // embedded in it, schema.org markup, and then its own lists, tables and
+    // timetables. Only blocks that name a day still to come, and that no such
+    // form explains, are put to the model.
+    const paid = new PaidReading(this.prisma, this.reader, budget, source.id, source.url);
+    const textOf = (some: string) => this.parser.textForFingerprint(some);
+    const structured = document ? null : this.parser.extractEmbeddedEvents(html, source.url) ?? this.parser.extractJsonLdEvents(html, source.url);
+    const leftOut: LeftOut[] = [];
+    let candidates: Candidate[] = [];
+    let entries = 0, unresolved = 0;
     // `failures` could not be read, `toRetry` of them only for now; `unread` waits its turn.
-    let failures = 0, toRetry = 0, unread = 0, shortened = false;
-    if (!document && parsed.candidates.length === 0 && links.length >= 3 && budget.use.postponed === 0) {
-      const pages = await this.readSubPages(source, links, budget);
-      parsed = { ...nothing, candidates: pages.candidates };
-      failures += pages.failures; toRetry += pages.toRetry; unread += pages.unread; shortened = pages.shortened;
+    let failures = 0, toRetry = 0, unread = 0, partial = false;
+    if (structured) {
+      const sorted = sortOut(structured.candidates.map(asMeant));
+      candidates = sorted.candidates; leftOut.push(...sorted.leftOut);
+    }
+    // Some pages mark up only the event they feature and list the rest as text.
+    if (!document && (!structured || (structured.candidates.length <= FEATURED_ONLY && textOf(html).length > LISTING_TEXT))) {
+      const reading = readListing(html, source.url, textOf, this.parser);
+      const known = [...candidates];
+      candidates.push(...reading.candidates.filter((candidate) => !known.some((held) => this.isRepeated(candidate, held))));
+      leftOut.push(...reading.leftOut);
+      ({ entries } = reading); partial ||= reading.more; unresolved = reading.unresolved.length;
+      const read = await this.readBlocks(reading.unresolved, source.url, paid, { telemetry: { operation: "monitored_source.listing", ids: { monitored_source_id: source.id }, contentOrigin: "automated" } });
+      const listed = [...candidates];
+      candidates.push(...read.candidates.filter((candidate) => !listed.some((held) => this.isRepeated(candidate, held))).map((candidate) => this.maybeRepeated(candidate, listed)));
+      leftOut.push(...read.leftOut); unread += read.unread; partial ||= read.more;
+    }
+    if (document) {
+      const read = await this.readDocument(source.url, document.bytes, document.format, paid);
+      candidates = read.candidates; leftOut.push(...read.leftOut); unread += read.unread; partial ||= read.more;
+    }
+    if (!document && !candidates.length && !leftOut.length && links.length >= 3) {
+      const pages = await this.readSubPages(source, links, paid);
+      candidates = pages.candidates; leftOut.push(...pages.leftOut);
+      failures += pages.failures; toRetry += pages.toRetry; unread += pages.unread; partial ||= pages.partial;
     }
     const programmes = document ? [] : programmePdfs(html, source.url, Number(zagrebDateKey().slice(0, 4)));
     const reading = await this.leastRecentlyRead(source.id, programmes);
@@ -606,14 +613,16 @@ export class MonitoredSourcesService {
       const file = await politeFetch(url);
       if (file.outcome !== "ok" || formatOf(file) !== "pdf") { failures += 1; if (mayRecover(file)) toRetry += 1; continue; }
       try {
-        const programme = await this.readDocument(source.id, url, file.bytes!, "pdf", budget);
-        parsed = { ...parsed, sourceType: "batch", candidates: [...parsed.candidates, ...programme.candidates] };
+        const programme = await this.readDocument(url, file.bytes!, "pdf", paid);
+        candidates.push(...programme.candidates); leftOut.push(...programme.leftOut); unread += programme.unread; partial ||= programme.more;
+        // The mark `leastRecentlyRead` goes by.
+        if (!programme.unread) await this.keep(source.id, normalizeUrl(url, url) ?? url, url, {}, sha256Bytes(file.bytes!));
       } catch (error) {
         if (!isExpectedError(error)) throw error;
         failures += 1;
       }
     }
-    const partial = shortened || (listing?.beyond ?? 0) > 0 || parsed.candidates.some((candidate) => candidate.warnings?.includes(CUT_OFF_REPLY));
+    let parsed: ParsedSourceResult = { sourceUrl: source.url, sourceType: "batch", candidates };
 
     // Identity and change-detection are stamped HERE, on the extraction, and
     // never recomputed. Everything below this line fetches over the network,
@@ -621,8 +630,9 @@ export class MonitoredSourcesService {
     // any of it influence identity is what made two checks of one unchanged
     // page queue all 34 events twice.
     parsed = this.stamp(source, parsed);
-    const { found, triage, seen, counts, details } = await this.settle(source, parsed, allPageLinks, budget);
-    failures += details.failures; toRetry += details.failures; unread += details.unread;
+    const { found, triage, seen, counts, details } = await this.settle(source, parsed, allPageLinks, paid);
+    failures += details.failures + paid.failures; toRetry += details.failures; unread += details.unread;
+    leftOut.push(...details.leftOut);
 
     // Only create a review-queue row when there's actually something to
     // review — a zero-candidate result, or one where every event is already
@@ -652,18 +662,21 @@ export class MonitoredSourcesService {
       attachments: programmes.length,
       skipReasons: triage.skipReasons,
       eventSourceId: eventSource?.id,
-      // Null whenever the page's own structured data answered and no model
-      // call was needed at all.
-      listing,
+      // How the page was read: entries its own form gave, blocks that needed a
+      // reader, and what was taken for no event, so that it can be checked.
+      listing: { structured: structured?.candidates.length ?? 0, entries, unresolved },
+      leftOut: leftOut.slice(0, MAX_LEFT_OUT), leftOutCount: leftOut.length,
     };
   }
 
-  /** What the page is about when it does not say: a theatre's programme names neither its town nor its hall. */
+  /** The identity, from the page alone and before anything is filled in: giving a source a town later must not make strangers of all the events it brought before. */
   private stamp(source: MonitoredSource, parsed: ParsedSourceResult): ParsedSourceResult {
-    // The identity comes first, from the page alone: filling in a source's
-    // town later must not make strangers of all the events it brought before.
-    const stamped = stampCandidates(parsed.candidates, parsed.sourceUrl || source.url);
-    const candidates = stamped.map((candidate) => {
+    return { ...parsed, candidates: stampCandidates(parsed.candidates, parsed.sourceUrl || source.url) };
+  }
+
+  /** Where it is, when the page does not say: a theatre's programme names neither its town nor its hall. */
+  private placedBySource(source: MonitoredSource, parsed: ParsedSourceResult): ParsedSourceResult {
+    const candidates = parsed.candidates.map((candidate) => {
       const city = !candidate.city?.trim() && source.cityName ? source.cityName : undefined;
       const venueName = !candidate.venueName?.trim() && !candidate.address?.trim() && source.venueName && (city || normalizeDuplicateText(candidate.city) === normalizeDuplicateText(source.cityName ?? "")) ? source.venueName : undefined;
       if (!city && !venueName) return candidate;
@@ -677,7 +690,7 @@ export class MonitoredSourcesService {
    * known or over is set aside first, so requests and model calls are spent
    * only on events that may reach the queue.
    */
-  private async settle(source: MonitoredSource, stamped: ParsedSourceResult, links: string[], budget: AiBudget) {
+  private async settle(source: MonitoredSource, stamped: ParsedSourceResult, links: string[], paid: PaidReading) {
     const found = stamped.candidates.length;
     const known = await this.setAsideKnown(source, stamped);
     let parsed = known.parsed;
@@ -685,13 +698,14 @@ export class MonitoredSourcesService {
     parsed = settleCandidates(parsed);
     // A calendar often gives only a title and a day; the picture, the text and
     // the hour are on the event's own page.
-    const enriched = await this.enrichThinCandidates(source.id, parsed, links, budget);
+    const enriched = await this.enrichThinCandidates(source.id, parsed, links, paid);
     // Those the listing left undated have a date, and so an identity, only now.
     const dated = await this.setAsideKnown(source, enriched.parsed);
     known.skipped.push(...dated.skipped);
     known.skipReasons = addUp(known.skipReasons, dated.skipReasons);
-    parsed = settleCandidates(dated.parsed);
-    const expired = open - enriched.waiting - dated.skipped.length - parsed.candidates.length;
+    parsed = this.placedBySource(source, await this.townsAsTowns(settleCandidates(dated.parsed)));
+    const away = enriched.waiting + enriched.leftOut.length;
+    const expired = open - away - dated.skipped.length - parsed.candidates.length + enriched.over;
     parsed = await this.leaveOutIrrelevant(parsed);
     const irrelevant = open - enriched.waiting - dated.skipped.length - expired - parsed.candidates.length;
     parsed = this.stripGenericImages(parsed);
@@ -700,13 +714,16 @@ export class MonitoredSourcesService {
     const titles = parsed.candidates.map((candidate) => candidate.title);
     parsed = await flagAlreadyImported(this.prisma, this.duplicates, { ...parsed, candidates: parsed.candidates.map((candidate) => ({ ...candidate, title: withoutCancelled(candidate.title) })) });
     parsed = { ...parsed, candidates: parsed.candidates.map((candidate, index) => ({ ...candidate, title: titles[index] })) };
-    parsed = (await this.locations?.placeCandidates(parsed, { fillAddress: true })) ?? parsed;
 
     const triage = await this.triageByIdentity(source, parsed);
     const { seen, cancelled, ...matches } = await this.settleMatches(source, triage);
-    const missing = triage.queued.candidates.filter((candidate) => candidate.missingFields.length > 0).length;
+    // Only what an editor will see is placed, and only from what is on record:
+    // the provider is asked when an event is made of it, not before.
+    const cards = gatherScreenings(triage.queued.candidates as Candidate[]).map(asCard).sort((a, b) => Number(!a.startsAt) - Number(!b.startsAt));
+    triage.queued = (await this.locations?.placeCandidates({ ...triage.queued, candidates: cards }, { fillAddress: true, knownOnly: true })) ?? { ...triage.queued, candidates: cards };
+    const missing = cards.filter((candidate) => candidate.missingFields.length > 0).length;
     return { found, triage: { ...triage, skipped: [...known.skipped, ...triage.skipped], skipReasons: addUp(known.skipReasons, triage.skipReasons) }, seen,
-      details: { unread: enriched.unread, failures: enriched.failures },
+      details: { unread: enriched.unread, failures: enriched.failures, leftOut: enriched.leftOut },
       counts: { new: triage.queued.candidates.length, incomplete: missing, known: known.skipped.length + triage.skipped.length, expired, irrelevant: irrelevant + cancelled, ...matches } };
   }
 
@@ -721,6 +738,38 @@ export class MonitoredSourcesService {
   private sameEvent(a: ParsedEventCandidate, b: ParsedEventCandidate): boolean {
     const match = probableDuplicate({ ...a, cityName: a.city }, asRecord(b));
     return isCertain(match) && sameTerms(a, b) && sameTerms(b, a);
+  }
+
+  /** What running text repeats of its own page: the same event, or the same entry in a place that is not another one. */
+  private isRepeated(a: ParsedEventCandidate, b: ParsedEventCandidate): boolean {
+    const elsewhere = (one?: string, other?: string) => { const [x, y] = [normalizeDuplicateText(one), normalizeDuplicateText(other)]; return Boolean(x && y && !x.includes(y) && !y.includes(x)); };
+    // "27. i 28. prosinca" says more than the one day listed.
+    const more = (a.occurrences?.length ?? 1) > (b.occurrences?.length ?? 1) && !sameTerms(a, b);
+    return this.sameEvent(a, b) || (!more && this.sameEntry(a, b) && !elsewhere(a.venueName, b.venueName) && !elsewhere(a.city, b.city));
+  }
+
+  /** What a page lists and perhaps tells again in other words, at the same terms: shown, and said. */
+  private maybeRepeated(candidate: Candidate, listed: Candidate[]): Candidate {
+    const like = listed.find((held) => probableDuplicate({ ...candidate, cityName: candidate.city }, asRecord(held)) && sameTerms(candidate, held) && sameTerms(held, candidate));
+    return like ? { ...candidate, warnings: [...candidate.warnings, `Možda isti događaj kao „${like.title}” s iste stranice.`] } : candidate;
+  }
+
+  /** One entry in two forms on one page: the same name, and nothing about the day that says otherwise. */
+  private sameEntry(a: ParsedEventCandidate, b: ParsedEventCandidate): boolean {
+    if (discoveryTitleKey(a.title) !== discoveryTitleKey(b.title)) return false;
+    return !a.startsAt || !b.startsAt || zagrebDateKey(new Date(a.startsAt)) === zagrebDateKey(new Date(b.startsAt)) && (Boolean(a.isAllDay) || Boolean(b.isAllDay) || a.startsAt === b.startsAt);
+  }
+
+  /** Many calendars give the town where the hall belongs ("Osijek"): it says where, and names no hall. Settled after the identity, which stays what the page said. */
+  private async townsAsTowns(parsed: ParsedSourceResult): Promise<ParsedSourceResult> {
+    const names = [...new Set(parsed.candidates.map((candidate) => candidate.venueName?.trim()).filter((name): name is string => Boolean(name)))];
+    const towns = names.length ? await this.prisma.city.findMany({ where: { name: { in: names, mode: "insensitive" } }, select: { name: true } }) : [];
+    const townOf = (name?: string) => towns.find((town) => normalizeDuplicateText(town.name) === normalizeDuplicateText(name));
+    return { ...parsed, candidates: parsed.candidates.map((candidate) => {
+      const town = townOf(candidate.venueName);
+      if (!town || (candidate.city?.trim() && normalizeDuplicateText(candidate.city) !== normalizeDuplicateText(town.name))) return candidate;
+      return { ...candidate, venueName: "", city: candidate.city?.trim() || town.name, missingFields: candidate.missingFields.filter((field) => field !== "city") };
+    }) };
   }
 
   /** Permanent displays are no event, and an event in a town we know to be in another region is not ours. A town we do not know is left to the editor. */
@@ -745,17 +794,19 @@ export class MonitoredSourcesService {
     const counts = { existing: 0, updated: 0, duplicates: 0, cancelled: 0 };
     const starts = triage.queuedAssessments.map((item) => new Date(item.candidate.startsAt).getTime()).filter(Number.isFinite);
     if (!starts.length) return { seen, ...counts };
-    const [from, to] = [new Date(Math.min(...starts) - 86_400_000), new Date(Math.max(...starts) + 86_400_000)];
+    // A film's card may hold screenings from the whole of last week's programme.
+    const margin = triage.queuedAssessments.some((item) => (item.candidate as Candidate)._screening) ? 8 * 86_400_000 : 86_400_000;
+    const [from, to] = [new Date(Math.min(...starts) - margin), new Date(Math.max(...starts) + margin)];
     const [pending, twins] = await Promise.all([
       this.prisma.event.findMany({ where: { status: { in: [EventStatus.PENDING_REVIEW, EventStatus.DRAFT] }, startsAt: { lte: to }, OR: [{ startsAt: { gte: from } }, { endsAt: { gte: from } }] }, include: { venue: true, city: true, occurrences: true } }),
       this.prisma.discoveredEvent.findMany({ where: { identityKey: { notIn: triage.queuedAssessments.flatMap((item) => item.identityKey ?? []) }, importedEventId: null, lastEventSourceId: { not: null }, startsAt: { gte: from, lte: to } } }),
     ]);
     const heldIn = twins.length ? await this.prisma.eventSource.findMany({ where: { id: { in: [...new Set(twins.map((row) => row.lastEventSourceId!))] } }, select: { parsedJson: true } }) : [];
-    const waiting = new Map(heldIn.flatMap((row) => ((row.parsedJson as ParsedSourceResult | null)?.candidates ?? []).map((held) => [held._discoveryKey, held] as const)));
+    const waiting = new Map(heldIn.flatMap((row) => ((row.parsedJson as ParsedSourceResult | null)?.candidates ?? []).flatMap((held) => discoveryKeysOf(held).map((key) => [key, held] as const))));
     const queued: typeof triage.queuedAssessments = [];
     for (const item of triage.queuedAssessments) {
-      const { candidate } = item;
-      const input = { ...candidate, title: withoutCancelled(candidate.title), cityName: candidate.city };
+      const candidate: Candidate = item.candidate;
+      const input = { ...candidate, title: candidate.category === "film" ? filmTitle(withoutCancelled(candidate.title).split("/")[0]) : withoutCancelled(candidate.title), cityName: candidate.city, isFilm: candidate.category === "film" };
       const changed = item.reason === "changed-after-import" && candidate._existingEventId;
       const listed = isCertain(candidate._existingMatch) ? candidate._existingEventId : undefined;
       const entered = pending.map((event) => ({ event, match: probableDuplicate(input, event) })).filter((row) => row.match).sort((a, b) => b.match!.score - a.match!.score)[0];
@@ -763,13 +814,11 @@ export class MonitoredSourcesService {
       const eventId = changed || (listed ?? (entered?.event.status === EventStatus.PENDING_REVIEW && isCertain(entered.match) ? entered.event.id : undefined));
       if (eventId) {
         await this.offer(eventId, candidate, source.url);
-        const differences = await this.differences(eventId, candidate, Boolean(changed));
+        const differences = await this.differences(eventId, candidate, Boolean(changed) && !item.readAnew);
         if (!differences.length) { seen.push({ item, eventId }); counts[changed ? "updated" : "existing"] += 1; continue; }
         queued.push({ ...item, candidate: { ...candidate, _existingEventId: eventId, warnings: [...candidate.warnings, `Razlika prema događaju #${eventId}: ${differences.join("; ")}.`] } });
         continue;
       }
-      // Off, and nothing of ours is about it.
-      if (isCancelled(candidate.title)) { counts.cancelled += 1; continue; }
       const earlier = queued.findIndex((other) => other.candidate._existingEventId === candidate._existingEventId && this.sameEvent(candidate, other.candidate) && samePlaceStated(candidate, other.candidate));
       if (earlier >= 0) {
         queued[earlier] = { ...queued[earlier], candidate: filledFrom(queued[earlier].candidate, candidate) };
@@ -777,12 +826,17 @@ export class MonitoredSourcesService {
         counts.duplicates += 1;
         continue;
       }
+      // One more screening of a film whose card is still open belongs on that card.
+      const film = candidate._screening ? twins.find((row) => { const held = waiting.get(row.identityKey); return held && !row.ignoredAt && filmKey(held) === filmKey(candidate); }) : undefined;
+      if (film && await this.completeWaiting(film, candidate, withScreening)) { seen.push({ item, eventSourceId: film.lastEventSourceId }); counts.duplicates += 1; continue; }
       const ownHost = discoveryScope(source.url);
-      const twin = twins.map((row) => ({ row, match: probableDuplicate(input, { id: 0, slug: "", status: "PUBLISHED", title: row.title, startsAt: row.startsAt, cityName: row.cityName, venueName: waiting.get(row.identityKey)?.venueName, address: waiting.get(row.identityKey)?.address, endsAt: waiting.get(row.identityKey)?.endsAt, isAllDay: waiting.get(row.identityKey)?.isAllDay }) }))
+      const twin = twins.map((row) => ({ row, match: probableDuplicate(input, { id: 0, slug: "", status: "PUBLISHED", title: row.title, startsAt: row.startsAt, cityName: row.cityName, venueName: waiting.get(row.identityKey)?.venueName, address: waiting.get(row.identityKey)?.address, endsAt: waiting.get(row.identityKey)?.endsAt, isAllDay: waiting.get(row.identityKey)?.isAllDay, isFilm: waiting.get(row.identityKey)?.category === "film" }) }))
         .filter(({ match, row }) => match && (row.sourceScope !== ownHost || isCertain(match))).sort((a, b) => b.match!.score - a.match!.score)[0];
       const held = twin && waiting.get(twin.row.identityKey);
       // Two showings on one site differ in the hour or the hall, and are two events.
-      const oneEvent = held && sameTerms(candidate, held) && sameTerms(held, candidate) && (twin.row.sourceScope !== ownHost || samePlaceStated(candidate, held));
+      // A film waits with all its screenings on one card, and this is one of them.
+      const screening = held?.category === "film" && Boolean(held.occurrences?.length);
+      const oneEvent = held && sameTerms(candidate, held) && (screening || sameTerms(held, candidate)) && (twin.row.sourceScope !== ownHost || samePlaceStated(candidate, held));
       if (twin && isCertain(twin.match) && oneEvent && !twin.row.ignoredAt && await this.completeWaiting(twin.row, candidate)) {
         seen.push({ item, eventSourceId: twin.row.lastEventSourceId });
         counts.duplicates += 1;
@@ -791,6 +845,8 @@ export class MonitoredSourcesService {
       // Not certain, or already turned down elsewhere: the editor decides, and is told.
       const hint = entered ? `Možda isti kao događaj #${entered.event.id} koji čeka objavu: „${entered.event.title}”.`
         : twin && (oneEvent || twin.row.sourceScope !== ownHost) ? (twin.row.ignoredAt ? `Sličan događaj iz drugog izvora već je odbačen: „${twin.row.title}”.` : `Možda isti događaj već čeka pregled iz drugog izvora: „${twin.row.title}”.`) : "";
+      // Off, and nothing of ours is, or may be, about it.
+      if (isCancelled(candidate.title) && !hint && !candidate._existingEventId) { counts.cancelled += 1; continue; }
       queued.push(hint ? { ...item, candidate: { ...candidate, warnings: [...candidate.warnings, hint] } } : item);
     }
     triage.queuedAssessments = queued;
@@ -807,18 +863,19 @@ export class MonitoredSourcesService {
   private async differences(eventId: number, candidate: Candidate, place: boolean): Promise<string[]> {
     const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { title: true, startsAt: true, endsAt: true, isAllDay: true, priceText: true, isFree: true, address: true, cityName: true, city: { select: { name: true } }, venue: { select: { name: true, address: true } }, occurrences: { select: { startsAt: true, endsAt: true, isAllDay: true } } } });
     if (!event) return [];
-    return differencesFrom({ ...event, cityName: event.city?.name ?? event.cityName, venueName: event.venue?.name, address: event.address || event.venue?.address }, heldAs(candidate), { place });
+    const off = candidate.warnings.includes(MAYBE_OFF) ? ["tekst izvora spominje otkazivanje ili odgodu"] : [];
+    return [...off, ...differencesFrom({ ...event, cityName: event.city?.name ?? event.cityName, venueName: event.venue?.name, address: event.address || event.venue?.address }, heldAs(candidate), { place })];
   }
 
   /** The same event waits in the queue from another source: that card gets what it lacks, and no second one appears. */
-  private completeWaiting(twin: DiscoveredEvent, candidate: ParsedEventCandidate): Promise<boolean> {
+  private completeWaiting(twin: DiscoveredEvent, candidate: Candidate, merge: (held: Candidate, candidate: Candidate) => Candidate = filledFrom): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${twin.lastEventSourceId} FOR UPDATE`;
       const row = await tx.eventSource.findUnique({ where: { id: twin.lastEventSourceId! }, select: { parsedJson: true } });
       const parsed = row?.parsedJson as ParsedSourceResult | null | undefined;
-      const index = parsed?.candidates?.findIndex((held) => held._discoveryKey === twin.identityKey && (held._status ?? "pending") === "pending") ?? -1;
+      const index = cardIndex(parsed, twin.identityKey);
       if (!parsed || index < 0) return false;
-      const candidates = parsed.candidates.map((item, at) => (at === index ? filledFrom(item, candidate) : item));
+      const candidates = parsed.candidates.map((item, at) => (at === index ? asCard(merge(item, candidate)) : item));
       await tx.eventSource.update({ where: { id: twin.lastEventSourceId! }, data: { parsedJson: { ...parsed, candidates } as object } });
       return true;
     });
@@ -831,23 +888,15 @@ export class MonitoredSourcesService {
     await this.prisma.discoveredSourceItem.upsert({ where: this.itemKey(sourceId, normalizedUrl), update: data, create: { ...data, monitoredSourceId: sourceId, normalizedUrl, sourceUrl } });
   }
 
-  /**
-   * Reads a long text window by window and pays for each once: a reading the
-   * budget interrupts goes on at the next check where it stopped, instead of
-   * buying the beginning again and never reaching the end.
-   */
-  private windowReader(sourceId: number, url: string, budget: AiBudget): WindowReader {
-    return async (text, ask) => {
-      const key = `${url}#window-${sha256(RELATIVE_DAY.test(text) ? `${zagrebDateKey()}\n${text}` : text).slice(0, 32)}`;
-      const held = await this.prisma.discoveredSourceItem.findUnique({ where: this.itemKey(sourceId, key), select: { parsedDetail: true } });
-      const stored = (held?.parsedDetail as { window?: ParsedEventCandidate[] } | null)?.window;
-      if (stored) return stored;
-      if (!budget.allows()) return null;
-      const window = await ask();
-      await this.keep(sourceId, key, url, { window });
-      await this.prisma.discoveredSourceItem.deleteMany({ where: { monitoredSourceId: sourceId, normalizedUrl: { contains: "#window-" }, lastSeenAt: { lt: new Date(Date.now() - 30 * 86_400_000) } } });
-      return window;
-    };
+  /** The blocks of a text that only a reader can settle, as candidates. */
+  private async readBlocks(blocks: string[], url: string, paid: PaidReading, asked: Parameters<PaidReading["texts"]>[1]): Promise<{ candidates: Candidate[]; leftOut: LeftOut[]; unread: number; more: boolean }> {
+    const readings = await paid.texts(blocks.map((text) => ({ text })), asked, MAX_NEW_BLOCKS);
+    const found = readings.flatMap(({ events, ai }, index) => this.quoted(events, { text: blocks[index] }, blankCandidate(url), ai));
+    const { candidates: all, leftOut } = sortOut(found.filter((candidate) => candidate.startsAt));
+    // A page of running text repeats its exhibition under every day.
+    const candidates: Candidate[] = [];
+    for (const candidate of all) if (!candidates.some((held) => this.isRepeated(candidate, held))) candidates.push(candidate);
+    return { candidates, leftOut, unread: readings.filter(({ events, resting }) => events === null && !resting).length, more: readings.some(({ partial, unreadable }) => partial || unreadable) };
   }
 
   /** The programmes never read first, so that a page with many of them gets through them all. */
@@ -864,62 +913,79 @@ export class MonitoredSourcesService {
    * every check until all have been read, each again after a week; what they
    * said is kept, so a page is neither fetched nor paid for twice in between.
    */
-  private async readSubPages(source: MonitoredSource, links: string[], budget: AiBudget) {
+  private async readSubPages(source: MonitoredSource, links: string[], paid: PaidReading) {
     const pages = [...new Set(links)].map((url) => ({ url, key: `${normalizeUrl(url, source.url) ?? url}#own` }));
     const items = await this.prisma.discoveredSourceItem.findMany({ where: { monitoredSourceId: source.id, normalizedUrl: { in: pages.map((page) => page.key) } }, select: { normalizedUrl: true, parsedDetail: true } });
-    type Kept = { events: ParsedEventCandidate[]; readAt: string };
+    type Kept = { events: Candidate[]; readAt: string };
     const kept = new Map(items.map((item) => [item.normalizedUrl, item.parsedDetail as Kept | null]));
     const fresh = (page: (typeof pages)[number]) => Date.now() - Date.parse(kept.get(page.key)?.readAt ?? "1970-01-01") < READ_AGAIN_MS;
     const due = pages.filter((page) => !fresh(page));
-    const candidates = pages.filter(fresh).flatMap((page) => kept.get(page.key)!.events);
-    const outcome = { candidates, failures: 0, toRetry: 0, unread: Math.max(0, due.length - MAX_SUBPAGES), shortened: false };
-    const texts: { page: (typeof pages)[number]; text: string }[] = [];
-    const store = (page: (typeof pages)[number], events: ParsedEventCandidate[]) => this.keep(source.id, page.key, page.url, { events, readAt: new Date().toISOString() });
+    const candidates: Candidate[] = pages.filter(fresh).flatMap((page) => kept.get(page.key)!.events);
+    const outcome = { candidates, leftOut: [] as LeftOut[], failures: 0, toRetry: 0, unread: Math.max(0, due.length - MAX_SUBPAGES), partial: false };
+    const asks: { page: (typeof pages)[number]; fragment: Fragment; base: Candidate }[] = [];
+    const store = async (page: (typeof pages)[number], found: Candidate[]) => {
+      const { candidates: events, leftOut } = sortOut(found);
+      outcome.candidates.push(...events); outcome.leftOut.push(...leftOut);
+      await this.keep(source.id, page.key, page.url, { events, readAt: new Date().toISOString() });
+    };
     for (const page of due.slice(0, MAX_SUBPAGES)) {
       const answer = await politeFetch(page.url);
       if (answer.outcome !== "ok") { outcome.failures += 1; if (mayRecover(answer)) outcome.toRetry += 1; else await store(page, []); continue; }
       const structured = this.parser.extractJsonLdEvents(answer.body, page.url)?.candidates;
-      if (structured) { candidates.push(...structured); await store(page, structured); continue; }
-      const text = this.parser.textForFingerprint(answer.body);
-      if (text.length > SUBPAGE_CHARS) outcome.shortened = true;
-      if (text.trim()) texts.push({ page, text: `[${page.url}]\n${text.slice(0, SUBPAGE_CHARS)}` }); else await store(page, []);
+      if (structured) { await store(page, structured); continue; }
+      const own = this.ownPage(answer.body, page.url);
+      if (own.candidate.startsAt) await store(page, [own.candidate]);
+      else if (own.fragment) asks.push({ page, fragment: own.fragment, base: own.candidate });
+      else await store(page, []);
     }
-    for (let at = 0; at < texts.length; at += 3) {
-      const some = texts.slice(at, at + 3);
-      if (!budget.allows()) break;
-      const read = await this.parser.parseBatchWithLlm({ preparedText: some.map(({ text }) => text).join("\n\n---\n\n"), sourceUrl: source.url, telemetry: { operation: "monitored_source.subpages", ids: { monitored_source_id: source.id }, contentOrigin: "automated", onUsage: budget.onUsage } });
-      candidates.push(...read.candidates);
-      for (const [index, { page }] of some.entries()) await store(page, index === 0 ? read.candidates : []);
+    const readings = await paid.texts(asks.map(({ fragment }) => fragment), { telemetry: { operation: "monitored_source.subpages", ids: { monitored_source_id: source.id }, contentOrigin: "automated" } });
+    for (const [index, { page, fragment, base }] of asks.entries()) {
+      const { events, resting, partial, unreadable, ai } = readings[index];
+      if (!events) { if (!resting) outcome.unread += 1; continue; }
+      outcome.partial ||= Boolean(partial || unreadable);
+      await store(page, this.quoted(events, fragment, base, ai).filter((candidate) => candidate.startsAt));
     }
     return outcome;
   }
 
-  private readPoster(bytes: Buffer, sourceId: number, budget: AiBudget): Promise<ParsedSourceResult> {
-    return this.parser.parseBatchWithLlm({ screenshots: [{ base64: bytes.toString("base64"), mediaType: imageType(bytes) }], telemetry: { operation: "monitored_source.poster", ids: { monitored_source_id: sourceId }, contentOrigin: "automated", onUsage: budget.onUsage } });
+  /** An event's own page as a candidate, as far as it can be read without a model, and what is left to ask. */
+  private ownPage(html: string, url: string) {
+    const textOf = (some: string) => this.parser.textForFingerprint(some);
+    const own = readOwnPage(html, url, textOf);
+    const title = textOf(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1] ?? "").trim();
+    const city = townIn(title, this.parser.towns) || townIn(own.detail.description ?? "", this.parser.towns);
+    const candidate: Candidate = { ...blankCandidate(url), ...own.detail, title, city, category: this.parser.guessCategory(title) || "ostalo", warnings: own.warnings };
+    return { ...own, candidate: { ...candidate, missingFields: (["title", "startsAt", "city"] as const).filter((field) => !candidate[field]) } };
   }
 
-  /** A PDF programme or a poster. Read once: the same file is never paid for twice. */
-  private async readDocument(sourceId: number, url: string, bytes: Buffer, format: SourceFormat, budget: AiBudget): Promise<ParsedSourceResult> {
-    const normalizedUrl = normalizeUrl(url, url) ?? url;
-    const key = { monitoredSourceId_normalizedUrl: { monitoredSourceId: sourceId, normalizedUrl } };
-    const contentHash = sha256Bytes(bytes);
-    const result = (candidates: ParsedEventCandidate[]): ParsedSourceResult => ({ sourceUrl: url, sourceType: candidates.length === 1 ? "single" : "batch", candidates: candidates.map((candidate) => ({ ...candidate, sourceUrl: candidate.sourceUrl || url })) });
-    const held = await this.prisma.discoveredSourceItem.findUnique({ where: key });
-    const stored = held?.contentHash === contentHash ? (held.parsedDetail as { programme?: ParsedEventCandidate[] } | null)?.programme : undefined;
-    if (stored) return result(stored);
-
+  /** A PDF programme or a poster. The same text or file is never paid for twice. */
+  private async readDocument(url: string, bytes: Buffer, format: SourceFormat, paid: PaidReading): Promise<{ candidates: Candidate[]; leftOut: LeftOut[]; unread: number; more: boolean }> {
     const pdf = format === "pdf" ? await readPdf(bytes) : null;
-    const read = this.windowReader(sourceId, url, budget);
-    const before = budget.use.postponed;
-    if (pdf?.readMode !== "text" && !budget.allows()) return result([]);
-    const { candidates } = pdf?.readMode === "text" ? await this.parser.parseTextWindowsWithLlm({ windows: pdf.windows, read, telemetry: { operation: "monitored_source.pdf", ids: { monitored_source_id: sourceId }, contentOrigin: "automated", onUsage: budget.onUsage } })
-      : pdf ? await this.parser.parseBatchWithLlm({ documents: [{ base64: bytes.toString("base64") }], telemetry: { operation: "monitored_source.pdf", ids: { monitored_source_id: sourceId }, contentOrigin: "automated", onUsage: budget.onUsage } })
-      : await this.readPoster(bytes, sourceId, budget);
-    // What was read of an unfinished programme is kept window by window, and shown already.
-    if (budget.use.postponed > before) return result(candidates);
-    const data = { contentHash, parsedDetail: { programme: candidates } as unknown as object, status: DiscoveredItemStatus.PROCESSED, lastSeenAt: new Date() };
-    await this.prisma.discoveredSourceItem.upsert({ where: key, update: data, create: { ...data, monitoredSourceId: sourceId, normalizedUrl, sourceUrl: url } });
-    return result(candidates);
+    if (pdf?.readMode === "text") {
+      const text = pdf.windows.join("\n");
+      const screenings = readSchedule(text);
+      const films = screenings.length >= 2 ? screenings.map((screening) => screeningCandidate(screening, { sourceUrl: url })) : [];
+      const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+      const { blocks, more } = upcomingBlocks(films.length ? besideSchedule(lines) : lines);
+      const read = await this.readBlocks(blocks, url, paid, { telemetry: { operation: "monitored_source.pdf", ids: { monitored_source_id: paid.sourceId }, contentOrigin: "automated" } });
+      return { ...read, candidates: [...films, ...read.candidates], more: more || read.more };
+    }
+    const programme = { text: "Program događanja" };
+    const { events, unreadable, partial, resting, ai } = pdf
+      ? await paid.file(bytes, "application/pdf", programme, { telemetry: { operation: "monitored_source.pdf", ids: { monitored_source_id: paid.sourceId }, contentOrigin: "automated" } }, pdf.pageCount)
+      : await paid.file(bytes, imageType(bytes), programme, { telemetry: { operation: "monitored_source.poster", ids: { monitored_source_id: paid.sourceId }, contentOrigin: "automated" } });
+    const { candidates, leftOut } = sortOut(this.fromFile(events, blankCandidate(url), ai));
+    return { candidates, leftOut, unread: events || resting ? 0 : 1, more: Boolean(unreadable || partial) };
+  }
+
+  /** The model's answers about one text as candidates, each checked against that text. */
+  private quoted(events: FragmentEvent[] | null, fragment: Fragment, base: Candidate, ai?: AiCall): Candidate[] {
+    return (events ?? []).flatMap((event, candidateIndex) => { const candidate = candidateFromQuotes(event, fragment, base, this.parser); return candidate ? [{ ...candidate, ...(ai ? { _ai: { ...ai, candidateIndex } } : {}) }] : []; });
+  }
+
+  /** What was read off a picture has no text to be checked against, so the card says where it is from. */
+  private fromFile(events: FragmentEvent[] | null, base: Candidate, ai?: AiCall): Candidate[] {
+    return (events ?? []).flatMap((event) => this.quoted([event], { text: Object.values(event).join("\n") }, base, ai)).map((candidate) => ({ ...candidate, warnings: [...candidate.warnings, FROM_FILE] }));
   }
 
   /**
@@ -1005,7 +1071,7 @@ export class MonitoredSourcesService {
       await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${record.lastEventSourceId} FOR UPDATE`;
       const row = await tx.eventSource.findUnique({ where: { id: record.lastEventSourceId! }, select: { parsedJson: true } });
       const parsed = row?.parsedJson as ParsedSourceResult | null | undefined;
-      const index = parsed?.candidates?.findIndex((held) => held._discoveryKey === record.identityKey && (held._status ?? "pending") === "pending") ?? -1;
+      const index = cardIndex(parsed, record.identityKey);
       const differences = parsed && index >= 0 ? differencesFrom(heldAs(parsed.candidates[index]), heldAs(candidate)) : [];
       if (differences.length) {
         const note = `Izvor je u međuvremenu promijenio podatke: ${differences.join("; ")}.`;
@@ -1064,9 +1130,20 @@ export class MonitoredSourcesService {
     // keep its event out of the queue — nobody ever decided on it.
     const referenced = [...new Set(records.map((record) => record.lastEventSourceId).filter((id): id is number => id !== null))];
     const live = referenced.length
-      ? await this.prisma.eventSource.findMany({ where: { id: { in: referenced } }, select: { id: true } })
+      ? await this.prisma.eventSource.findMany({ where: { id: { in: referenced } }, select: { id: true, parsedJson: true } })
       : [];
     const liveIds = new Set(live.map((row) => row.id));
+    // Nor may a card that was set aside unread, as over or repeated: what the
+    // source says now ("produženo do 1. veljače") has nobody looking at it.
+    const setAside = new Set(live.flatMap((row) => {
+      const cards = (row.parsedJson as { candidates?: (Candidate & { _setAside?: unknown })[] } | null)?.candidates ?? [];
+      const waiting = new Set(cards.filter((card) => (card._status ?? "pending") === "pending").flatMap(discoveryKeysOf));
+      return cards.filter((card) => card._setAside && card._status === "ignored").flatMap(discoveryKeysOf).filter((key) => !waiting.has(key)).map((key) => `${row.id} ${key}`);
+    }));
+    const recordOf = (key: string | null) => {
+      const record = byKey.get(key ?? "");
+      return record && setAside.has(`${record.lastEventSourceId} ${key}`) ? { ...record, lastEventSourceId: null } : record;
+    };
 
     // A date that moves produces a new identity — deliberately, because four
     // nights of one play are four events. The cost is that a postponed event
@@ -1082,13 +1159,13 @@ export class MonitoredSourcesService {
         })
       : [];
 
-    const queued: ((typeof assessed)[number] & { reason: string })[] = [];
+    const queued: ((typeof assessed)[number] & { reason: string; readAnew?: boolean })[] = [];
     const skipped: typeof assessed = [];
     const skipReasons: Record<string, number> = {};
     const queueReasons: Record<string, number> = {};
 
     for (const item of assessed) {
-      const decision = decideDiscovery(item.identityKey, item.contentHash, byKey.get(item.identityKey ?? ""), liveIds);
+      const decision = decideDiscovery(item.identityKey, item.contentHash, recordOf(item.identityKey), liveIds);
       if (decision.action === "queue") {
         queueReasons[decision.reason] = (queueReasons[decision.reason] ?? 0) + 1;
         const { reason } = decision;
@@ -1100,6 +1177,8 @@ export class MonitoredSourcesService {
           queued.push({
             ...item,
             reason,
+            // Compared for the first time under this way of reading: two wordings of one hall are no change.
+            readAnew: readAnotherWay(byKey.get(item.identityKey!)!.contentHash),
             candidate: {
               ...item.candidate,
               _discoveryKey: item.identityKey ?? undefined,
@@ -1241,6 +1320,9 @@ export class MonitoredSourcesService {
         where: { identityKey: { in: seenKeys } },
         data: { lastSeenAt: now, timesSeen: { increment: 1 }, monitoredSourceId: source.id },
       });
+      // What was turned down under an earlier way of reading is compared by the present one from now on.
+      const before = await this.prisma.discoveredEvent.findMany({ where: { identityKey: { in: seenKeys }, ignoredAt: { not: null }, NOT: { contentHash: { startsWith: READING } } }, select: { identityKey: true } });
+      for (const { identityKey } of before) await this.prisma.discoveredEvent.update({ where: { identityKey }, data: { contentHash: triage.skipped.find((item) => item.identityKey === identityKey)!.contentHash } });
     }
   }
 
@@ -1251,12 +1333,19 @@ export class MonitoredSourcesService {
       include: { linkedEventSource: true },
     });
 
-    const extracted = this.parser.extractJsonLdEvents(html, source.url)
-      ?? (budget.allows() ? await this.parser.parseBatchWithLlm({ rawHtml: html, sourceUrl: source.url, telemetry: { operation: "monitored_source.event_page", ids: { monitored_source_id: source.id }, contentOrigin: "automated", onUsage: budget.onUsage } })
-        : { sourceUrl: source.url, sourceType: "single" as const, candidates: [] });
+    const paid = new PaidReading(this.prisma, this.reader, budget, source.id, source.url);
+    const structured = this.parser.extractJsonLdEvents(html, source.url);
+    const own = structured ? null : this.ownPage(html, source.url);
+    let unread = 0;
+    let candidates: Candidate[] = structured?.candidates ?? (own?.candidate.startsAt ? [own.candidate] : []);
+    if (own?.fragment) {
+      const [{ events, resting, ai }] = await paid.texts([own.fragment], { telemetry: { operation: "monitored_source.event_page", ids: { monitored_source_id: source.id }, contentOrigin: "automated" } });
+      if (!events && !resting) unread = 1;
+      candidates = this.quoted(events, own.fragment, own.candidate, ai);
+    }
     // The same way as a listing's candidates from here on: identity from the
     // extraction, then the stages that ask the network.
-    const { found, triage, seen, counts, details } = await this.settle(source, this.stamp(source, extracted), [], budget);
+    const { found, triage, seen, counts, details } = await this.settle(source, this.stamp(source, { sourceUrl: source.url, sourceType: "single", candidates }), [], paid);
     // If this page was already linked to a published Event, carry the eventId
     // forward so the admin review screen can flag it as a possible update
     // instead of an unrelated new candidate (design doc §12).
@@ -1280,9 +1369,9 @@ export class MonitoredSourcesService {
       candidatesCreated: triage.queued.candidates.length,
       candidatesSkipped: found - triage.queued.candidates.length,
       upcoming: found - counts.expired - counts.irrelevant,
-      counts: { ...counts, failures: details.failures },
-      partial: extracted.candidates.some((candidate) => candidate.warnings?.includes(CUT_OFF_REPLY)),
-      unread: details.unread,
+      counts: { ...counts, failures: details.failures + paid.failures },
+      partial: false,
+      unread: unread + details.unread,
       toRetry: details.failures,
       attachments: 0,
       skipReasons: triage.skipReasons,
@@ -1291,166 +1380,164 @@ export class MonitoredSourcesService {
   }
 
   /**
-   * Reads an event's own page, reusing the previous result when nothing on it
-   * that matters has changed. The page's structured data and plain statements
-   * answer first; a model is asked only for a missing date, first about the
-   * text and then, on the many pages that say everything in the picture,
-   * about the poster.
+   * Completes what the listing left out from the events' own pages. Their
+   * structured data and plain statements answer first. A model is asked only
+   * for a missing date: all such texts of a check together, and then, for
+   * the pages that say everything in the picture, about the poster.
    */
-  private async parseDetailCached(sourceId: number, detailUrl: string, body: string, needsDate: boolean, budget: AiBudget, posters: { left: number }): Promise<ParsedEventCandidate | undefined> {
-    const remember = (detail: ParsedEventCandidate, contentHash?: string) => this.keep(sourceId, normalizeUrl(detailUrl, detailUrl) ?? detailUrl, detailUrl, { ...detail, _readAt: new Date().toISOString() }, contentHash);
-    const structured = this.parser.extractJsonLdEvents(body, detailUrl)?.candidates[0];
-    if (structured?.startsAt) { if (needsDate) await remember(structured); return structured; }
-    const facts = detailFacts(body, detailUrl, (html) => this.parser.textForFingerprint(html));
-    const blank: ParsedEventCandidate = { title: "", description: "", startsAt: "", endsAt: "", venueName: "", address: "", city: "", county: "", region: "", category: "", isFree: null, priceText: "", ticketUrl: "", sourceUrl: detailUrl, organizerName: "", imageUrl: "", confidence: 0.5, missingFields: [], warnings: [] };
-    const stated: ParsedEventCandidate = { ...blank, ...facts };
-    if (stated.startsAt && needsDate) await remember(stated);
-    if (!needsDate || stated.startsAt) return stated;
-
-    const normalizedUrl = normalizeUrl(detailUrl, detailUrl) ?? detailUrl;
-    const key = { monitoredSourceId_normalizedUrl: { monitoredSourceId: sourceId, normalizedUrl } };
-    // What the page says, not its bytes: a nonce would pay for the same answer every day.
-    const hash = sha256([this.parser.textForFingerprint(body), stated.imageUrl, ...structuredPayloads(body)].join("\u0000"));
-    const existing = await this.prisma.discoveredSourceItem.findUnique({ where: key });
-    if (existing?.contentHash === hash && existing.parsedDetail) return existing.parsedDetail as unknown as ParsedEventCandidate;
-    if (!budget.allows()) return stated;
-
-    const read = (await this.parser.parseBatchWithLlm({ rawHtml: body, sourceUrl: detailUrl, telemetry: { operation: "monitored_source.enrich", ids: { monitored_source_id: sourceId }, contentOrigin: "automated", onUsage: budget.onUsage } })).candidates[0];
-    let detail: ParsedEventCandidate = read ? { ...read, imageUrl: read.imageUrl || stated.imageUrl, description: read.description || stated.description } : stated;
-    if (!detail.startsAt && stated.imageUrl && !this.isGenericImage(stated.imageUrl) && posters.left > 0 && budget.allows()) {
-      posters.left -= 1;
-      const poster = await politeFetch(stated.imageUrl);
-      if (poster.outcome === "ok" && poster.bytes && formatOf(poster) === "image") {
-        const [seen] = (await this.readPoster(poster.bytes, sourceId, budget)).candidates;
-        if (seen) detail = { ...seen, description: detail.description || seen.description, imageUrl: stated.imageUrl, sourceUrl: detailUrl };
-      }
-    }
-    await remember(detail, hash);
-    return detail;
-  }
-
-  private async enrichThinCandidates(sourceId: number, parsed: ParsedSourceResult, links: string[], budget: AiBudget): Promise<{ parsed: ParsedSourceResult; waiting: number; unread: number; failures: number }> {
-    const posters = { left: MAX_POSTERS };
+  private async enrichThinCandidates(sourceId: number, parsed: ParsedSourceResult, links: string[], paid: PaidReading): Promise<{ parsed: ParsedSourceResult; waiting: number; over: number; leftOut: LeftOut[]; unread: number; failures: number }> {
+    const candidates = [...parsed.candidates] as Candidate[];
     // Undated ones whose own page could not be read this time. Shown without a
     // date they would be remembered that way, so they wait for the next check.
     const held = new Set<number>();
-    let unread = 0, failures = 0;
-    const candidates = [...parsed.candidates];
-    let fetched = 0;
+    const gone = new Map<number, string>();
+    const pages = new Map<number, { url: string; body: string; detail: Detail }>();
+    const asks: { i: number; fragment: Fragment | null }[] = [];
+    let unread = 0, failures = 0, fetched = 0;
 
-    // Budget the fetches by what's actually missing. A candidate with no
-    // image/date/description is unusable and worth a detail fetch; one that
-    // only lacks a street address is already reviewable, and addresses are
-    // the field detail pages most often don't carry anyway — enriching those
-    // first would spend the whole budget for nothing.
-    // A candidate with no date at all goes first within that budget. It is the
-    // one kind the deduplication cannot key, so it is re-queued on every
-    // single check until something gives it a date — and on a month-calendar
-    // listing, where the day is a bare "8." heading and never part of the
-    // entry, that is most of the page. The date is on the detail page, so
-    // spending the first fetches there turns recurring inbox noise into real
-    // events, at no extra cost: the cap and the fetch count are unchanged.
-    const missingDate: number[] = [];
-    const missingCore: number[] = [];
-    const missingAddressOnly: number[] = [];
-    candidates.forEach((candidate, i) => {
-      const hasRealImage = candidate.imageUrl && !this.isGenericImage(candidate.imageUrl);
-      if (!candidate.startsAt) missingDate.push(i);
-      else if (!hasRealImage || !candidate.description) missingCore.push(i);
-      else if (!candidate.address) missingAddressOnly.push(i);
-    });
+    // The fetches go first to a candidate with no date: that is the one kind
+    // that cannot be told apart from last month's. Then to one without an
+    // hour, then to one without a picture or a text. One that only lacks a
+    // street address can already be reviewed, and own pages seldom carry it.
+    const lacks = (candidate: Candidate) => (!candidate.startsAt ? 0 : candidate._hourMissing ? 1 : this.isGenericImage(candidate.imageUrl) || !candidate.description ? 2 : !candidate.address ? 3 : 4);
+    const order = candidates.map((candidate, i) => ({ i, rank: lacks(candidate) })).filter(({ rank }) => rank < 4).sort((a, b) => a.rank - b.rank || a.i - b.i);
 
-    for (const i of [...missingDate, ...missingCore, ...missingAddressOnly]) {
+    // Screenings of one film share its page.
+    const bodies = new Map<string, Awaited<ReturnType<typeof politeFetch>>>();
+    const remember = (page: { url: string; detail: Detail }) => this.keep(sourceId, normalizeUrl(page.url, page.url) ?? page.url, page.url, { ...page.detail, _readAt: new Date().toISOString() });
+    for (const { i } of order) {
       const candidate = candidates[i];
-      const hasRealImage = candidate.imageUrl && !this.isGenericImage(candidate.imageUrl);
-
       // An aggregator that carries the event's own origin URL hands us the
       // detail page outright — no title-to-slug guessing, and it points at
       // the organiser's own listing, which is where the address actually
       // lives. Fall back to matching a same-page link only without one.
-      const match = this.ownDetailUrl(candidate.sourceUrl, parsed.sourceUrl)
-        ?? this.findMatchingLink(candidate.title, links);
-      if (!match) continue;
-      const remembered = candidate.startsAt ? undefined : await this.rememberedDetail(sourceId, match);
-      if (!remembered) {
+      const url = this.ownDetailUrl(candidate.sourceUrl, parsed.sourceUrl) ?? this.findMatchingLink(candidate.title, links);
+      if (!url || /\.pdf(?:[?#]|$)/i.test(url)) continue;
+      const remembered = candidate.startsAt ? undefined : await this.rememberedDetail(sourceId, url);
+      if (remembered) { pages.set(i, { url, body: "", detail: remembered }); continue; }
+      if (!bodies.has(url)) {
         if (fetched >= MAX_ENRICH_FETCHES) { if (!candidate.startsAt) { held.add(i); unread += 1; } continue; }
         fetched++;
+        // One retry: a passing network hiccup would otherwise leave the candidate as thin as it was.
+        const first = await politeFetch(url);
+        bodies.set(url, first.outcome === "error" && mayRecover(first) ? await politeFetch(url) : first);
       }
-
-      // One retry — a transient timeout/network hiccup on the detail-page
-      // fetch otherwise silently leaves an already-known-thin candidate
-      // exactly as thin as before, with no second chance.
-      let detailResult = remembered ? { outcome: "ok" as const, body: "" } : await politeFetch(match);
-      if (detailResult.outcome === "error" && mayRecover(detailResult)) detailResult = await politeFetch(match);
-      if (detailResult.outcome !== "ok") {
-        if (!candidate.startsAt && mayRecover(detailResult)) { held.add(i); failures += 1; }
+      const answer = bodies.get(url)!;
+      if (answer.outcome !== "ok") {
+        if (!candidate.startsAt && mayRecover(answer)) { held.add(i); failures += 1; }
         continue;
       }
-      // Enrichment is best-effort: a detail page the parser chokes on must
-      // not take down the whole check and discard every other candidate the
-      // listing already yielded.
-      let detail: ParsedEventCandidate | undefined;
-      const postponed = budget.use.postponed;
+      // Completing is best-effort: one page that cannot be read must not
+      // discard every other candidate the listing already yielded.
       try {
-        detail = remembered ?? await this.parseDetailCached(sourceId, match, detailResult.body, !candidate.startsAt, budget, posters);
-      } catch {
-        continue;
+        const blank: Detail = { ...blankCandidate(url), category: "", confidence: 0.5 };
+        const marked = this.parser.extractJsonLdEvents(answer.body, url)?.candidates[0];
+        const structured = marked && asMeant(withHourFromText(marked, answer.body, (html) => this.parser.textForFingerprint(html)));
+        if (structured?.startsAt) { pages.set(i, { url, body: answer.body, detail: structured }); if (!candidate.startsAt) await remember(pages.get(i)!); continue; }
+        const own = readOwnPage(answer.body, url, (html) => this.parser.textForFingerprint(html), { title: candidate.title, published: candidate._published });
+        const page = { url, body: answer.body, detail: { ...blank, ...own.detail, warnings: own.warnings, ...(own.over ? { _over: true } : {}), ...(own.hourMissing ? { _hourMissing: true } : {}) } as Detail };
+        pages.set(i, page);
+        if (candidate.startsAt) continue;
+        if (own.over || page.detail.startsAt) await remember(page);
+        else asks.push({ i, fragment: own.fragment });
+      } catch (error) {
+        this.logger.warn(`Reading ${url} failed: ${error instanceof Error ? error.name : "error"}`);
       }
-      if (!candidate.startsAt && !detail?.startsAt && budget.use.postponed > postponed) { held.add(i); continue; }
-      if (!detail) continue;
-
-      // A real image already carried by the listing's structured data beats
-      // anything scraped off the detail page — sites increasingly serve a
-      // per-event *generated* og:image (title text on a branded background),
-      // which looks specific enough to pass any filename check but is not
-      // the event's poster.
-      const detailImage = detail.imageUrl && !this.isGenericImage(detail.imageUrl) ? detail.imageUrl : "";
-      const matchedImage = (hasRealImage ? candidate.imageUrl : "") || detailImage || this.findMatchingImage(candidate.title, detailResult.body, match);
-
-      // Which tracked fields the detail page's model call supplied: the
-      // editor's later corrections of those belong to that call, not the listing's.
-      const enrichedFields = (["startsAt", "endsAt", "venueName", "address"] as const).filter((k) => !candidate[k] && detail[k]);
-      if (!candidate.occurrences?.length && detail.occurrences?.length) (enrichedFields as string[]).push("occurrences");
-      const detailAi = (detail as { _ai?: ParsedSourceResult["candidates"][number]["_ai"] })._ai;
-      const merged: ParsedEventCandidate = {
-        ...candidate,
-        ...(enrichedFields.length ? { _enrichedFields: enrichedFields as string[], ...(detailAi ? { _aiEnrich: detailAi } : {}) } : {}),
-        description: detail.description || candidate.description,
-        imageUrl: matchedImage,
-        startsAt: candidate.startsAt || detail.startsAt,
-        endsAt: candidate.endsAt || detail.endsAt,
-        occurrences: candidate.occurrences?.length ? candidate.occurrences : detail.occurrences,
-        venueName: candidate.venueName || detail.venueName,
-        address: candidate.address || detail.address,
-        ticketUrl: candidate.ticketUrl || detail.ticketUrl,
-        priceText: candidate.priceText || (candidate.isFree === true ? "" : detail.priceText),
-        isFree: candidate.isFree ?? (candidate.priceText ? null : detail.isFree),
-        organizerName: candidate.organizerName || detail.organizerName,
-        sourceUrl: match,
-        confidence: Math.max(candidate.confidence, detail.confidence),
-      };
-      // What is missing is a fact about the merged candidate, not about the
-      // detail page: a film page with no screening times reports `startsAt`
-      // missing even though the listing supplied them, and the merge never
-      // copies the city, so the detail page's list cannot stand in for it.
-      // Keep the listing's own flags, minus those the merge has filled (a value
-      // that was empty and no longer is; a fallback such as category "ostalo"
-      // was never empty, so its flag stays), and flag any required field the
-      // merge left empty.
-      const value = (c: ParsedEventCandidate, field: string) => c[field as keyof ParsedEventCandidate];
-      const filledByMerge = (field: string) => !value(candidate, field) && Boolean(value(merged, field));
-      const stillEmpty = (["title", "startsAt", "city"] as const).filter((field) => !merged[field]);
-      merged.missingFields = [...new Set([...candidate.missingFields.filter((field) => !filledByMerge(field)), ...stillEmpty])];
-      candidates[i] = !candidate.startsAt && merged.startsAt ? stampDated(candidate as Candidate, merged as Candidate, parsed.sourceUrl) : merged;
     }
 
-    return { parsed: { ...parsed, candidates: candidates.filter((_candidate, i) => !held.has(i)) }, waiting: held.size, unread, failures };
+    const texts = asks.filter((ask): ask is { i: number; fragment: Fragment } => ask.fragment !== null);
+    const readings = await paid.texts(texts.map(({ fragment }) => fragment), { telemetry: { operation: "monitored_source.enrich", ids: { monitored_source_id: sourceId }, contentOrigin: "automated" } });
+    let posters = MAX_POSTERS;
+    for (const { i, fragment } of asks) {
+      const page = pages.get(i)!, candidate = candidates[i];
+      const base: Candidate = { ...page.detail, title: candidate.title, city: candidate.city, warnings: [] };
+      const asked = texts.findIndex((ask) => ask.i === i);
+      let reading = asked >= 0 ? readings[asked] : undefined;
+      let answers = this.quoted(reading?.events ?? [], fragment ?? { text: "" }, base, reading?.ai);
+      const wait = () => { if (reading?.resting) gone.set(i, "AI čitanje ovog izvora miruje jer dosad nije donijelo događaje"); else { held.add(i); unread += 1; } };
+      if (reading && !reading.events) { wait(); continue; }
+      const noEvent = reading?.events?.length === 0 && !reading.unreadable;
+      const eventLike = !candidate._open || candidate.category !== "ostalo" || Boolean(reading?.events?.length);
+      if (!noEvent && eventLike && !answers.some((answer) => answer.startsAt) && !this.isGenericImage(page.detail.imageUrl)) {
+        if (posters === 0) { held.add(i); unread += 1; continue; }
+        posters -= 1;
+        const poster = await politeFetch(page.detail.imageUrl);
+        if (mayRecover(poster)) { held.add(i); failures += 1; continue; }
+        if (poster.outcome === "ok" && poster.bytes && formatOf(poster) === "image") {
+          reading = await paid.file(poster.bytes, imageType(poster.bytes), { title: candidate.title, text: "" }, { telemetry: { operation: "monitored_source.poster", ids: { monitored_source_id: sourceId }, contentOrigin: "automated" } });
+          if (!reading.events) { wait(); continue; }
+          answers = this.fromFile(reading.events, base, reading.ai);
+        }
+      }
+      page.detail = noEvent ? { ...page.detail, _notEvent: true } : this.fromAnswers(page.detail, answers);
+      await remember(page);
+    }
+
+    for (const [i, page] of pages) {
+      if (held.has(i) || gone.has(i)) continue;
+      const candidate = candidates[i];
+      if (!candidate.startsAt && page.detail._over) { gone.set(i, OVER); continue; }
+      if (candidate._open && page.detail._notEvent) { gone.set(i, "objava ne najavljuje događaj"); continue; }
+      candidates[i] = this.completed(candidate, page, parsed.sourceUrl);
+    }
+    candidates.forEach((candidate, i) => {
+      if (held.has(i) || gone.has(i) || candidate.startsAt || !candidate._open) return;
+      if (candidate._fallback) candidates[i] = stampDated(candidate, { ...candidate, ...candidate._fallback, warnings: [...candidate.warnings, ...candidate._fallback.warnings], missingFields: candidate.missingFields.filter((field) => field !== "startsAt") }, parsed.sourceUrl);
+      else if (candidate.category === "ostalo") gone.set(i, "ne navodi datum");
+      else candidates[i] = { ...candidate, warnings: [...candidate.warnings, NO_DATE] };
+    });
+    const leftOut = [...gone].map(([i, reason]) => ({ title: candidates[i].title, url: candidates[i].sourceUrl, reason }));
+    return { parsed: { ...parsed, candidates: candidates.filter((_candidate, i) => !held.has(i) && !gone.has(i)) }, waiting: held.size, over: leftOut.filter(({ reason }) => reason === OVER).length, leftOut, unread, failures };
+  }
+
+  /** The model's answers about one event as what its page says: one term, or several. */
+  private fromAnswers(detail: Detail, answers: Candidate[]): Detail {
+    const dated = answers.filter((answer) => answer.startsAt).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+    const [first] = dated.length ? dated : answers;
+    if (!first) return detail;
+    const terms = [...new Map(dated.map((answer) => [answer.startsAt, { startsAt: answer.startsAt, endsAt: answer.endsAt || null, isAllDay: Boolean(answer.isAllDay) }])).values()];
+    return { ...detail, ...first, title: "", description: detail.description, imageUrl: detail.imageUrl, ...(terms.length > 1 ? { occurrences: terms, endsAt: "" } : {}) };
+  }
+
+  /** The candidate with what its own page adds. What the listing itself said stands. */
+  private completed(candidate: Candidate, { url, body, detail }: { url: string; body: string; detail: Detail }, listingUrl: string): Candidate {
+    // A real image already carried by the listing's structured data beats
+    // anything scraped off the detail page — sites increasingly serve a
+    // per-event *generated* og:image (title text on a branded background),
+    // which looks specific enough to pass any filename check but is not
+    // the event's poster.
+    const imageUrl = [candidate.imageUrl, detail.imageUrl].find((image) => image && !this.isGenericImage(image)) ?? this.findMatchingImage(candidate.title, body, url);
+    // The hour the listing left out, where the page puts it on the same day.
+    const sameDay = candidate.startsAt && detail.startsAt && zagrebDateKey(new Date(candidate.startsAt)) === zagrebDateKey(new Date(detail.startsAt));
+    const withHour = Boolean(candidate._hourMissing && sameDay && !detail.isAllDay);
+    const dated = !candidate.startsAt && Boolean(detail.startsAt);
+    const when = dated || withHour ? { startsAt: detail.startsAt, endsAt: detail.endsAt, isAllDay: detail.isAllDay, occurrences: detail.occurrences } : {};
+    // Which tracked fields the own page supplied: an editor's later
+    // corrections of those belong to its reading, not to the listing's.
+    const _enrichedFields = [...(["startsAt", "endsAt", "venueName", "address"] as const).filter((field) => !candidate[field] && detail[field]), ...(dated && detail.occurrences?.length ? ["occurrences"] : [])];
+    const merged: Candidate = {
+      ...candidate, ...when,
+      ...(_enrichedFields.length ? { _enrichedFields, ...(detail._ai ? { _aiEnrich: detail._ai } : {}) } : {}),
+      description: detail.description || candidate.description, imageUrl,
+      venueName: candidate.venueName || detail.venueName, address: candidate.address || detail.address, ticketUrl: candidate.ticketUrl || detail.ticketUrl,
+      priceText: candidate.priceText || (candidate.isFree === true ? "" : detail.priceText), isFree: candidate.isFree ?? (candidate.priceText ? null : detail.isFree),
+      organizerName: candidate.organizerName || detail.organizerName, sourceUrl: url, confidence: Math.max(candidate.confidence, detail.confidence),
+      warnings: [...new Set([...candidate.warnings.filter((warning) => !withHour || warning !== NO_HOUR), ...(dated ? detail.warnings : [])])],
+    };
+    // What is missing is a fact about the merged candidate, not about the
+    // page: a film's page has no screening times, and the listing had them.
+    // The listing's own flags stay, but for what is now filled in (a fallback
+    // such as category "ostalo" was never empty, so its flag stays).
+    const value = (some: ParsedEventCandidate, field: string) => some[field as keyof ParsedEventCandidate];
+    const filled = (field: string) => !value(candidate, field) && Boolean(value(merged, field));
+    merged.missingFields = [...new Set([...candidate.missingFields.filter((field) => !filled(field)), ...(["title", "startsAt", "city"] as const).filter((field) => !merged[field])])];
+    return dated ? stampDated(candidate, merged, listingUrl) : merged;
   }
 
   /** What an undated event's own page said within the last week, unless the date it gave has passed: then the next edition may be up. */
-  private async rememberedDetail(sourceId: number, detailUrl: string): Promise<ParsedEventCandidate | undefined> {
+  private async rememberedDetail(sourceId: number, detailUrl: string): Promise<Detail | undefined> {
     const item = await this.prisma.discoveredSourceItem.findUnique({ where: this.itemKey(sourceId, normalizeUrl(detailUrl, detailUrl) ?? detailUrl), select: { parsedDetail: true } });
-    const detail = item?.parsedDetail as (ParsedEventCandidate & { _readAt?: string }) | null | undefined;
+    const detail = item?.parsedDetail as Detail | null | undefined;
     if (!detail?._readAt || Date.now() - Date.parse(detail._readAt) > READ_AGAIN_MS) return undefined;
     return detail.startsAt && !settleCandidates({ sourceUrl: detailUrl, sourceType: "single", candidates: [detail] }).candidates.length ? undefined : detail;
   }

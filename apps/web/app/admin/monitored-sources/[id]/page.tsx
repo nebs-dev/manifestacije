@@ -226,6 +226,14 @@ export default function MonitoredSourceDetailPage({ params }: { params: { id: st
                     <TableCell><StatusBadge status={run.status} /></TableCell>
                     <TableCell className="max-w-[480px] text-sm">
                       <span className={run.status === "FAILED" ? "text-destructive" : undefined}>{runSummary(run)}</span>
+                      {run.result?.leftOut?.length ? (
+                        <details className="mt-1 text-xs text-muted-foreground">
+                          <summary className="cursor-pointer">Što je izostavljeno i zašto</summary>
+                          <ul className="mt-1 list-disc pl-4">
+                            {run.result.leftOut.map((item) => <li key={`${item.url}|${item.title}`}>{/^https?:\/\//.test(item.url) ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{item.title}</a> : item.title}: {item.reason}</li>)}
+                          </ul>
+                        </details>
+                      ) : null}
                     </TableCell>
                     <TableCell className="text-right">
                       {run.result?.eventSourceId ? (

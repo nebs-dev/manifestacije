@@ -24,6 +24,7 @@ describe("what a source now says differently", () => {
   it("names each change", () => {
     expect(differencesFrom(held(), held({ startsAt: "2027-01-09T18:00:00Z", priceText: "8 €", venueName: "Gradska knjižnica" }))).toEqual(["termin", "mjesto „Gradska knjižnica”", "cijena „8 €”"]);
     expect(differencesFrom(held(), held({ title: "Koncert tamburaša – OTKAZANO" }))).toEqual(["prema izvoru je otkazano"]);
+    expect(differencesFrom(held(), held({ title: "ODGOĐENO: Koncert tamburaša" }))).toEqual(["prema izvoru je odgođeno"]);
     expect(differencesFrom(held(), held({ title: "Predavanje o pčelama" }))).toEqual(["naslov „Predavanje o pčelama”"]);
   });
   it("sees an exhibition that was extended", () => {

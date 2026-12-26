@@ -16,6 +16,7 @@ import { AdminController } from "./admin/admin.controller";
 import { AdminService } from "./admin/admin.service";
 import { RevalidateService } from "./admin/revalidate.service";
 import { AiEventParserService } from "./ai-parser/ai-event-parser.service";
+import { DiscoveryReader } from "./ai-parser/discovery-reader";
 import { AdminDuplicateCheckController, OrganizerDuplicateCheckController } from "./duplicates/duplicates.controller";
 import { DuplicatesService } from "./duplicates/duplicates.service";
 import { EventsService } from "./events/events.service";
@@ -164,6 +165,7 @@ export class HealthController {
     RevalidateService,
     UploadsService,
     AiEventParserService,
+    DiscoveryReader,
     DuplicatesService,
     Geocoder,
     LocationsService,

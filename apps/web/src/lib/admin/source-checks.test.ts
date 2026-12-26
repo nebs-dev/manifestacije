@@ -13,6 +13,11 @@ describe("what a check of a source did", () => {
     expect(runSummary(run({ outcome: "postponed", partial: true, counts: { new: 1 } }))).toBe("1 za pregled. Dio popisa nije pročitan; provjerite izvor. Ostatak se čita u sljedećim provjerama.")
     expect(leftUndone({ outcome: "changed", toRetry: 2 })).toEqual(["Neke stranice nisu odgovorile; pokušat će se ponovno."])
     expect(leftUndone(null)).toEqual([])
+    expect(leftUndone({ outcome: "postponed", ai: { calls: 1, costUsd: 0.2, postponed: 3 } })).toEqual(["AI čitanje dijela sadržaja je odgođeno; ostatak se čita u sljedećim provjerama."])
+    expect(leftUndone({ outcome: "changed", ai: { calls: 0, costUsd: 0, postponed: 0, resting: 1 } })[0]).toContain("miruje")
+  })
+  it("says how much was taken for no event", () => {
+    expect(runSummary(run({ outcome: "changed", leftOutCount: 12, counts: { new: 1, expired: 859 } }))).toBe("1 za pregled, 859 prošlo, 12 nije događaj ili nema datum")
   })
   it("still reads checks from before the counts existed", () => {
     expect(runSummary(run({ outcome: "changed", itemsFound: 5, itemsNew: 2, candidatesCreated: 1 }))).toBe("5 stavki, 2 novih, 1 kandidata kreirano")

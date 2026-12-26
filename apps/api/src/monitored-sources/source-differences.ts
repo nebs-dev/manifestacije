@@ -30,13 +30,19 @@ const lastDay = (term: Term) => (term.end && term.end > term.start ? zagrebDateK
 /** Every term the source states is one the event has. An hour the event does not have is something new; one the source leaves out is not. */
 export function sameTerms(stated: Pick<Held, "startsAt" | "endsAt" | "isAllDay" | "occurrences">, held: Pick<Held, "startsAt" | "endsAt" | "isAllDay" | "occurrences">): boolean {
   const own = termsOf(held);
-  return termsOf(stated).every((term) => own.some((other) => (term.hour
+  // Opening hours say nothing against a run of whole days.
+  const run = (term: Term) => lastDay(term) > firstDay(term);
+  return termsOf(stated).every((term) => own.some((other) => (term.hour && !(run(term) && run(other) && !other.hour)
     ? other.hour && term.start.getTime() === other.start.getTime()
     : firstDay(other) <= firstDay(term) && firstDay(term) <= lastDay(other))));
 }
 
-const CANCELLED = /(?<!\p{L})otkazan[aeio]?(?!\p{L})/iu;
-export const isCancelled = (title?: string | null) => CANCELLED.test(title ?? "");
+const CANCELLED = /(?<!\p{L})(?:otkazan[aeio]?|otkazuj[eu]|ne odr[zž]ava(?:ju)? se|ne[cć]e se odr[zž]ati)(?!\p{L})/iu;
+const POSTPONED = /(?<!\p{L})(?:odgo[đd]en[aeio]?|odga[đd]a(?:ju)?|odgod[aeiu])(?!\p{L})/iu;
+/** "Otkazano vjenčanje" is the name of a play; "Otkazan koncert" and "OTKAZANO Kandžija" are notices. */
+const NAMED_SO = /^\s*[„"]?(?:Otkazan|otkazan)[aeio]?\s+(?!(?:je|su)\s|koncert|predstav|projekcij|utrk|festival|program|nastup|izvedb|radionic|turnir|do[cč]ek|sve[cč]an|doga[đd]|manifestacij|gostovanj|susret|izlo[zž]b|sajam|otvorenj|utakmic|kviz)\p{Ll}/u;
+export const isCancelled = (title?: string | null) => CANCELLED.test(title ?? "") && !NAMED_SO.test(title ?? "");
+export const isPostponed = (title?: string | null) => POSTPONED.test(title ?? "");
 
 /** `place` is left out when two sources merely word one place in two ways, which the match has already weighed. */
 export function differencesFrom(held: Held, stated: Held, { place = true } = {}): string[] {
@@ -46,6 +52,7 @@ export function differencesFrom(held: Held, stated: Held, { place = true } = {})
   };
   const found: string[] = [];
   if (isCancelled(stated.title) && !isCancelled(held.title)) found.push("prema izvoru je otkazano");
+  else if (isPostponed(stated.title) && !isPostponed(held.title)) found.push("prema izvoru je odgođeno");
   else if (place && other(held.title, stated.title) && coreTitleSimilarity(held.title, stated.title, held.cityName ?? "") < 0.5) found.push(`naslov „${stated.title}”`);
   if (termsOf(held).length && !sameTerms(stated, held)) found.push("termin");
   else {
@@ -55,7 +62,11 @@ export function differencesFrom(held: Held, stated: Held, { place = true } = {})
   if (place && other(held.cityName, stated.cityName)) found.push(`grad „${stated.cityName}”`);
   if (place && other(held.venueName, stated.venueName)) found.push(`mjesto „${stated.venueName}”`);
   if (place && other(held.address, stated.address)) found.push(`adresa „${stated.address}”`);
-  if (other(held.priceText, stated.priceText)) found.push(`cijena „${stated.priceText}”`);
+  // "15 € (do 10. siječnja)" names one price.
+  const amounts = (value?: string | null) => (value?.match(/\d+(?:[.,]\d+)?(?=\s*(?:€|eur))/gi) ?? value?.match(/\d+(?:[.,]\d+)?/g) ?? []).map((amount) => Number(amount.replace(",", ".")));
+  const [asked, said] = [amounts(held.priceText), amounts(stated.priceText)];
+  // "5 €" is in "15 €" as a text, and not as a price. Of "10 €, djeca 5 €" each has to be known.
+  if (asked.length && said.length ? !said.every((amount) => asked.includes(amount)) : other(held.priceText, stated.priceText)) found.push(`cijena „${stated.priceText}”`);
   if (typeof stated.isFree === "boolean" && typeof held.isFree === "boolean" && stated.isFree !== held.isFree) found.push(stated.isFree ? "ulaz slobodan" : "ulaz se plaća");
   return found;
 }

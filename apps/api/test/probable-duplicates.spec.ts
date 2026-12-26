@@ -1,4 +1,4 @@
-import { coreTitleSimilarity, sameName, matchDuplicate, probableDuplicate, type DuplicateInput, type DuplicateRecord } from "../src/duplicates/duplicate-matching";
+import { coreTitleSimilarity, matchDuplicate, probableDuplicate, sameName, type DuplicateInput, type DuplicateRecord } from "../src/duplicates/duplicate-matching";
 import { findDuplicatePairs } from "../src/content-quality/content-quality";
 
 const existing = (over: Partial<DuplicateRecord> = {}): DuplicateRecord => ({
@@ -96,5 +96,44 @@ describe("two names of one event", () => {
   ])("%s / %s: %s", (a, b, same) => {
     expect(sameName(a, b, "Đakovo")).toBe(same);
     expect(sameName(b, a, "Đakovo")).toBe(same);
+  });
+});
+
+describe("a title that repeats the place", () => {
+  const show = (over: Partial<DuplicateRecord>) => existing({ id: 1550, title: "Prljavo kazalište - Osijek", cityId: 1, cityName: "Osijek", address: null, startsAt: "2027-02-13T19:00:00Z", ...over });
+  const said = (over: Partial<DuplicateInput>): DuplicateInput => ({ cityName: "Osijek", startsAt: "2027-02-13T19:00:00Z", ...over });
+  it("is compared without the hall it stands in", () => {
+    expect(probableDuplicate(said({ title: "Dvorana Gradski vrt: Koncert Prljavo kazalište", venueName: "Dvorana Gradski vrt, Osijek" }), show({}))).toMatchObject({ kind: "same", certain: true });
+    expect(probableDuplicate(said({ title: "Prljavo kazalište u Gradskom vrtu", venueName: "Dvorana Gradski vrt" }), show({ venue: { name: "Dvorana Gradski vrt" } }))).toMatchObject({ kind: "same", certain: true });
+    expect(probableDuplicate(said({ title: "Novogodišnji koncert 2026. u Hrvatskom narodnom kazalištu Osijek", venueName: "Hrvatsko narodno kazalište" }),
+      show({ title: "Novogodišnji koncert", venue: { name: "Hrvatsko narodno kazalište u Osijeku" } }))).toMatchObject({ kind: "same", certain: true });
+  });
+  it("still tells two acts in one hall apart", () => {
+    const match = probableDuplicate(said({ title: "Dvorana Gradski vrt: Koncert Nina Badrić", venueName: "Dvorana Gradski vrt" }), show({ title: "Dvorana Gradski vrt: Koncert Prljavo kazalište", venue: { name: "Dvorana Gradski vrt" } }));
+    expect(match?.certain ?? false).toBe(false);
+    // One word of the hall in a title is no mention of the hall.
+    expect(coreTitleSimilarity("Jurski park", "Jurski svijet", "Osijek", ["Gradski park"])).toBe(0.5);
+  });
+  it("keeps a title that is nothing but the place", () => {
+    expect(coreTitleSimilarity("Muzej Slavonije", "Muzej Slavonije", "Osijek", ["Muzej Slavonije"])).toBe(1);
+  });
+  it("does not take a town for a hall", () => {
+    const race = show({ title: "Novogodišnja utrka", venue: { name: "Promenada" } });
+    expect(probableDuplicate(said({ title: "Osijek: Novogodišnja utrka", venueName: "Osijek" }), race)).toMatchObject({ kind: "same", certain: false });
+    // The same edition at the same hour needs no hall.
+    expect(probableDuplicate(said({ title: "Osijek: 44. Novogodišnja utrka", venueName: "Osijek" }), show({ title: "44. Novogodišnja utrka", venue: { name: "Promenada" } }))).toMatchObject({ kind: "same", certain: true });
+  });
+  it("lets the halls tell two events apart when they are two halls", () => {
+    expect(probableDuplicate(said({ title: "Dom kulture Retfala: Dječja igraonica", venueName: "Dom kulture Retfala" }), show({ title: "Gradska galerija Osijek: Dječja igraonica", venue: { name: "Gradska galerija Osijek" } }))).toBeNull();
+  });
+  it.each<[string, Partial<DuplicateInput>, Partial<DuplicateRecord>]>([
+    ["a hall only one of them names", { title: "Doček Nove godine", venueName: "Osijek" }, { title: "Doček Nove godine – Dvorana Gradski vrt", venue: { name: "Dvorana Gradski vrt" } }],
+    ["no hall in either", { title: "Božićni koncert" }, { title: "Božićni koncert" }],
+    ["two addresses", { title: "Gradska knjižnica: Radionica origamija", venueName: "Gradska knjižnica", address: "Europska avenija 24" }, { title: "Radionica origamija", address: "Trg slobode 1" }],
+    ["a number that is the hall's and the film's", { title: "Dvorana 2: Shrek 2", venueName: "Dvorana 2" }, { title: "Shrek", venue: { name: "Dvorana 2" } }],
+    ["two halls of one house", { title: "Sajam cvijeća", venueName: "Dvorana A" }, { title: "Sajam cvijeća", venue: { name: "Dvorana" } }],
+    ["a whole-day event with no hall", { title: "Advent u Osijeku", isAllDay: true }, { title: "Advent u Tvrđi", isAllDay: true, venue: { name: "Tvrđa" } }],
+  ])("is never certain with %s", (_name, a, b) => {
+    expect(probableDuplicate(said(a), show(b))?.certain ?? false).toBe(false);
   });
 });

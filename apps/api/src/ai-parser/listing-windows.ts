@@ -122,14 +122,14 @@ export function statedDates(text: string): string[] {
 }
 
 const SOON_DAYS = 150;
+const POSTED_DAYS = 45;
 const DAY_MONTH = /\b(\d{1,2})\s*\.\s*(\d{1,2})\s*\.(?!\s*\d)/g;
 const DAY_MONTH_NAME = new RegExp(`\\b(\\d{1,2})\\s*\\.?\\s*(${Object.keys(MONTHS).join("|")})\\b(?!\\s*,?\\s*20\\d{2})`, "g");
 
 /**
  * Days named without a year that fall within the coming months. They say
- * less than a dated one, so they count only for a window that states no past
- * date: there "25. siječnja" is this winter's, while beside last year's dates
- * it is part of the archive.
+ * less than a dated one: "25. siječnja" is this winter's, but beside last
+ * year's dates it is part of the archive (`isArchive`).
  */
 export function daysAhead(text: string, today: string): number {
   const folded = fold(text), start = Date.parse(`${today}T12:00:00Z`);
@@ -143,6 +143,9 @@ export function daysAhead(text: string, today: string): number {
   for (const m of folded.matchAll(DAY_MONTH_NAME)) add(+m[1], MONTHS[m[2]]);
   return found.size;
 }
+
+/** The dates of an archive are old; one of the last weeks is the day an announcement was posted. */
+const isArchive = (dates: string[], today: string) => !dates.some((date) => date < today && Date.parse(today) - Date.parse(date) <= POSTED_DAYS * 86_400_000);
 
 /** Paragraph blocks, with any single block too big for one window hard-split
  *  so packing can never be defeated by a page that emits no blank lines. */
@@ -228,7 +231,7 @@ export function selectListingWindows(input: {
       ...window,
       upcoming: dates.filter((date) => date >= today).length,
       past,
-      soon: past ? 0 : daysAhead(window.text, today),
+      soon: past && isArchive(dates, today) ? 0 : daysAhead(window.text, today),
     };
   });
 

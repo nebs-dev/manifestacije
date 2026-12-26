@@ -1,6 +1,6 @@
 import { parseRobots, robotsAllow } from "../src/monitored-sources/robots";
 import { nextCheckAfter } from "../src/monitored-sources/source-pacing";
-import { AiBudget, forgetSpendingForTests } from "../src/monitored-sources/ai-budget";
+import { AiBudget } from "../src/monitored-sources/ai-budget";
 import { decodeText } from "../src/monitored-sources/source-fetch";
 
 describe("robots.txt", () => {
@@ -31,29 +31,82 @@ it("a source that offers nothing is visited less and less, up to once a week", (
 
 describe("the AI budget of automated reading", () => {
   const usage = (tokens: number) => ({ usage: { input_tokens: tokens, output_tokens: 0 }, model: "claude-haiku-4-5", promptVersion: "x" });
-  beforeEach(forgetSpendingForTests);
+  type Job = { id: number; source: number; ai?: { costUsd: number; reservedUsd: number } };
+  /** The day's jobs, one transaction at a time, as the advisory lock has it. */
+  function day(...jobs: Job[]) {
+    const rows = new Map(jobs.map((job) => [job.id, job]));
+    let queue = Promise.resolve<unknown>(undefined), broken = false;
+    const ingestionJob = { update: async ({ where, data }: { where: { id: number }; data: { result: { ai: Job["ai"] } } }) => { if (broken) throw new Error("down"); rows.get(where.id)!.ai = structuredClone(data.result.ai); } };
+    const spent = (source?: number) => [...rows.values()].filter((job) => !source || job.source === source).reduce((sum, { ai }) => sum + (ai ? ai.costUsd + ai.reservedUsd : 0), 0);
+    let paidChecks: { brought: number; at: Date }[] = [];
+    const prisma = {
+      ingestionJob, $queryRaw: async () => paidChecks,
+      $transaction: (work: (tx: unknown) => Promise<unknown>) => {
+        const run = queue.then(() => work({ ingestionJob, $queryRaw: async (parts: TemplateStringsArray, ...values: number[]) => (parts.join("").includes("advisory") ? [] : [{ spent: spent(), own: spent(values[0]) }]) }));
+        queue = run.catch(() => undefined);
+        return run;
+      },
+    };
+    return { budget: (id: number) => new AiBudget(prisma as never, id, rows.get(id)!.source), ai: (id: number) => rows.get(id)!.ai, breakDown: () => { broken = true; }, earlier: (checks: typeof paidChecks) => { paidChecks = checks; } };
+  }
   afterEach(() => { delete process.env.DISCOVERY_AI_DAILY_USD; delete process.env.DISCOVERY_AI_CHECK_USD; });
-  it("counts what calls cost and says no before the limit, not after", () => {
-    process.env.DISCOVERY_AI_CHECK_USD = "0.1";
-    const budget = new AiBudget(0);
-    expect(budget.allows()).toBe(true);
-    budget.onUsage(usage(60_000));
-    expect(budget.use).toMatchObject({ calls: 1, inputTokens: 60_000, costUsd: 0.06 });
-    expect(budget.allows()).toBe(false);
-    expect(budget.use.postponed).toBe(1);
+
+  it("sets the most a request can cost aside before it is made, and settles it with what it did cost", async () => {
+    const today = day({ id: 1, source: 1 });
+    const budget = today.budget(1);
+    let during: unknown;
+    expect(await budget.spend(0.02, async (onUsage) => { during = today.ai(1); onUsage(usage(6_000)); return "ok"; })).toBe("ok");
+    expect(during).toMatchObject({ reservedUsd: 0.02, costUsd: 0 });
+    expect(today.ai(1)).toMatchObject({ calls: 1, inputTokens: 6_000, costUsd: 0.006, reservedUsd: 0 });
   });
-  it("shares one day between checks running side by side, and with the ones before", () => {
-    process.env.DISCOVERY_AI_DAILY_USD = "0.3";
-    const [first, second] = [new AiBudget(0.1), new AiBudget(0.1)];
-    expect([first.allows(), second.allows()]).toEqual([true, true]);
-    first.onUsage(usage(170_000));
-    expect(second.allows()).toBe(false);
-    expect(new AiBudget(0.1).allows()).toBe(false);
+  it("never goes over the day, however many checks ask at once", async () => {
+    process.env.DISCOVERY_AI_DAILY_USD = "0.05";
+    const today = day(...[1, 2, 3, 4, 5].map((id) => ({ id, source: id })));
+    const request = jest.fn(async (onUsage: (info: ReturnType<typeof usage>) => void) => { onUsage(usage(20_000)); return true; });
+    const answers = await Promise.all([1, 2, 3, 4, 5].map((id) => today.budget(id).spend(0.02, request)));
+    expect(answers.filter(Boolean)).toHaveLength(2);
+    expect(request).toHaveBeenCalledTimes(2);
   });
-  it("spends nothing while it cannot tell what was spent", () => { expect(new AiBudget(null).allows()).toBe(false); });
-  it("zero switches model calls off", () => {
+  it("gives one source no second helping on the same day", async () => {
+    process.env.DISCOVERY_AI_CHECK_USD = "0.03";
+    const today = day({ id: 1, source: 7, ai: { costUsd: 0.02, reservedUsd: 0 } }, { id: 2, source: 7 }, { id: 3, source: 8 });
+    const own = today.budget(2);
+    expect(await own.spend(0.02, async () => true)).toBeNull();
+    expect(own.use.postponed).toBe(1);
+    expect(await today.budget(3).spend(0.02, async () => true)).toBe(true);
+  });
+  it("counts a request that failed without a word as paid in full, and one refused at the door as free", async () => {
+    const today = day({ id: 1, source: 1 }, { id: 2, source: 2 });
+    await expect(today.budget(1).spend(0.02, async () => { throw new Error("timeout"); })).rejects.toThrow("timeout");
+    expect(today.ai(1)).toMatchObject({ costUsd: 0.02, reservedUsd: 0 });
+    await expect(today.budget(2).spend(0.02, async () => { throw new Error("401"); }, () => true)).rejects.toThrow("401");
+    expect(today.ai(2)).toMatchObject({ costUsd: 0, reservedUsd: 0 });
+  });
+  it("keeps counting what a stopped check had set aside", async () => {
+    process.env.DISCOVERY_AI_DAILY_USD = "0.05";
+    const today = day({ id: 1, source: 1, ai: { costUsd: 0, reservedUsd: 0.04 } }, { id: 2, source: 2 });
+    expect(await today.budget(2).spend(0.02, async () => true)).toBeNull();
+  });
+  it("spends nothing while it cannot write down what it spends, nor when model calls are switched off", async () => {
+    const request = jest.fn(async () => true);
+    const today = day({ id: 1, source: 1 });
+    today.breakDown();
+    expect(await today.budget(1).spend(0.01, request)).toBeNull();
     process.env.DISCOVERY_AI_DAILY_USD = "0";
-    expect(new AiBudget(0).allows()).toBe(false);
+    expect(await day({ id: 1, source: 1 }).budget(1).spend(0.01, request)).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+  it("lets a source rest whose paid reading keeps bringing nothing, and tries again after a week", async () => {
+    const today = day({ id: 1, source: 1 });
+    const checks = (days: number, brought = 0) => [0, 1, 2].map((n) => ({ brought, at: new Date(Date.now() - (days + n) * 86_400_000) }));
+    today.earlier(checks(1));
+    const resting = today.budget(1);
+    expect(await resting.spend(0.01, async () => true)).toBeNull();
+    expect(resting.use).toMatchObject({ resting: 1, postponed: 0 });
+    today.earlier(checks(8));
+    expect(await today.budget(1).spend(0.01, async () => true)).toBe(true);
+    today.earlier(checks(1, 1));
+    expect(await today.budget(1).spend(0.01, async () => true)).toBe(true);
   });
 });
 

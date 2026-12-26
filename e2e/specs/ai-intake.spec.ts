@@ -54,10 +54,10 @@ test("@critical a PDF programme becomes a batch: a probable duplicate stays out,
   const run = unique("E2E program");
   const dates: [FixtureDate, FixtureDate, FixtureDate] = [futureDate(40), futureDate(41), futureDate(42)];
   const titles: [string, string, string] = [`${run} prva`, `${run} druga`, `${run} treca`];
-  // Its own venue for the two new ones: an event another spec or browser made
+  // Its own venue and address for the two new ones: an event another spec or browser made
   // on the same day at the same place would rightly be flagged as a duplicate.
   const venues = [`${run} dvorana`, `${run} dvorana`, "Gradski park"];
-  const candidates = titles.map((title, i) => wellFormedCandidate({ title, date: dates[i]!, dateText: numeric(dates[i]!), venueName: venues[i]! }).candidate);
+  const candidates = titles.map((title, i) => wellFormedCandidate({ title, date: dates[i]!, dateText: numeric(dates[i]!), venueName: venues[i]!, ...(i < 2 ? { address: `${run} ulica ${i + 1}` } : {}) }).candidate);
   // The third already exists on the site.
   await createPublishedEvent(adminApi, { title: titles[2], date: dates[2], cityName: "Osijek" });
   await ai.willReturn(candidates);

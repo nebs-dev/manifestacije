@@ -183,6 +183,10 @@ describe("days named without a year", () => {
     expect(windows.map((window) => /Koncert|Arhiva|Sajam/.exec(window.text)?.[0])).toEqual(["Koncert", "Sajam"]);
     expect(beyond).toBe(0);
   });
+  it("does not take the day a post was published for an archive", () => {
+    const text = [long("Koncert 5.1.2027."), long("Objavljeno 20.12.2026. Tribina 15. siječnja u 20 h")].join("\n\n");
+    expect(selectListingWindows({ text, now, maxWindows: 5 }).windows).toHaveLength(2);
+  });
   it("counts what it leaves out", () => {
     const text = Array.from({ length: 5 }, (_, n) => long(`Koncert ${n + 5}.01.2027.`)).join("\n\n");
     expect(selectListingWindows({ text, now, maxWindows: 2 })).toMatchObject({ beyond: 3, reason: "selected" });

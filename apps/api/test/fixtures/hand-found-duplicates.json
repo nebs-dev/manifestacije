@@ -1,0 +1,307 @@
+[
+ {
+  "candidate": {
+   "title": "EMANUEL- AMBIJENTALNA PREDSTAVA, KULTURNI CENTAR VINKOVCI",
+   "startsAt": "2026-12-27T20:00:00+01:00",
+   "venueName": "PARK LENIJE",
+   "address": "Ulica Hansa Dietricha Genschera",
+   "city": "Vinkovci"
+  },
+  "event": {
+   "id": 1735,
+   "title": "Ambijentalna predstava Emanuel u Vinkovcima",
+   "startsAt": "2026-12-27T19:00:00Z",
+   "cityName": "Vinkovci",
+   "venueName": null,
+   "address": null
+  }
+ },
+ {
+  "candidate": {
+   "title": "Park Lenije Vinkovci: Ambijentalna predstava ”Emanuel”",
+   "startsAt": "2026-12-27T20:00:00+01:00",
+   "venueName": "Vinkovci",
+   "address": "Ulica Hansa Dietricha Genschera",
+   "city": "Vinkovci"
+  },
+  "event": {
+   "id": 1735,
+   "title": "Ambijentalna predstava Emanuel u Vinkovcima",
+   "startsAt": "2026-12-27T19:00:00Z",
+   "cityName": "Vinkovci",
+   "venueName": null,
+   "address": null
+  }
+ },
+ {
+  "candidate": {
+   "title": "8. Đakovačka božićna utrka",
+   "startsAt": "2026-12-26T17:00:00+01:00",
+   "endsAt": "2026-12-26T19:00:00+01:00",
+   "venueName": "Đakovo",
+   "address": "Đakovo",
+   "city": "Đakovo"
+  },
+  "event": {
+   "id": 1734,
+   "title": "Trčanje u božićnom ruhu: Đakovo staje na start 26. prosinca",
+   "startsAt": "2026-12-26T16:00:00Z",
+   "cityName": "Đakovo",
+   "venueName": "zgrada Gradske uprave",
+   "address": null
+  }
+ },
+ {
+  "candidate": {
+   "title": "Club Oxygene: Kandžija – imendanski koncert u Osijeku",
+   "startsAt": "2026-12-26T20:00:00+01:00",
+   "venueName": "Klub Oxygene",
+   "address": "Županijska ulica 9",
+   "city": "Osijek"
+  },
+  "event": {
+   "id": 1765,
+   "title": "Kandžija: imendanski koncert",
+   "startsAt": "2026-12-26T19:00:00Z",
+   "cityName": "Osijek",
+   "venueName": "Club Oxygene",
+   "address": "Županijska ulica 7"
+  }
+ },
+ {
+  "candidate": {
+   "title": "Dvorac Prandau-Normann: ”Božićno Vasharenje – sviramo za njih”",
+   "startsAt": "2026-12-26T20:00:00+01:00",
+   "venueName": "Valpovo",
+   "address": "Dvorac Norman-Prandau 1",
+   "city": "Valpovo"
+  },
+  "event": {
+   "id": 1744,
+   "title": "BOŽIĆNO VASHARENJE",
+   "startsAt": "2026-12-26T19:00:00Z",
+   "cityName": "Valpovo",
+   "venueName": "Dvorac Prandau-Normann, Podrum stage",
+   "address": "Ul. Dvorac Norman-Prandau 1, Valpovo"
+  }
+ },
+ {
+  "candidate": {
+   "title": "Slavonski Brod: Koncert Aca Lukas",
+   "startsAt": "2026-12-27T20:30:00+01:00",
+   "venueName": "Slavonski Brod",
+   "address": "Ulica Eugena Kumičića bb"
+  },
+  "event": {
+   "id": 641,
+   "title": "Aca Lukas",
+   "startsAt": "2026-12-27T18:00:00Z",
+   "cityName": "Slavonski Brod",
+   "venueName": "Dvorana Brod",
+   "address": "Ulica 108. brigade ZNG"
+  }
+ },
+ {
+  "candidate": {
+   "title": "Gospodarski centar Osijek: 12. WineOS festival",
+   "startsAt": "2027-01-15T16:00:00+01:00",
+   "endsAt": "2027-01-15T22:00:00+01:00",
+   "venueName": "Gospodarski centar Osijek",
+   "address": "Gospodarska zona 10",
+   "city": "Osijek"
+  },
+  "event": {
+   "id": 1278,
+   "title": "WineOS – festival vina, delicija i ugodnog življenja",
+   "startsAt": "2027-01-15T14:00:00Z",
+   "endsAt": "2027-01-16T20:00:00Z",
+   "cityName": "Osijek",
+   "venueName": null,
+   "address": "Gospodarska zona 10, Osijek",
+   "occurrences": [
+    {
+     "startsAt": "2027-01-15T14:00:00Z",
+     "endsAt": "2027-01-15T20:00:00Z"
+    },
+    {
+     "startsAt": "2027-01-16T14:00:00Z",
+     "endsAt": "2027-01-16T20:00:00Z"
+    }
+   ]
+  }
+ },
+ {
+  "candidate": {
+   "title": "Dom kulture Antin: 23. Zimsko spremanje",
+   "startsAt": "2027-01-16T19:00:00+01:00",
+   "venueName": "Antin",
+   "address": "Ulica Ivana Gundulića 85",
+   "city": "Antin"
+  },
+  "event": {
+   "id": 1556,
+   "title": "ZIMSKO SPREMANJE 2027",
+   "startsAt": "2027-01-16T18:00:00Z",
+   "cityName": "Antin",
+   "venueName": "Dom Kulture, Antin",
+   "address": "Srednja ulica 8"
+  }
+ },
+ {
+  "candidate": {
+   "title": "Dvorana Gradski vrt: Koncert Nina Badrić i Ante Gelo Acoustic Orchestra",
+   "startsAt": "2027-02-06T20:00:00+01:00"
+  },
+  "event": {
+   "id": 1214,
+   "title": "Koncert – Nina Badrić & Ante Gelo",
+   "startsAt": "2027-02-06T19:00:00Z",
+   "endsAt": "2027-02-06T22:30:00Z",
+   "cityName": "Osijek",
+   "venueName": "Dvorana Gradski vrt",
+   "address": "Kneza Trpimira 23"
+  }
+ },
+ {
+  "candidate": {
+   "title": "Osijek: Koncert Seke Aleksić",
+   "startsAt": "2027-02-13T20:00:00+01:00",
+   "endsAt": "2027-02-13T23:00:00+01:00",
+   "venueName": "Parking kod bivšeg Peveca u Retfali",
+   "city": "Osijek"
+  },
+  "event": {
+   "id": 1802,
+   "title": "Valentinovo Uz Seku Aleksić",
+   "startsAt": "2027-02-13T19:00:00Z",
+   "cityName": "Osijek",
+   "venueName": "Retail park Retfala Nova",
+   "address": "Svilajska ulica 35b"
+  }
+ },
+ {
+  "candidate": {
+   "title": "Koncert – Klapa Cambi",
+   "startsAt": "2026-12-26T20:00:00+01:00",
+   "endsAt": "2026-12-26T23:30:00+01:00",
+   "venueName": "Trg svetog Trojstva, Tvrđa"
+  },
+  "event": {
+   "id": 1508,
+   "title": "Grupa Cambi",
+   "startsAt": "2026-12-26T19:00:00Z",
+   "cityName": "Osijek",
+   "venueName": "Trg Svetog Trojstva",
+   "address": null
+  }
+ },
+ {
+  "candidate": {
+   "title": "Advent 2026.: Doček Nove 2027. godine uz Giuliana i Diktatore te Gršu",
+   "startsAt": "2026-12-31T18:00:00+01:00",
+   "endsAt": "2027-01-01T02:00:00+01:00",
+   "venueName": "Trg svetog Trojstva, Tvrđa"
+  },
+  "event": {
+   "id": 1512,
+   "title": "Giuliano i Diktatori te Grše - večernji doček Nove 2027. godine",
+   "startsAt": "2026-12-31T19:00:00Z",
+   "cityName": "Osijek",
+   "venueName": "Trg Svetog Trojstva",
+   "address": null
+  }
+ },
+ {
+  "candidate": {
+   "title": "Adventska vrtna bajka: Kućica Djeda Mraza",
+   "startsAt": "2026-11-28T00:00:00+01:00",
+   "endsAt": "2026-12-28T00:00:00+01:00",
+   "isAllDay": true,
+   "venueName": "Kućica Djeda Mraza",
+   "city": "Čepin"
+  },
+  "event": {
+   "id": 1372,
+   "title": "Kućica Djeda Mraza",
+   "startsAt": "2026-11-27T23:00:00Z",
+   "endsAt": "2026-12-28T22:59:00Z",
+   "isAllDay": true,
+   "cityName": "Čepin",
+   "venueName": null,
+   "address": "Ul. Ljudevita Gaja 28, 31431 Čepin"
+  }
+ },
+ {
+  "candidate": {
+   "title": "Doček Nove 2027. godine uz Tomislava Bralića i klapu Intrade",
+   "startsAt": "2026-12-30T23:00:00.000Z",
+   "venueName": "Trg Ivane Brlić-Mažuranić",
+   "address": "Slavonski Brod",
+   "city": "Slavonski Brod"
+  },
+  "event": {
+   "id": 1657,
+   "title": "Doček Nove godine s Tomislavom Bralićem, klapom Intrade i TS Behar",
+   "startsAt": "2026-12-31T21:00:00Z",
+   "cityName": "Slavonski Brod",
+   "venueName": "Trg Ivane Brlić-Mažuranić",
+   "address": "Trg Ivane Brlić-Mažuranić"
+  }
+ },
+ {
+  "candidate": {
+   "title": "Doček Nove godine",
+   "startsAt": "2026-12-31T11:00:00+01:00",
+   "endsAt": "2026-12-31T13:00:00+01:00",
+   "venueName": "Trg bećarca",
+   "address": "Trg bećarca",
+   "city": "Pleternica"
+  },
+  "event": {
+   "id": 1738,
+   "title": "Nova godina počinje u podne: dječji doček u Pleternici s balonima dobrih želja",
+   "startsAt": "2026-12-31T09:00:00Z",
+   "endsAt": "2026-12-31T13:00:00Z",
+   "cityName": "Pleternica",
+   "venueName": null,
+   "address": null
+  }
+ },
+ {
+  "candidate": {
+   "title": "Novogodišnji koncert HNK u Osijeku i Valpovu",
+   "startsAt": "2026-12-23T20:00:00+01:00",
+   "endsAt": "2026-12-30T23:00:00+01:00",
+   "isAllDay": true,
+   "venueName": "HNK Osijek",
+   "city": "Osijek"
+  },
+  "event": {
+   "id": 1829,
+   "title": "Novogodišnji koncert",
+   "startsAt": "2026-12-27T19:00:00Z",
+   "endsAt": "2026-12-30T19:00:00Z",
+   "cityName": "Osijek",
+   "venueName": "Hrvatsko narodno kazalište u Osijeku",
+   "address": "Županijska 9",
+   "occurrences": [
+    {
+     "startsAt": "2026-12-27T19:00:00Z",
+     "endsAt": null
+    },
+    {
+     "startsAt": "2026-12-28T19:00:00Z",
+     "endsAt": null
+    },
+    {
+     "startsAt": "2026-12-29T19:00:00Z",
+     "endsAt": null
+    },
+    {
+     "startsAt": "2026-12-30T19:00:00Z",
+     "endsAt": null
+    }
+   ]
+  }
+ }
+]

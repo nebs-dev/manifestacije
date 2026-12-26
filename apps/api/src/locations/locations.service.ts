@@ -232,10 +232,12 @@ export class LocationsService {
    * already sees where each one is and creating them costs no lookup. Each
    * distinct place is asked for once, however many candidates share it.
    * `fillAddress` also fills in the street of one that only names its venue.
+   * `knownOnly` asks the provider nothing: an answer on record, or a hall we
+   * have on the map, is used, and the rest is looked up if an event is made of it.
    * One that needs a person says why, in the words of the correction queue.
    * Never fails a parse: what is not settled here is settled after creation.
    */
-  async placeCandidates(parsed: ParsedSourceResult, options: { fillAddress?: boolean } = {}): Promise<ParsedSourceResult> {
+  async placeCandidates(parsed: ParsedSourceResult, options: { fillAddress?: boolean; knownOnly?: boolean } = {}): Promise<ParsedSourceResult> {
     const wanted = new Map<string, { place: Place; indexes: number[] }>();
     parsed.candidates.forEach((candidate, index) => {
       const place = candidatePlace(candidate);
@@ -252,13 +254,17 @@ export class LocationsService {
     try {
       const names = [...new Set([...wanted.values()].map(({ place }) => place.cityName!.trim()))];
       const towns = await this.prisma.city.findMany({ where: { name: { in: names, mode: "insensitive" } }, select: { name: true, lat: true, lng: true } });
-      const known = options.fillAddress ? await this.prisma.venue.findMany({ where: { address: { not: null }, city: { name: { in: names, mode: "insensitive" } } }, select: { name: true, address: true, city: { select: { name: true } } } }) : [];
+      const known = options.fillAddress ? await this.prisma.venue.findMany({ where: { address: { not: null }, city: { name: { in: names, mode: "insensitive" } } }, select: { name: true, address: true, lat: true, lng: true, city: { select: { name: true } } } }) : [];
+      const settled = new Map(options.knownOnly ? (await this.prisma.locationResolution.findMany({ where: { key: { in: [...wanted.keys()] } } })).map((row) => [row.key, row]) : []);
       const same = (a?: string | null, b?: string | null) => normalizeText(a) === normalizeText(b);
       await Promise.all([...wanted.values()].map(async ({ place, indexes }) => {
-        const row = await this.resolve(place, towns.find((town) => same(town.name, place.cityName)));
-        const point = row.status === LocationStatus.RESOLVED ? validPoint(row.lat, row.lng) : null;
-        const state = point ? null : locationState(row, true);
-        const address = row.street ?? known.find((venue) => same(venue.name, place.venueName) && same(venue.city.name, place.cityName))?.address;
+        const town = towns.find((item) => same(item.name, place.cityName));
+        const row: Resolved | undefined = options.knownOnly ? settled.get(placeKey(place)) : await this.resolve(place, town);
+        const venue = known.find((item) => same(item.name, place.venueName) && same(item.city.name, place.cityName));
+        const onRecord = row?.status === LocationStatus.RESOLVED ? validPoint(row.lat, row.lng) : null;
+        const point = [onRecord, options.knownOnly && venue && (!place.address || same(venue.address, place.address)) ? validPoint(venue.lat, venue.lng) : null].find((some) => some && !(options.knownOnly && farFromTown(some, town))) ?? null;
+        const state = point || !row ? null : locationState(row, true);
+        const address = row?.street ?? venue?.address;
         for (const index of indexes) {
           candidates[index] = { ...candidates[index], ...point, locationNote: state && !state.automatic ? state.message : undefined,
             ...(point && options.fillAddress && !candidates[index].address && address ? { address } : {}) };

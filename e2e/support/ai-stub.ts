@@ -111,6 +111,12 @@ export class AiStub {
     return ((await response.json()) as { last: { images: number; documents: number; text: string } | null }).last;
   }
 
+  /** The text of every model call so far. */
+  async allTexts(): Promise<string[]> {
+    const response = await this.request.get(`${AI_STUB_URL}/__requests`);
+    return ((await response.json()) as { texts: string[] }).texts;
+  }
+
   async callCount(): Promise<number> {
     const response = await this.request.get(`${AI_STUB_URL}/__requests`);
     return ((await response.json()) as { count: number }).count;

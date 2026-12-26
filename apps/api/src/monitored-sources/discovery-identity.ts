@@ -172,6 +172,13 @@ export function discoveryIdentityKey(
 }
 
 /**
+ * Marks the way pages are read. The rules that replaced the model word a hall,
+ * a price or a category otherwise than it did, which is no change at the source.
+ */
+export const READING = "2:";
+export const readAnotherWay = (hash: string) => !hash.startsWith(READING);
+
+/**
  * Hash of the facts an editor would act on, for telling a changed event from
  * an unchanged one.
  *
@@ -204,7 +211,7 @@ export function discoveryContentHash(candidate: IdentifiableCandidate): string {
     (candidate.priceText ?? "").trim(),
     (candidate.ticketUrl ?? "").trim(),
   ].join("\u0000");
-  return createHash("sha256").update(payload).digest("hex");
+  return READING + createHash("sha256").update(payload).digest("hex");
 }
 
 /** What a stamped candidate carries from extraction through the pipeline. */
@@ -268,6 +275,9 @@ export function stampDated<T extends IdentifiableCandidate & Partial<IdentitySta
 }
 
 
+/** Every identity one card stands for: its own, and those of the sources whose entries it took in. */
+export const discoveryKeysOf = (card: { _discoveryKey?: string; _alsoKeys?: string[] }): string[] => [card._discoveryKey, ...(card._alsoKeys ?? [])].filter((key): key is string => Boolean(key));
+
 /** What is already on record for one identity key. */
 export type DiscoveryRecord = {
   identityKey: string;
@@ -306,6 +316,9 @@ export function decideDiscovery(
   const waiting = record.lastEventSourceId !== null && liveEventSourceIds.has(record.lastEventSourceId);
   const decided = record.importedEventId !== null || record.ignoredAt !== null;
   if (!decided && waiting) return { action: "skip", reason: "unchanged" };
+
+  // What an editor turned down stays so when only our reading of the page is new.
+  if (record.ignoredAt && !record.importedEventId && readAnotherWay(record.contentHash)) return { action: "skip", reason: "ignored" };
 
   if (record.contentHash !== contentHash) {
     // A change to an event somebody already published is an update for a

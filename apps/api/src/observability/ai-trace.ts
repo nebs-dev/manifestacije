@@ -34,6 +34,8 @@ export type AiTelemetry = {
  */
 export const MODEL_PRICING_USD_PER_MTOK: Record<string, { input: number; output: number; cacheWrite: number; cacheRead: number }> = {
   "claude-haiku-4-5": { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 },
+  // Prompts of up to 100,000 tokens; longer ones cost five times as much (read 2026-12-25).
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
 };
 
 export type ProviderUsage = {

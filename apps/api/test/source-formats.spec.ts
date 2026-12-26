@@ -1,5 +1,5 @@
 import { calendarAsHtml, eventsApiAsHtml, feedAsHtml, formatOf, nextPageUrl, nextRepeat, programmePdfs } from "../src/monitored-sources/source-formats";
-import { detailFacts } from "../src/monitored-sources/detail-page";
+import { eventDay, readOwnPage } from "../src/monitored-sources/detail-page";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 
 const parser = new AiEventParserService();
@@ -96,16 +96,39 @@ it("finds this year's programmes among a page's PDFs", () => {
 describe("an event's own page, read without a model", () => {
   const now = new Date("2026-12-25T10:00:00Z");
   const html = (body: string) => `<meta property="og:image" content="/plakat.jpg"><article><h1>Koncert klape</h1><p>${body}</p><p>${"Klapa pjeva stare i nove pjesme u velikoj dvorani. ".repeat(5)}</p></article><aside>Sljedeće: 9. siječnja 2027. u 20:00</aside>`;
-  const facts = (body: string) => detailFacts(html(body), "https://tz.example/klapa", (value) => parser.textForFingerprint(value), now);
+  const own = (body: string) => readOwnPage(html(body), "https://tz.example/klapa", (value) => parser.textForFingerprint(value), { now });
+  const iso = (value?: string) => (value ? new Date(value).toISOString() : value);
   it("takes the one date and hour, the price, the picture and the text", () => {
-    const read = facts("Koncert je u petak, 8. siječnja 2027. u 19:00 sati. Cijena ulaznice je 7 €.");
-    expect(read).toMatchObject({ priceText: "7 €", isFree: false, imageUrl: "https://tz.example/plakat.jpg", description: expect.stringContaining("Klapa pjeva") });
-    expect(new Date(read.startsAt!).toISOString()).toBe("2027-01-08T18:00:00.000Z");
+    const read = own("Koncert je u petak, 8. siječnja 2027. u 19:00 sati. Cijena ulaznice je 7 €.");
+    expect(read.detail).toMatchObject({ priceText: "7 €", isFree: false, imageUrl: "https://tz.example/plakat.jpg", description: expect.stringContaining("Klapa pjeva") });
+    expect(iso(read.detail.startsAt)).toBe("2027-01-08T18:00:00.000Z");
+    expect(read).toMatchObject({ fragment: null, warnings: [] });
   });
   it.each([
-    ["two dates", "Koncert je 8. siječnja 2027. u 19:00 sati, a repriza 15. siječnja 2027. istog programa."],
-    ["no year", "Koncert je 8. siječnja u 19:00 sati u velikoj dvorani."],
-    ["a day gone by", "Koncert je bio 8. siječnja 2025. u 19:00 sati u velikoj dvorani."],
-    ["no hour", "Koncert je 8. siječnja 2027. u velikoj dvorani doma kulture."],
-  ])("states no date with %s", (_name, body) => { expect(facts(body).startsAt).toBe(""); });
+    ["no year", "Koncert je 8. siječnja u 19:00 sati u velikoj dvorani.", "2027-01-08T18:00:00.000Z", "godinu"],
+    ["no hour", "Koncert je 8. siječnja 2027. u velikoj dvorani doma kulture.", "2027-01-07T23:00:00.000Z", "sat početka"],
+  ])("says what to check with %s", (_name, body, start, warning) => {
+    const read = own(body);
+    expect(iso(read.detail.startsAt)).toBe(start);
+    expect(read.warnings.join(" ")).toContain(warning);
+  });
+  it("leaves two dates to a reader, and hands over only the article", () => {
+    const read = own("Koncert je 8. siječnja 2027. u 19:00 sati, a repriza 15. siječnja 2027. istog programa.");
+    expect(read.detail.startsAt).toBeUndefined();
+    expect(read.fragment).toMatchObject({ title: "Koncert klape", text: expect.stringContaining("repriza") });
+    expect(read.fragment!.text).not.toContain("9. siječnja");
+  });
+  it("knows what is over, and asks nobody about a text without a date", () => {
+    expect(own("Koncert je bio 8. siječnja 2025. u 19:00 sati u velikoj dvorani.")).toMatchObject({ over: true, fragment: null });
+    expect(own("Klapa slavi svoju obljetnicu novim pjesmama.")).toMatchObject({ over: false, fragment: null });
+  });
+  it.each([
+    ["a deadline and a door are not the event's", "Prijave do 28. prosinca. Turnir je 30. prosinca 2026. s početkom u 10:00 sati. Vrata se otvaraju u 9 sati.", { startsAt: "2026-12-30T10:00:00+01:00", isAllDay: false }],
+    ["a run of days is one term", "Izložba traje od 20. prosinca 2026. do 10. siječnja 2027.", { startsAt: "2026-12-20T00:00:00+01:00", endsAt: "2027-01-10T23:59:00+01:00", isAllDay: true, hourMissing: false }],
+    ["of two hours neither is taken", "Koncert je 30. prosinca 2026. u 18 ili 20 sati", { isAllDay: true, hourMissing: true }],
+  ])("%s", (_name, text, day) => { expect(eventDay(text, { now })).toMatchObject(day); });
+  it("reads a day without a year from when the text was published", () => {
+    expect(eventDay("Koncert je 9. siječnja u 20 sati.", { published: "2026-12-20", now })).toMatchObject({ startsAt: "2027-01-09T20:00:00+01:00", yearAssumed: false });
+    expect(eventDay("Koncert je 9. siječnja u 20 sati.", { published: "2025-12-20", now })).toBe("over");
+  });
 });

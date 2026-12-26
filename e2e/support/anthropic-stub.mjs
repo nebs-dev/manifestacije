@@ -78,6 +78,19 @@ const message = (text) => ({
   usage: { input_tokens: 1, output_tokens: 1 },
 });
 
+/**
+ * Automated discovery asks about numbered fragments and wants quotes back
+ * (apps/api/src/ai-parser/discovery-reader.ts). A fragment is answered with the
+ * candidates whose title it holds; one that holds none is no event.
+ */
+const answerFragments = (text, candidates) => {
+  const fragments = [...text.matchAll(/^\[(\d+)\]([\s\S]*?)(?=^\[\d+\]|$(?![\s\S]))/gm)].map(([, n, body]) => ({ n: Number(n), body }));
+  const events = fragments.flatMap(({ n, body }) => candidates.filter((item) => body.includes(item.title)).map((item) => ({
+    n, title: item.title, date: item.dateText, time: item.timeText, until: item.endDateText, place: item.venueName, price: item.priceText, free: "",
+  })));
+  return { events, none: fragments.map(({ n }) => n).filter((n) => !events.some((event) => event.n === n)) };
+};
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://127.0.0.1:${PORT}`);
 
@@ -91,7 +104,7 @@ const server = createServer(async (req, res) => {
     return json(res, 200, { ok: true });
   }
   if (req.method === "GET" && url.pathname === "/__requests") {
-    return json(res, 200, { count: requests.length, last: requests.at(-1) ?? null });
+    return json(res, 200, { count: requests.length, last: requests.at(-1) ?? null, texts: requests.map(({ text }) => text) });
   }
 
   /**
@@ -134,7 +147,7 @@ const server = createServer(async (req, res) => {
    * on: entries printed oldest day first, each one carrying a teaser, so the
    * page runs well past what one model call is given and its upcoming events
    * sit at the far end. `?past=` and `?upcoming=` are day counts, `?tag=`
-   * changes the bytes without changing the programme.
+   * starts every title, so a spec can find its own events.
    */
   if (req.method === "GET" && url.pathname === "/fixture/calendar-page") {
     const clamp = (value, max) => Math.max(0, Math.min(Number(value) || 0, max));
@@ -155,9 +168,9 @@ const server = createServer(async (req, res) => {
       const date = dayOf(offset);
       const filler = "Program počinje u dvorani i traje do večeri. ".repeat(6);
       return `<section><h3>${index}.</h3>`
-        + `<p>E2E trajna izložba<br>Datum: ${written(running)}<br>Vrijeme: 19:00</p>`
+        + `<p>${tag} trajna izložba<br>Datum: ${written(running)}<br>Vrijeme: 19:00</p>`
         + `<p>Opis dana ${index}. ${filler}</p>`
-        + `<p>Program dana ${index}<br>${numeric(date)} (${written(date)}) u 20:00</p>`
+        + `<p>${tag} program dana ${index}<br>${numeric(date)} (${written(date)}) u 20:00</p>`
         + `<p>Nastavak opisa ${index}. ${filler}</p></section>`;
     };
     const days = [
@@ -165,7 +178,7 @@ const server = createServer(async (req, res) => {
       ...Array.from({ length: upcoming }, (_, i) => day(i + 1, past + i + 1)),
     ].join("");
     const html = `<!doctype html><html lang="hr"><head><meta charset="utf-8"><title>E2E kalendar</title></head>`
-      + `<body><main><h1>Svi događaji — E2E grad</h1>${tag ? `<p>${tag}</p>` : ""}${days}</main></body></html>`;
+      + `<body><main><h1>Svi događaji — E2E grad</h1>${days}</main></body></html>`;
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": Buffer.byteLength(html) });
     return res.end(html);
   }
@@ -239,6 +252,10 @@ const server = createServer(async (req, res) => {
       return json(res, 200, message("Nisam uspio pronaći nijedan događaj na ovoj stranici."));
     }
     const candidates = state.mode === "empty" ? [] : state.candidates;
+    if (/numerirane odlomke/.test(systemBlocks[0]?.text ?? "")) {
+      const asked = blocks.filter((b) => b?.type === "text").map((b) => b.text).join("\n");
+      return json(res, 200, message(JSON.stringify(answerFragments(asked, candidates))));
+    }
     return json(res, 200, message("```json\n" + JSON.stringify({ candidates }) + "\n```"));
   }
 

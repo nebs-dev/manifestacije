@@ -9,7 +9,7 @@ export type DuplicateCheckInput = {
   occurrences?: Array<{ startsAt: string; endsAt?: string | null; isAllDay?: boolean }>;
   cityId?: number | null; cityName?: string; venueName?: string; address?: string; sourceUrl?: string | null; repeatWeeklyUntil?: string;
 }
-type Match = { id: number; title: string; startsAt: string; endsAt: string; isAllDay: boolean; cityName: string | null; venueName: string | null; address: string | null; reasons: string[]; href: string; kind?: "same" | "place_conflict" | "programme" }
+type Match = { id: number; title: string; startsAt: string; endsAt: string; isAllDay: boolean; cityName: string | null; venueName: string | null; address: string | null; reasons: string[]; href: string; kind?: "same" | "place_conflict" | "programme" | "likely" }
 type Result = { matches: Match[]; hiddenMatch: boolean; unavailable?: boolean }
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>
 /** What the check currently says, for a compact status next to a save button. */

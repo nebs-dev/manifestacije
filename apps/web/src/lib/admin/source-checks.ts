@@ -28,11 +28,12 @@ export function usefulness(source: Pick<MonitoredSource, "stats" | "lastCheckedA
 const part = (count: number | undefined, text: string) => (count ? `${count} ${text}` : "")
 
 /** What a check could not finish, and what happens with it. */
-export function leftUndone(result?: Pick<NonNullable<MonitoredSourceRun["result"]>, "outcome" | "partial" | "toRetry"> | null): string[] {
+export function leftUndone(result?: Pick<NonNullable<MonitoredSourceRun["result"]>, "outcome" | "partial" | "toRetry" | "ai"> | null): string[] {
   if (!result) return []
   return [
     result.partial ? "Dio popisa nije pročitan; provjerite izvor." : "",
-    result.outcome === "postponed" ? "Ostatak se čita u sljedećim provjerama." : "",
+    result.outcome === "postponed" ? (result.ai?.postponed ? "AI čitanje dijela sadržaja je odgođeno; ostatak se čita u sljedećim provjerama." : "Ostatak se čita u sljedećim provjerama.") : "",
+    result.ai?.resting ? "AI čitanje ovog izvora miruje jer zadnje tri provjere nisu donijele ništa; ponovno se pokušava za najviše tjedan dana." : "",
     result.toRetry ? "Neke stranice nisu odgovorile; pokušat će se ponovno." : "",
   ].filter(Boolean)
 }
@@ -47,7 +48,7 @@ export function runSummary(run: MonitoredSourceRun): string {
   const counts = result.counts
   const found = counts
     ? [part(counts.new, "za pregled"), part(counts.existing, "već objavljeno ili uneseno"), part(counts.updated, "s dopunom"), part(counts.duplicates, "iz drugog izvora"),
-        part(counts.known, "već poznato"), part(counts.expired, "prošlo"), part(counts.irrelevant, "izvan teme"), part(counts.failures, "nepročitano")].filter(Boolean).join(", ") || "Nema događaja"
+        part(counts.known, "već poznato"), part(counts.expired, "prošlo"), part(counts.irrelevant, "izvan teme"), part(result.leftOutCount, "nije događaj ili nema datum"), part(counts.failures, "nepročitano")].filter(Boolean).join(", ") || "Nema događaja"
     : `${result.itemsFound ?? 0} stavki, ${result.itemsNew ?? 0} novih, ${result.candidatesCreated ?? 0} kandidata kreirano`
   const notes = leftUndone(result)
   return [`${found}${notes.length ? "." : ""}`, ...notes].join(" ")
