@@ -830,8 +830,8 @@ export class MonitoredSourcesService {
       const film = candidate._screening ? twins.find((row) => { const held = waiting.get(row.identityKey); return held && !row.ignoredAt && filmKey(held) === filmKey(candidate); }) : undefined;
       if (film && await this.completeWaiting(film, candidate, withScreening)) { seen.push({ item, eventSourceId: film.lastEventSourceId }); counts.duplicates += 1; continue; }
       const ownHost = discoveryScope(source.url);
-      const twin = twins.map((row) => ({ row, match: probableDuplicate(input, { id: 0, slug: "", status: "PUBLISHED", title: row.title, startsAt: row.startsAt, cityName: row.cityName, venueName: waiting.get(row.identityKey)?.venueName, address: waiting.get(row.identityKey)?.address, endsAt: waiting.get(row.identityKey)?.endsAt, isAllDay: waiting.get(row.identityKey)?.isAllDay, isFilm: waiting.get(row.identityKey)?.category === "film" }) }))
-        .filter(({ match, row }) => match && (row.sourceScope !== ownHost || isCertain(match))).sort((a, b) => b.match!.score - a.match!.score)[0];
+      const matches = twins.map((row) => ({ row, match: probableDuplicate(input, { id: 0, slug: "", status: "PUBLISHED", title: row.title, startsAt: row.startsAt, cityName: row.cityName, venueName: waiting.get(row.identityKey)?.venueName, address: waiting.get(row.identityKey)?.address, endsAt: waiting.get(row.identityKey)?.endsAt, isAllDay: waiting.get(row.identityKey)?.isAllDay, isFilm: waiting.get(row.identityKey)?.category === "film" }) }));
+      const twin = matches.filter(({ match, row }) => match && (row.sourceScope !== ownHost || isCertain(match))).sort((a, b) => b.match!.score - a.match!.score)[0];
       const held = twin && waiting.get(twin.row.identityKey);
       // Two showings on one site differ in the hour or the hall, and are two events.
       // A film waits with all its screenings on one card, and this is one of them.
@@ -842,9 +842,16 @@ export class MonitoredSourcesService {
         counts.duplicates += 1;
         continue;
       }
+      // This site's own card at the same term, perhaps the same entry in other
+      // words. It may as well be a second group, so both are shown.
+      const again = matches.find(({ row, match }) => {
+        const card = waiting.get(row.identityKey);
+        return card && (card._status ?? "pending") === "pending" && row.sourceScope === ownHost && (match?.kind === "same" || match?.kind === "likely") && sameTerms(candidate, card) && sameTerms(card, candidate);
+      });
       // Not certain, or already turned down elsewhere: the editor decides, and is told.
       const hint = entered ? `Možda isti kao događaj #${entered.event.id} koji čeka objavu: „${entered.event.title}”.`
-        : twin && (oneEvent || twin.row.sourceScope !== ownHost) ? (twin.row.ignoredAt ? `Sličan događaj iz drugog izvora već je odbačen: „${twin.row.title}”.` : `Možda isti događaj već čeka pregled iz drugog izvora: „${twin.row.title}”.`) : "";
+        : twin && (oneEvent || twin.row.sourceScope !== ownHost) ? (twin.row.ignoredAt ? `Sličan događaj iz drugog izvora već je odbačen: „${twin.row.title}”.` : `Možda isti događaj već čeka pregled iz drugog izvora: „${twin.row.title}”.`)
+        : again ? `Možda isti događaj već čeka pregled s istog izvora: „${again.row.title}”.` : "";
       // Off, and nothing of ours is, or may be, about it.
       if (isCancelled(candidate.title) && !hint && !candidate._existingEventId) { counts.cancelled += 1; continue; }
       queued.push(hint ? { ...item, candidate: { ...candidate, warnings: [...candidate.warnings, hint] } } : item);
