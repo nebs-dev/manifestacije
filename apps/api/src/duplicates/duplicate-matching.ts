@@ -88,6 +88,12 @@ function sameByInitials(short: string, long: string, city: string) {
   const [initials, ...rest] = words(short), full = words(long);
   return !rest.length && !!initials && /^[^aeiou]{3,}$/.test(initials) && full.length === initials.length && full.map(word => word[0]).join("") === initials;
 }
+/** "… ogranak Retfala" and "… ogranak Jug": alike but for one word, and that word tells them apart. */
+function twoBranches(a: string, b: string) {
+  const [left, right] = [[...tokens(a)], [...tokens(b)]].map(words => words.filter(word => !stopWords.has(word)));
+  const apart = (some: string[], other: string[]) => some.some(word => !other.some(held => isHallWord(word, held) || isHallWord(held, word)));
+  return apart(left, right) && apart(right, left);
+}
 /** "Kino Urania" and "Kino Urania – Osijek". */
 function sameWithoutTown(a: string, b: string, city: string) {
   const bare = (value: string) => value.split(" ").filter(token => token !== "u" && !isTown(token, tokens(city))).join(" ");
@@ -146,7 +152,7 @@ export function matchDuplicate(input: DuplicateInput, event: DuplicateRecord) {
   const addressA = hall(input.address), addressB = hall(event.venue?.address || event.address);
   const sameAddress = !!(addressA && addressA === addressB);
   const sameVenue = venueA && venueB
-    ? venueA === venueB || titleSimilarity(venueA, venueB) >= 0.8 || sameWithoutTown(venueA, venueB, cityA || cityB) || sameByInitials(venueA, venueB, cityA || cityB) || sameByInitials(venueB, venueA, cityA || cityB)
+    ? venueA === venueB || (titleSimilarity(venueA, venueB) >= 0.8 && !twoBranches(venueA, venueB)) || sameWithoutTown(venueA, venueB, cityA || cityB) || sameByInitials(venueA, venueB, cityA || cityB) || sameByInitials(venueB, venueA, cityA || cityB)
     : sameAddress;
   if (venueA && venueB && !sameVenue) return null;
   if (!venueA && !venueB && addressA && addressB && !sameAddress) return null;
@@ -234,7 +240,9 @@ const SEASONAL = /^(?:advent\p{L}*|bozic\p{L}*|blagdan\p{L}*|docek\p{L}*|nov[aei
 /** Words for who performs or in what form, beside the ones in `generic`. */
 const FORMS = new Set("klapa klapu klape klapom grupa grupe grupu ts tamburasi tamburaski sastav bend band uz te s sa iz po pod kod gost gosti gostuje ambijentalna veliki predstave koncerta turneja".split(" "));
 /** Who or how big: "Dječji maskenbal" and "Veliki maskenbal" are two. */
-const CONTRAST = /^(?:djec|velik|mal[aeio]|odrasl|umirovljen|senior|junior)/;
+const CONTRAST = /^(?:djec|velik|mal[aeio]|odrasl|umirovljen|senior|junior|polumaraton|maraton)/;
+/** An activity about something bears its name and is not it: "Radionica: Snježna kraljica". */
+const ABOUT = /^(?:radionic|kreativn|izlozb|predavanj|kviz|sajam|promocij|razgovor|tribin)/;
 const RACE = /^(?:utrk|trcanj|maraton|polumaraton)/;
 /** One word in two cases: "Bralića", "Bralićem"; "Grše", "Gršu". */
 const sameWord = (a: string, b: string) => {
@@ -343,11 +351,21 @@ const formatHour = (date: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: 
 function forOthers(input: DuplicateInput, event: DuplicateRecord): boolean {
   const said = (value?: string) => [...new Set(normalizeDuplicateText(value).split(" ").flatMap(word => CONTRAST.exec(word)?.[0].slice(0, 3) ?? []))].sort();
   const [a, b] = [said(input.title), said(event.title)];
+  const about = (value?: string) => normalizeDuplicateText(value).split(" ").some(word => ABOUT.test(word));
+  if (about(input.title) !== about(event.title) && !sharedTime(input, event)) return true;
   if (a.join() === b.join()) return false;
   if (a.length && b.length) return true;
-  const hours = (some: DuplicateInput) => duplicateSlots(some).filter(slot => !slot.allDay && formatHour(slot.start) !== "00:00").map(slot => slot.start.getTime());
-  return [...a, ...b].includes("dje") && !hours(input).some(hour => hours(event).includes(hour));
+  return [...a, ...b].includes("dje") && !sharedHour(input, event);
 }
+const sharedHour = (input: DuplicateInput, event: DuplicateRecord) => {
+  const hours = (some: DuplicateInput) => duplicateSlots(some).filter(slot => !slot.allDay && formatHour(slot.start) !== "00:00").map(slot => slot.start.getTime());
+  return hours(input).some(hour => hours(event).includes(hour));
+};
+/** One hour, or one run of days from its first to its last. */
+const sharedTime = (input: DuplicateInput, event: DuplicateRecord) => {
+  const runs = (some: DuplicateInput) => duplicateSlots(some).map(slot => [zagrebDateKey(slot.start), zagrebDateKey(slot.end)]).filter(([from, to]) => to > from).map(String);
+  return sharedHour(input, event) || runs(input).some(run => runs(event).includes(run));
+};
 
 const CERTAIN_MATCH = 0.8;
 export type DuplicateKind = "same" | "place_conflict" | "programme" | "likely";

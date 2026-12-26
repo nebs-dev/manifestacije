@@ -2,7 +2,7 @@ import { zagrebDateKey, parseZagrebWallTime } from "../common/zagreb-time";
 import { factsIn } from "../enrichment/facts";
 import type { ParsedEventCandidate } from "../ai-parser/ai-event-parser.service";
 import type { FragmentEvent } from "../ai-parser/discovery-reader";
-import { explicitlyDatedDays, quoteDates, sourceDates, sourceTimes } from "../ai-parser/date-evidence";
+import { explicitlyDatedDays, isTimeRange, quoteDates, sourceDates, sourceTimes } from "../ai-parser/date-evidence";
 import type { DateField } from "./date-field";
 import { NO_HOUR, NO_YEAR, eventDay } from "./detail-page";
 import { notAnEvent } from "./not-an-event";
@@ -142,7 +142,9 @@ const BLOCK_CHARS = 1_600;
 const MAX_BLOCKS = 60;
 /** No title is longer than this. */
 const TITLE_CHARS = 200;
-const CHROME = /neradni dan|\d+ doga[đd]a(?:nj)?[aei]$|kola[cč]i[cć]/i;
+const CHROME = /neradni dan|\d+ doga[đd]a(?:nj)?[aei]$|cookie|(?:koristi|prihva[cć]|postavk|politik|pravil|upotreb|uporab|obavijest)\p{L}*\s+(?:o\s+)?(?:web\s+)?kola[cč]i[cć]|kola[cč]i[cć]\p{L}*\s+(?:za\s+(?:anali|statis|pra[cć]enj)|stranic|web|preglednik)/iu;
+/** A line longer than this is no announcement a reader is given. */
+const LINE_CHARS = 4_000;
 const wordsOf = (text: string) => new Set(fold(text).toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 5).map((word) => word.slice(0, 5)));
 /**
  * The parts of a text that name a day still to come, each with the lines
@@ -153,40 +155,53 @@ const wordsOf = (text: string) => new Set(fold(text).toLowerCase().split(/[^a-z0
 export type KnownEntry = { title: string; day?: string; until?: string };
 export function upcomingBlocks(written: string[], now = new Date(), known: KnownEntry[] = []): { blocks: string[]; more: boolean } {
   const today = zagrebDateKey(now), year = Number(today.slice(0, 4));
-  // An address says nothing, and "/uploads/2026/01/" is no date.
-  const lines = written.filter((line) => !/^https?:\/\/\S+$/.test(line) && !/^\d{1,2}\.?$/.test(line));
+  // An address says nothing, and "/uploads/2026/01/" is no date. The weather changes daily, and would make an old text a new one.
+  const lines = written.filter((line) => !/^https?:\/\/\S+$/.test(line) && !(line.length < 160 && /\d\s?°/.test(line) && /°.*°|oborin/i.test(line)) && !/^\d{1,2}\.?$/.test(line));
   const upcoming = (line: string) => sourceDates(line, now).some((day) => day >= today);
   const read = known.map((entry) => ({ ...entry, words: wordsOf(entry.title) })).filter(({ words }) => words.size >= 2);
-  // Read already only where every day ahead that it names belongs to an entry it names too.
-  const repeats = (block: string) => {
-    const words = wordsOf(block), days = [...new Set(sourceDates(block, now).filter((day) => day >= today))];
-    const named = read.filter((entry) => [...entry.words].filter((word) => words.has(word)).length >= Math.min(3, entry.words.size));
-    return named.length > 0 && days.every((day) => named.some((entry) => (entry.day ? entry.day <= day && day <= (entry.until ?? entry.day) : days.length === 1)));
+  const DATE_WORDS = /(?<!\p{L})(?:sije[cč]|velja[cč]|o[zž]uj|travnj|svibnj|lipnj|srpnj|kolovoz|rujn|listopad|studen|prosin|ponedjelj|utor|srijed|[cč]etvrt|pet[ak]k|subot|nedjelj|datum|vrijeme|po[cč]et)\p{L}*/giu;
+  const says = (text: string) => wordsOf(text.replace(DATE_WORDS, " "));
+  // Read already only where every line that names a day ahead belongs to an
+  // entry of that day. The name stands on the line itself, or above it, or
+  // else below. A run answers for itself, not for the evenings within it.
+  const repeats = (some: string[]) => {
+    const dated = some.flatMap((line, index) => (upcoming(line) ? [index] : []));
+    return dated.length > 0 && dated.every((index, nth) => {
+      const above = some.slice((dated[nth - 1] ?? -1) + 1, index).join("\n"), below = some.slice(index + 1, dated[nth + 1] ?? some.length).join("\n");
+      const words = [says(some[index]), says(`${above}\n${some[index]}`), says(`${some[index]}\n${below}`)].find((said) => said.size >= 2) ?? says(some.join("\n"));
+      const days = [...new Set(sourceDates(some[index], now).filter((day) => day >= today))];
+      return read.some((entry) => [...entry.words].filter((word) => words.has(word)).length >= Math.min(3, entry.words.size)
+        && (!entry.day ? days.length === 1 : entry.until && entry.until > entry.day ? days.includes(entry.until) : days.every((day) => day === entry.day)));
+    });
   };
-  const old = (block: string) => { const years = [...block.matchAll(/(?<!\d)20[0-3]\d(?!\d)/g)].map(([value]) => Number(value)); const stated = explicitlyDatedDays(block); return (years.length > 0 && years.every((value) => value < year)) || (stated.length > 0 && stated.every((day) => day < today)); };
+  // In the first months the season's heading still names last year; "2010 – 2020" is what a retrospective covers.
+  const lately = Number(today.slice(5, 7)) <= 2 ? year - 1 : year;
+  const old = (block: string) => { const years = [...block.replace(/(?<!\d)20[0-3]\d\.?\s*[-–—/]\s*20[0-3]\d(?!\d)/g, " ").matchAll(/(?<!\d)20[0-3]\d(?!\d)/g)].map(([value]) => Number(value)); const stated = explicitlyDatedDays(block); return (years.length > 0 && years.every((value) => value < lately)) || (stated.length > 0 && stated.every((day) => day < today)); };
   const wanted = new Set<number>(), told = new Map<string, number>();
+  let tooLong = false;
   lines.forEach((line, index) => {
     // A calendar's own clock and page navigation carry dates and say nothing.
-    if (line.length > 4_000 || CHROME.test(line) || !upcoming(line)) return;
+    if (line.length > LINE_CHARS) { tooLong ||= upcoming(line.slice(0, 5 * LINE_CHARS)); return; }
+    if (CHROME.test(line) || /^neradni dan$/i.test(lines[index + 1] ?? "") || !upcoming(line)) return;
     // An exhibition repeated under every day of a calendar is read once. A long
     // text above it is the day before's: it does not make the exhibition another
-    // one, but only a third telling is then sure to be a repeat.
+    // one, but only after five tellings is it sure to be a repeat.
     const above = lines[index - 2] ?? "", prose = above.length > TITLE_CHARS;
     const said = [...(prose ? [] : [above]), ...lines.slice(Math.max(0, index - 1), index + 2)].join("\n"), times = told.get(said) ?? 0;
-    if (times >= (prose ? 2 : 1)) return;
+    if (times >= (prose ? 5 : 1)) return;
     told.set(said, times + 1);
     for (let near = Math.max(0, index - 2); near <= Math.min(lines.length - 1, index + 3); near++) wanted.add(near);
   });
   const blocks: string[] = [];
   let current: string[] = [], last = -2;
-  const close = () => { const block = current.join("\n"); if (block.length >= 25 && current.some(upcoming) && !old(block) && !repeats(block)) blocks.push(block); current = []; };
+  const close = () => { const block = current.join("\n"); if (block.length >= 25 && current.some(upcoming) && !old(block) && !repeats(current)) blocks.push(block); current = []; };
   for (const index of [...wanted].sort((a, b) => a - b)) {
     if (index !== last + 1 || current.join("\n").length + lines[index].length > BLOCK_CHARS) close();
     current.push(lines[index]);
     last = index;
   }
   close();
-  return { blocks: blocks.slice(0, MAX_BLOCKS), more: blocks.length > MAX_BLOCKS };
+  return { blocks: blocks.slice(0, MAX_BLOCKS), more: tooLong || blocks.length > MAX_BLOCKS };
 }
 
 export function readListing(html: string, url: string, textOf: (html: string) => string, knowledge: Knowledge, now = new Date()): ListingReading {
@@ -223,14 +238,16 @@ export function candidateFromQuotes(event: FragmentEvent, fragment: { title?: st
   if (!base.title && named.length && named.filter((word) => [...words].some((other) => other.slice(0, 4) === word.slice(0, 4))).length * 2 < named.length) return null;
   // "27. i 28. prosinca" is two terms, "27. do 28. prosinca" one that lasts.
   const several = days.length > 1 && !until && !/[-–—]|\bdo\b/.test(date) ? [...new Set(days)].sort() : [];
+  // "17:00 i 20:00" is two performances, "17:00 – 20:00" one that lasts.
+  const showings = day && days.length === 1 && !until && hours.length > 1 && !isTimeRange(time) ? hours : [];
   // "Ulaznice na blagajni" gives no price, and says neither that it is paid nor that it is free.
   const priced = /\d\s*(?:€|eur|kn(?!\p{L})|kun)|€\s*\d/iu.test(price);
   const facts = factsIn([priced && `Ulaznica: ${price}`, !priced && price, free].filter(Boolean).join("\n"));
   const term = day ? termOf({ day, ...(!several.length && last && last > day ? { until: last } : {}), ...(hours[0] ? { time: hours[0] } : {}), yearStated: Boolean(fragment.published) || whole.includes(day.slice(0, 4)), posted: false }) : { startsAt: "", endsAt: "", isAllDay: false, warnings: [] };
-  const occurrences = several.map((some) => { const { startsAt, endsAt, isAllDay } = termOf({ day: some, ...(hours[0] ? { time: hours[0] } : {}), yearStated: true, posted: false }); return { startsAt, endsAt: endsAt || null, isAllDay }; });
+  const occurrences = [...several.map((some) => ({ day: some, time: hours[0] })), ...showings.map((hour) => ({ day, time: hour }))].map((some) => { const { startsAt, endsAt, isAllDay } = termOf({ day: some.day, ...(some.time ? { time: some.time } : {}), yearStated: true, posted: false }); return { startsAt, endsAt: endsAt || null, isAllDay }; });
   return required({
     ...base, ...term, ...(occurrences.length ? { startsAt: occurrences[0].startsAt, occurrences } : {}), title, confidence: 0.7,
-    warnings: [...base.warnings, ...term.warnings, ...(occurrences.length ? ["Izvor navodi više datuma. Provjerite termine."] : [])],
+    warnings: [...base.warnings, ...term.warnings, ...(occurrences.length ? ["Izvor navodi više termina. Provjerite ih."] : [])],
     venueName: base.venueName || place, city: base.city || townIn(place, knowledge.towns) || townInTitle(title, knowledge.towns) || townIn(fragment.text, knowledge.towns),
     priceText: base.priceText || (facts.isFree?.value ? "" : facts.priceText?.value ?? (priced ? price : "")), isFree: base.isFree ?? facts.isFree?.value ?? (priced ? false : null),
     category: base.category !== "ostalo" ? base.category : knowledge.guessCategory(title) || "ostalo",

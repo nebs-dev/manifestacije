@@ -380,12 +380,14 @@ function undatedList(page: Page, claimed: Element[], url: string, now: Date): { 
 function once(entries: PageEntry[]): PageEntry[] {
   const held = new Map<string, PageEntry>();
   for (const entry of entries) {
-    const key = `${entry.url || ""}|${entry.title.toLowerCase()}|${entry.kind === "dated" ? entry.when?.day : ""}`;
+    const key = `${entry.url || ""}|${entry.title.toLowerCase()}|${entry.kind === "dated" ? `${entry.when?.day} ${entry.when?.time ?? ""}` : ""}`;
     const other = held.get(key);
     if (!other) held.set(key, entry);
     else held.set(key, { ...other, text: other.text.length >= entry.text.length ? other.text : entry.text, imageUrl: other.imageUrl || entry.imageUrl, when: other.when?.time ? other.when : entry.when ?? other.when });
   }
   // The same entry once dated and once not: the date answers.
+  // Once with the hour and once without: the hour answers. Two hours are two performances.
+  for (const [key, entry] of held) if (entry.kind === "dated" && !entry.when?.time && [...held.keys()].some((other) => other !== key && other.startsWith(key))) held.delete(key);
   return [...held.values()].filter((entry) => entry.kind === "dated" || ![...held.values()].some((other) => other.kind === "dated" && other.url && other.url === entry.url));
 }
 

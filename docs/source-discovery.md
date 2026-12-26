@@ -86,13 +86,18 @@ of that the editor gets a card, with a hint where another source is involved:
   ("Snježna kraljica", "Snježna družina") or one more number ("Shrek 2")
   makes them two events
 - the hours agree, and on one site the hall too
+- neither is an activity about the other ("Radionica: Snježna kraljica") or for
+  children alone, unless both name the same hour or the same run of days, and
+  they are not two sizes of one thing ("maraton", "polumaraton")
 
 For the hint alone, titles are also compared without the hall they repeat
 ("Dvorana Gradski vrt: Koncert …"). A town given as the hall counts as the
 town. A card that took in another source's entry stands for both: one decision
 settles both, and what either source changes later is written on it.
 
-A cancelled entry is left out only when nothing of ours may be about it. Texts
+A cancelled entry is left out only when nothing of ours may be about it. "Je
+otkazan" or "odgađa se" in the text of an event's own page puts a warning on its
+card, and counts as a difference from an event we have. Texts
 the model refuses together are asked once each on their own. One that is still
 refused or answered unreadably is not asked again; the check goes on and says
 `partial`, as it does when an answer was cut off.
@@ -115,7 +120,9 @@ over, already published, repeated, no event, or old and without a date. It write
 nothing. `--json` prints the plan, `--apply plan.json` carries out exactly that
 plan, `--undo plan.json` takes it back. Cards are ignored with the reason written
 on them, never deleted; events are not touched. A card that gives another day,
-hour or price than the event it matches, or says it is cancelled, stays. A repeated
+hour or price than the event it matches, or says it is cancelled, stays. So does
+one that changed in any way after the plan was made. An event whose card was set
+aside comes back when its source announces it again, extended for instance. A repeated
 card hands its identity to the one that is kept, so one decision settles both; it
 stays where it is if the kept card has been decided or changed in the meantime.
 

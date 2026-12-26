@@ -25,6 +25,8 @@ export type AiUse = {
   calls: number; failed: number; inputTokens: number; outputTokens: number; costUsd: number;
   /** Set aside for requests whose outcome is not known. */
   reservedUsd: number;
+  /** Texts whose earlier answer was used instead of a request. */
+  cached: number;
   /** Requests the budget had no room for. */
   postponed: number;
   /** Requests not made because this source's paid reading keeps bringing nothing. */
@@ -38,7 +40,7 @@ const LOCK = 7_402_511;
 const round = (usd: number) => Math.round(usd * 1e6) / 1e6;
 
 export class AiBudget {
-  readonly use: AiUse = { calls: 0, failed: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, reservedUsd: 0, postponed: 0, resting: 0 };
+  readonly use: AiUse = { calls: 0, failed: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, reservedUsd: 0, cached: 0, postponed: 0, resting: 0 };
   private rests: boolean | undefined;
 
   constructor(private readonly prisma: PrismaService, private readonly jobId: number, private readonly sourceId: number) {}
@@ -86,7 +88,7 @@ export class AiBudget {
         const [row] = await tx.$queryRaw<{ spent: number; own: number }[]>`
           SELECT coalesce(sum(usd), 0)::float AS spent, coalesce(sum(usd) FILTER (WHERE source = ${this.sourceId}::int), 0)::float AS own FROM (
             SELECT coalesce((result->'ai'->>'costUsd')::float, 0) + coalesce((result->'ai'->>'reservedUsd')::float, 0) AS usd, (payload->>'monitoredSourceId')::int AS source
-            FROM "IngestionJob" WHERE type = 'SOURCE_CHECK' AND "createdAt" >= ${since}) AS checks`;
+            FROM "IngestionJob" WHERE type = 'SOURCE_CHECK' AND ("createdAt" >= ${since} OR id = ${this.jobId}::int)) AS checks`;
         const fits = (spent: number, limit: number) => spent + usd <= limit + 1e-9;
         if (!row || !fits(row.spent, dailyBudgetUsd()) || !fits(row.own ?? 0, checkBudgetUsd())) return false;
         this.use.reservedUsd = round(this.use.reservedUsd + usd);

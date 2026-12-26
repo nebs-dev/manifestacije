@@ -43,6 +43,10 @@ describe("what in the review queue needs no editor", () => {
     expect(planBacklog([row(1, [film(["26", "30"])], "2026-12-20T10:00:00Z"), row(2, [film(["26"], { title: "OTKAZANO: Shrek 5" })])], [], now).items).toEqual([]);
     expect(planBacklog([row(1, [film(["26"])], "2026-12-20T10:00:00Z"), row(2, [film(["26", "27"])])], [], now).items).toMatchObject([{ source: 1, reason: "repeated", into: { source: 2, index: 0, title: "Shrek 5" } }]);
   });
+  it("does not call two names on one programme page and day a repeat", () => {
+    const at = "2026-12-28T18:00:00Z", url = "https://izvor1.example/program";
+    expect(planBacklog([row(1, [card("Klapa Cambi", at, { sourceUrl: url }), card("Izložba starih razglednica", at, { sourceUrl: url })])], [], now).items).toEqual([]);
+  });
   it("lets go of an old announcement that never got a date", () => {
     expect(planBacklog([row(1, [card("Mačak u šeširu", "")], "2026-09-01T10:00:00Z")], [], now).byReason.stale).toBe(1);
   });

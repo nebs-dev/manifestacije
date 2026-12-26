@@ -63,6 +63,19 @@ export function nearestYear(month: number, day: number, now = new Date()): numbe
   return gone > 183 * 86_400_000 ? year + 1 : gone < -183 * 86_400_000 ? year - 1 : year;
 }
 
+/** The hours of a text and what is left without them, or null where "17:00 i 20:00" names two performances. */
+function clockIn(text: string): { times: string[]; rest: string } | null {
+  const times: string[] = [];
+  let last = -1, several = false;
+  const rest = text.replace(new RegExp(`(?<![\\d.])${TIME}(?!\\d)|(?<![\\d.:])([01]?\\d|2[0-3])\\s?(?:h|sat[ia]?)\\b`, "g"), (match, hour, minute, bare, at: number) => {
+    if (last >= 0 && /^\s*(?:h\s*)?(?:i|ili|te|,|;|\/|\+|&)\s*$/.test(text.slice(last, at))) several = true;
+    times.push(`${two(hour ?? bare)}:${minute ?? "00"}`);
+    last = at + match.length;
+    return " ";
+  });
+  return several ? null : { times, rest };
+}
+
 /** The date a text consists of, or null when it says anything more, or names two unconnected days. */
 export function readDateField(raw: string, now = new Date()): DateField | null {
   // An all-zero clock is what a broken template prints between the day and the hour.
@@ -74,11 +87,10 @@ export function readDateField(raw: string, now = new Date()): DateField | null {
   for (const part of [...dates].reverse()) rest = `${rest.slice(0, part.at)} | ${rest.slice(part.at + part.length)}`;
   // "20 do 22 h": the hour word belongs to both.
   rest = rest.replace(/(?<![\d.:])(\d{1,2})\s?(?:[-–]|do)\s?(?=\d{1,2}\s?(?:h|sat[ia]?)\b)/g, "$1 h do ");
-  const times: { value: string; before: number }[] = [];
-  rest = rest.replace(new RegExp(`(?<![\\d.])${TIME}(?!\\d)|(?<![\\d.:])([01]?\\d|2[0-3])\\s?(?:h|sat[ia]?)\\b`, "g"), (_match, hour, minute, bare, at: number) => {
-    times.push({ value: `${two(hour ?? bare)}:${minute ?? "00"}`, before: at });
-    return " ";
-  });
+  const clock = clockIn(rest);
+  // Two performances: more than one field can say.
+  if (!clock) return null;
+  rest = clock.rest;
   const posted = POSTED.test(rest);
   if (rest.replace(NOISE, "").length) return null;
   const [first, last = first] = dates;
@@ -92,7 +104,7 @@ export function readDateField(raw: string, now = new Date()): DateField | null {
   if (!valid(startYear, first.month, first.day) || !valid(endYear, last.month, last.day)) return null;
   const day = `${startYear}-${two(first.month)}-${two(first.day)}`, until = `${endYear}-${two(last.month)}-${two(last.day)}`;
   if (until < day) return null;
-  const [time, endTime] = times.map((item) => item.value);
+  const [time, endTime] = clock.times;
   return {
     day, ...(until > day ? { until } : {}), ...(time ? { time } : {}), ...(endTime && endTime !== time ? { endTime } : {}),
     yearStated: first.year !== undefined || last.year !== undefined, posted,
@@ -103,8 +115,7 @@ export function readDateField(raw: string, now = new Date()): DateField | null {
 export function readTimeField(raw: string): { time: string; endTime?: string } | null {
   const text = fold(raw);
   if (!text || text.length > 40) return null;
-  const times: string[] = [];
-  const rest = text.replace(new RegExp(`(?<![\\d.])${TIME}(?!\\d)|(?<![\\d.:])([01]?\\d|2[0-3])\\s?(?:h|sat[ia]?)\\b`, "g"), (_match, hour, minute, bare) => { times.push(`${two(hour ?? bare)}:${minute ?? "00"}`); return " "; });
+  const { times, rest } = clockIn(text) ?? { times: [], rest: "" };
   if (!times.length || times.length > 2 || rest.replace(NOISE, "").length) return null;
   return { time: times[0], ...(times[1] ? { endTime: times[1] } : {}) };
 }

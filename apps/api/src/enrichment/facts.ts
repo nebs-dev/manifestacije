@@ -22,7 +22,7 @@ const ENTRY_BEFORE = /(?:(?:^|[^\p{L}])(?:ulaznic\p{L}*|ulaz|kart[aeu]|upad)(?![
 const NOT_ONE_PRICE = /(?:\d\s*(?:€|eur)?\s*[-–—/]|(?:^|\s)(?:od|do|preko|iznad|oko))\s*$/i;
 const OTHER_MONEY = /vrijednost|uključ|nagrad|\bfond|popust|kaucij|član|djec|umirov|student|učeni|grup|ekip|pretprodaj/i;
 const FREE = /(?:ulaz|sudjelovanje|prisustvovanje)\s+(?:je\s+|su\s+)?(?:slobod(?:an|no)|besplat(?:an|no))|(?:slobodan|besplatan)\s+ulaz|bez\s+naplate(?:\s+ulaza)?/i;
-const PARTLY_FREE = /(?:besplat|slobod)\w*[^.\n]{0,30}\b(?:za(?!\s+(?:sve(?!\s+(?:do|od|mla[đd]|starij|[cč]lan))|javnost|gra[đd]an))|do(?!\s+popunj))\b/i;
+const PARTLY_FREE = /(?:besplat|slobod)\p{L}*[^.\n]{0,30}(?<!\p{L})(?:za(?!\s+(?:sve|sva|svih|javnost|gra[đd]an\p{L}*)(?:\s+(?:sve|posjetitelj|gra[đd]an|zainteresiran|uzrast|dob)\p{L}*)*\s*(?:$|[.,;:!?()\n–-]|(?:uz|i|te|na|u)(?!\p{L})))|do(?!\s+popunj))(?!\p{L})/iu;
 /** "Za djecu je ulaz besplatan", "odrasli plaćaju": free for some. */
 const FREE_FOR_SOME = /(?:^|[^\p{L}])za\s+[^,.;:\n]{2,40}$/iu;
 const PAID_ELSEWHERE = /pla[ćc]a(?:ju|nje|te)?(?!\p{L})|napla[ćc]uje/iu;

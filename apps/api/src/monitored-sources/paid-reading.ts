@@ -39,6 +39,7 @@ export class PaidReading {
     if (!fragments.length) return [];
     const keys = fragments.map((item) => this.key(item.published ?? "", item.title ?? "", item.text));
     const held = await this.heldAt(keys);
+    this.budget.use.cached += held.size;
     const todo = [...new Set(keys)].filter((key) => !held.has(key)).slice(0, most);
     for (let at = 0; at < todo.length; at += MAX_FRAGMENTS) {
       const some = todo.slice(at, at + MAX_FRAGMENTS);
@@ -60,6 +61,7 @@ export class PaidReading {
   async file(bytes: Buffer, mediaType: string, fragment: Fragment, { telemetry }: Asked, pages = 1): Promise<Reading> {
     const key = this.key("file", createHash("sha256").update(bytes).digest("hex"));
     const held = await this.heldAt([key]);
+    this.budget.use.cached += held.size;
     if (!held.has(key)) await this.settle(key, (await this.ask([fragment], telemetry, { base64: bytes.toString("base64"), mediaType, pages }))[0], held);
     return held.get(key) ?? { events: null };
   }

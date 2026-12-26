@@ -6,7 +6,7 @@
  */
 const fold = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/\s+/g, " ").trim();
 
-const HELD = /\b(?:koncert|predstav|izlozb|radionic|predavanj|festival|turnir|utrk|projekcij|premijer|dodjel|svecan|promocij|tribin|sajam|smotr|docek|vecer|akcij|otvorenj|susret|jaslic|natjecanj|kviz|matinej)/;
+const HELD = /\b(?:koncert|predstav|izlozb|radionic|predavanj|festival|turnir|utrk|projekcij|premijer|dodjel|svecan|promocij|tribin|sajam|smotr|docek|vecer|akcij|otvorenj|susret|jaslic|natjecanj|kviz|matinej|priredb|maskenbal|proslav|karneval|druzenj|igrokaz)/;
 const OVERVIEW = "pregled drugih događanja";
 const REASONS: [RegExp, string][] = [
   [/\b(?:javni |javnog )?natjecaj\p{L}*|\bjavn\p{L}+ (?:poziv|nabav|raspra|uvid|savjetovanj)\p{L}*|\bjavni poziv/u, "natječaj ili javni poziv"],

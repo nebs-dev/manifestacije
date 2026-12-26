@@ -37,9 +37,11 @@ export function sameTerms(stated: Pick<Held, "startsAt" | "endsAt" | "isAllDay" 
     : firstDay(other) <= firstDay(term) && firstDay(term) <= lastDay(other))));
 }
 
-const CANCELLED = /(?<!\p{L})otkazan[aeio]?(?!\p{L})/iu;
-const POSTPONED = /(?<!\p{L})odgo[đd]en[aeio]?(?!\p{L})/iu;
-export const isCancelled = (title?: string | null) => CANCELLED.test(title ?? "");
+const CANCELLED = /(?<!\p{L})(?:otkazan[aeio]?|otkazuj[eu]|ne odr[zž]ava(?:ju)? se|ne[cć]e se odr[zž]ati)(?!\p{L})/iu;
+const POSTPONED = /(?<!\p{L})(?:odgo[đd]en[aeio]?|odga[đd]a(?:ju)?|odgod[aeiu])(?!\p{L})/iu;
+/** "Otkazano vjenčanje" is the name of a play; "Otkazan koncert" and "OTKAZANO Kandžija" are notices. */
+const NAMED_SO = /^\s*[„"]?(?:Otkazan|otkazan)[aeio]?\s+(?!koncert|predstav|projekcij|utrk|festival|program|nastup|izvedb|radionic|turnir|do[cč]ek|sve[cč]an|doga[đd]|manifestacij|gostovanj|susret|izlo[zž]b|sajam|otvorenj|utakmic|kviz)\p{Ll}/u;
+export const isCancelled = (title?: string | null) => CANCELLED.test(title ?? "") && !NAMED_SO.test(title ?? "");
 export const isPostponed = (title?: string | null) => POSTPONED.test(title ?? "");
 
 /** `place` is left out when two sources merely word one place in two ways, which the match has already weighed. */

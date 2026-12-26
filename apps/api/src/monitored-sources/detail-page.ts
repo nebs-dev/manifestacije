@@ -37,6 +37,9 @@ function monthsOver(text: string, today: string): boolean {
 }
 
 export const NO_HOUR = "Izvor ne navodi sat početka. Provjerite vrijeme.";
+export const MAYBE_OFF = "Tekst izvora spominje otkazivanje ili odgodu. Provjerite održava li se događaj.";
+/** "Koncert je otkazan": this one is off. "Prethodna izvedba je otkazana" speaks of another. */
+const saysOff = (text: string) => text.split(/(?<=[.!?])\s+|\n/).some((sentence) => /(?<!\p{L})(?:(?:je|su|bit [cć]e)\s+(?:\p{L}+\s+)?(?:otkazan|odgo[đd]en)[aeio]?|(?:otkazan|odgo[đd]en)[aeio]?\s+(?:je|su)|(?:se\s+)?(?:otkazuj|odga[đd]a)\p{L}*(?:\s+se)?|ne[cć]e se odr[zž]ati|ne odr[zž]ava se)(?!\p{L})/iu.test(sentence) && !/prethodn|pro[sš]l|lani|zamjensk|novi termin/iu.test(sentence));
 export const NO_YEAR = "Izvor ne navodi godinu; upisana je najbliža. Provjerite datum.";
 
 export type EventDay = { startsAt: string; endsAt: string; isAllDay: boolean; hourMissing: boolean; yearAssumed: boolean } | "over";
@@ -51,11 +54,13 @@ export function eventDay(written: string, { published, now = new Date() }: { pub
   const text = spelledOut(written);
   const today = zagrebDateKey(now);
   const reference = published ? new Date(`${published}T12:00:00Z`) : now;
-  const lines = text.split("\n").flatMap((line) => line.split(/(?<=\p{L}{3}[.!?])\s+(?=\p{Lu})/u)).filter((line) => !OTHER_DATE.test(line));
+  const all = text.split("\n").flatMap((line) => line.split(/(?<=\p{L}{3}[.!?])\s+(?=\p{Lu})/u));
+  const [lines, aside] = [all.filter((line) => !OTHER_DATE.test(line)), all.filter((line) => OTHER_DATE.test(line))];
   const days = [...new Set(lines.flatMap((line) => sourceDates(line, reference)))].filter((day) => day !== published || lines.some((line) => sourceDates(line, reference).includes(day) && HOUR.test(line))).sort();
   if (!days.length) return null;
   const ahead = days.filter((day) => day >= today);
-  if (!ahead.length) return "over";
+  // "Radionica 15. siječnja uz obveznu prijavu": the day ahead stands on a line that was set aside.
+  if (!ahead.length) return aside.some((line) => sourceDates(line, reference).some((day) => day >= today)) ? null : "over";
   const next = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   // A day without a year, on a page that does not say when it was written, may be last year's.
   const yearAssumed = !published && !explicitlyDatedDays(text).some((day) => days.includes(day));
@@ -165,16 +170,17 @@ export function readOwnPage(html: string, url: string, textOf: (html: string) =>
   const facts = detailFacts(html, url, textOf);
   const text = articleText(html, textOf);
   const posted = publishedDay(html) ?? published;
+  const off = saysOff(text) ? [MAYBE_OFF] : [];
   // What the opening gives as one run of days holds, whatever else the programme below it names.
   const opening = [title, textOf(meta(html, "og:description") || meta(html, "description")), ...text.split("\n").filter((line) => line.length >= 40).slice(0, 1)].join("\n");
   const whole = eventDay(text, { published: posted, now }), stated = whole ? null : eventDay(opening, { published: posted, now });
   const day = whole ?? (stated && stated !== "over" && stated.endsAt ? stated : !sourceDates(opening).length && monthsOver(text.slice(0, OPENING_CHARS), zagrebDateKey(now)) ? "over" : null);
   if (day === "over") return { detail: facts, over: true, hourMissing: false, warnings: [], fragment: null };
-  if (day) return { detail: { ...facts, startsAt: day.startsAt, endsAt: day.endsAt, isAllDay: day.isAllDay }, over: false, hourMissing: day.hourMissing, warnings: [...(day.hourMissing ? [NO_HOUR] : []), ...(day.yearAssumed ? [NO_YEAR] : [])], fragment: null };
+  if (day) return { detail: { ...facts, startsAt: day.startsAt, endsAt: day.endsAt, isAllDay: day.isAllDay }, over: false, hourMissing: day.hourMissing, warnings: [...(day.hourMissing ? [NO_HOUR] : []), ...(day.yearAssumed ? [NO_YEAR] : []), ...off], fragment: null };
   // An answer counts only where it quotes a day still to come: without one in the text there is nothing to ask.
   // "U subotu" is at most a week after the day it was written.
   const today = zagrebDateKey(now), lately = zagrebDateKey(new Date(now.getTime() - 8 * 86_400_000));
   const dated = sourceDates(spelledOut(text), posted ? new Date(`${posted}T12:00:00Z`) : now).some((some) => some >= today) || Boolean(posted && posted >= lately && RELATIVE.test(text));
   const name = title || textOf(/<h1\b[^<>]*>([\s\S]{0,2000}?)<\/h1>/i.exec(html)?.[1] ?? "").trim();
-  return { detail: facts, over: false, hourMissing: false, warnings: [], fragment: dated ? { title: name, text: focused(text), ...(posted ? { published: posted } : {}) } : null };
+  return { detail: facts, over: false, hourMissing: false, warnings: off, fragment: dated ? { title: name, text: focused(text), ...(posted ? { published: posted } : {}) } : null };
 }

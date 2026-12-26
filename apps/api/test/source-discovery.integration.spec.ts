@@ -1,5 +1,5 @@
 import { BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
-import { applyPlan } from "../src/scripts/discovery-backlog";
+import { applyPlan, planBacklog } from "../src/scripts/discovery-backlog";
 import { AiBudget } from "../src/monitored-sources/ai-budget";
 import { discoveryKeysOf } from "../src/monitored-sources/discovery-identity";
 import { PrismaClient } from "@prisma/client";
@@ -514,6 +514,74 @@ integration("discovering events from public sources, in PostgreSQL", () => {
       await prisma.discoveredEvent.deleteMany({ where: { identityKey: `${key}|2` } });
       await prisma.eventSource.deleteMany({ where: { id: { in: [own.id, twin.id] } } });
     }
+  });
+
+  it("lets go of nothing that changed after the plan was made, and gives a package its own status back", async () => {
+    const [past, ahead] = [day(-5), day(5)];
+    const cards = [{ title: "QA film", startsAt: past, category: "film", _status: "pending" }, { title: "QA stari koncert", startsAt: past, _status: "pending" }, { title: "QA koncert", startsAt: ahead, _status: "pending" }];
+    const row = await prisma.eventSource.create({ data: { type: "SCRAPE_DISCOVERY", status: "NEEDS_REVIEW", sourceUrl: "https://qa.example/", parsedJson: { candidates: cards } } });
+    const now = () => prisma.eventSource.findUniqueOrThrow({ where: { id: row.id } });
+    const states = async () => ((await now()).parsedJson as { candidates: { _status: string }[] }).candidates.map((card) => card._status);
+    try {
+      const plan = planBacklog([await now()], []);
+      expect(plan.items).toHaveLength(2);
+      const later = [{ ...cards[0], occurrences: [past, ahead].map((startsAt) => ({ startsAt })) }, ...cards.slice(1)];
+      await prisma.eventSource.update({ where: { id: row.id }, data: { parsedJson: { candidates: later } } });
+      expect(await applyPlan(prisma, plan)).toMatchObject({ cards: 1, leftAlone: 1 });
+      expect(await states()).toEqual(["pending", "ignored", "pending"]);
+      expect((await now()).status).toBe("NEEDS_REVIEW");
+      await applyPlan(prisma, planBacklog([{ ...row, parsedJson: { candidates: [] } }, await now()], [], new Date(Date.now() + 10 * 86_400_000)));
+      expect((await now()).status).toBe("LINKED");
+      const all = planBacklog([{ ...row, parsedJson: { candidates: later } }], [], new Date(Date.now() + 10 * 86_400_000));
+      expect(await applyPlan(prisma, all, true)).toMatchObject({ cards: 3 });
+      expect(await now()).toMatchObject({ status: "NEEDS_REVIEW", parsedJson: { candidates: later } });
+      // An editor who opens a card again and turns it down has decided it.
+      await applyPlan(prisma, planBacklog([await now()], []));
+      await prisma.eventSource.update({ where: { id: row.id }, data: { parsedJson: { candidates: ((await now()).parsedJson as { candidates: object[] }).candidates.map((card) => ({ ...card, _feedback: { decision: "rejected" } })) } } });
+      expect(await applyPlan(prisma, all, true)).toMatchObject({ cards: 0 });
+    } finally {
+      await prisma.eventSource.delete({ where: { id: row.id } });
+    }
+  });
+
+  it("shows an exhibition again that is extended after its card was set aside", async () => {
+    pages.set(ONE, jsonLd(event("Izložba razglednica", day(-20), { endDate: day(1) })));
+    const { id } = await watch(ONE);
+    await check(id);
+    const row = await prisma.eventSource.findFirstOrThrow({ where: { monitoredSourceId: id } });
+    await applyPlan(prisma, planBacklog([row], [], new Date(Date.now() + 5 * 86_400_000)));
+    expect((await check(id)).result.counts).toMatchObject({ new: 1 });
+    pages.set(ONE, jsonLd(event("Izložba razglednica", day(-20), { endDate: day(40) })));
+    expect((await check(id)).result.counts).toMatchObject({ new: 0 });
+    const waiting = (await prisma.eventSource.findMany({ where: { monitoredSourceId: id } })).flatMap((some) => (some.parsedJson as { candidates: { _status?: string; warnings: string[] }[] }).candidates).filter((card) => card._status !== "ignored");
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0].warnings.join()).toContain("promijenio podatke");
+  });
+
+  it("does not ask again about an event we have because one hall is worded in two ways", async () => {
+    const at = day(9);
+    pages.set(ONE, jsonLd(event("Zimska večer", at, { location: { name: "Klub Oxygene", address: { streetAddress: "Trg 1", addressLocality: TOWN } } })));
+    const { id } = await watch(ONE);
+    await check(id);
+    const venue = await prisma.venue.create({ data: { name: "Club Oxygene", slug: "qa-club-oxygene", cityId: place.cityId, address: "Trg 1" } });
+    const own = await published("Zimska večer", at, { venueId: venue.id });
+    try {
+      await decide("Zimska večer", { importedEventId: own.id, contentHash: "stari" });
+      expect((await check(id)).result.counts).toMatchObject({ new: 0 });
+    } finally {
+      await prisma.event.delete({ where: { id: own.id } });
+      await prisma.venue.deleteMany({ where: { slug: "qa-club-oxygene" } });
+    }
+  });
+
+  it("counts what a check spent before midnight against its own day's limit", async () => {
+    const { id } = await watch(ONE);
+    const job = await prisma.ingestionJob.create({ data: { type: "SOURCE_CHECK", status: "RUNNING", payload: { monitoredSourceId: id }, createdAt: new Date(Date.now() - 2 * 86_400_000), result: { ai: { costUsd: 0 } } } });
+    const budget = new AiBudget(prisma as never, job.id, id);
+    const request = async (onUsage: (use: never) => void) => { onUsage({ model: "claude-haiku-4-5", usage: { input_tokens: 100_000, output_tokens: 0 } } as never); return "ok"; };
+    const answers: (string | null)[] = [];
+    for (let n = 0; n < 5; n++) answers.push(await budget.spend(0.1, request));
+    expect(answers.filter(Boolean)).toHaveLength(2);
   });
 
   it("notices a later change to an event turned down under the earlier way of reading", async () => {

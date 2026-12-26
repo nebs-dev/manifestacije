@@ -11,7 +11,7 @@ import { settleCandidates, flagAlreadyImported } from "../ai-parser/candidate-fi
 import { imageIsReachable, mayRecover, politeFetch } from "./source-fetch";
 import { AiBudget, type AiUse } from "./ai-budget";
 import { filmTitle } from "./programme-schedule";
-import { NO_HOUR, readOwnPage, withHourFromText } from "./detail-page";
+import { MAYBE_OFF, NO_HOUR, readOwnPage, withHourFromText } from "./detail-page";
 import { asCard, blankCandidate, candidateFromQuotes, filmKey, gatherScreenings, readListing, screeningCandidate, sortOut, townIn, upcomingBlocks, withScreening, asMeant, type Discovered, type LeftOut } from "./listing-reader";
 import { PaidReading } from "./paid-reading";
 import { readSchedule } from "./programme-schedule";
@@ -24,8 +24,8 @@ import { scheduleKind } from "../schedule/schedule-rules";
 import { LocationsService } from "../locations/locations.service";
 import { zagrebDateKey } from "../common/zagreb-time";
 import { normalizeUrl } from "./url-normalize";
-import { decideDiscovery, discoveryScope, discoveryKeysOf, discoveryTitleKey, isUndatedKey, stampCandidates, stampDated, READING } from "./discovery-identity";
-import { differencesFrom, isCancelled, sameTerms, type Held } from "./source-differences";
+import { decideDiscovery, discoveryScope, discoveryKeysOf, discoveryTitleKey, isUndatedKey, readAnotherWay, stampCandidates, stampDated, READING } from "./discovery-identity";
+import { differencesFrom, isCancelled, isPostponed, sameTerms, type Held } from "./source-differences";
 import { contentFingerprint } from "./content-fingerprint";
 
 /** Two names for the same place, allowing for casing and diacritics. */
@@ -116,7 +116,7 @@ const FROM_FILE = "Pročitano s plakata ili skeniranog programa. Usporedite s iz
 type Candidate = ParsedSourceResult["candidates"][number] & Partial<Discovered>;
 /** What an event's own page said, as it is remembered for a week. */
 type Detail = ParsedEventCandidate & Pick<Candidate, "_ai"> & { _readAt?: string; _over?: boolean; _notEvent?: boolean; _hourMissing?: boolean };
-const withoutCancelled = (title: string) => title.replace(/^\s*(?:otkazan|odgo[đd]en)[aeio]?\s*[:!–-]*\s*|\s*[(–-]*\s*(?:otkazan|odgo[đd]en)[aeio]?\s*[)!]*\s*$/giu, "") || title;
+const withoutCancelled = (title: string) => (isCancelled(title) || isPostponed(title) ? title : "").replace(/^\s*(?:(?:otkazan|odgo[đd]en)[aeio]?|odgoda|otkazuje se|odga[đd]a se|ne odr[zž]ava se)(?!\p{L})\s*[:!–-]*\s*|\s*[(–-]*\s*(?:(?:je\s+|se\s+)?(?:otkazan|odgo[đd]en)[aeio]?|se\s+(?:otkazuje|odga[đd]a)|ne odr[zž]ava se)\s*[)!.]*\s*$/giu, "") || title;
 /** The card, still undecided, that stands for one identity. */
 const cardIndex = (parsed: ParsedSourceResult | null | undefined, key: string) => parsed?.candidates?.findIndex((held) => discoveryKeysOf(held).includes(key) && (held._status ?? "pending") === "pending") ?? -1;
 /** Both name the hall, and it is the same one. */
@@ -743,7 +743,9 @@ export class MonitoredSourcesService {
   /** What running text repeats of its own page: the same event, or the same entry in a place that is not another one. */
   private isRepeated(a: ParsedEventCandidate, b: ParsedEventCandidate): boolean {
     const elsewhere = (one?: string, other?: string) => { const [x, y] = [normalizeDuplicateText(one), normalizeDuplicateText(other)]; return Boolean(x && y && !x.includes(y) && !y.includes(x)); };
-    return this.sameEvent(a, b) || (this.sameEntry(a, b) && !elsewhere(a.venueName, b.venueName) && !elsewhere(a.city, b.city));
+    // "27. i 28. prosinca" says more than the one day listed.
+    const more = (a.occurrences?.length ?? 1) > (b.occurrences?.length ?? 1) && !sameTerms(a, b);
+    return this.sameEvent(a, b) || (!more && this.sameEntry(a, b) && !elsewhere(a.venueName, b.venueName) && !elsewhere(a.city, b.city));
   }
 
   /** What a page lists and perhaps tells again in other words, at the same terms: shown, and said. */
@@ -812,7 +814,7 @@ export class MonitoredSourcesService {
       const eventId = changed || (listed ?? (entered?.event.status === EventStatus.PENDING_REVIEW && isCertain(entered.match) ? entered.event.id : undefined));
       if (eventId) {
         await this.offer(eventId, candidate, source.url);
-        const differences = await this.differences(eventId, candidate, Boolean(changed));
+        const differences = await this.differences(eventId, candidate, Boolean(changed) && !item.readAnew);
         if (!differences.length) { seen.push({ item, eventId }); counts[changed ? "updated" : "existing"] += 1; continue; }
         queued.push({ ...item, candidate: { ...candidate, _existingEventId: eventId, warnings: [...candidate.warnings, `Razlika prema događaju #${eventId}: ${differences.join("; ")}.`] } });
         continue;
@@ -861,7 +863,8 @@ export class MonitoredSourcesService {
   private async differences(eventId: number, candidate: Candidate, place: boolean): Promise<string[]> {
     const event = await this.prisma.event.findUnique({ where: { id: eventId }, select: { title: true, startsAt: true, endsAt: true, isAllDay: true, priceText: true, isFree: true, address: true, cityName: true, city: { select: { name: true } }, venue: { select: { name: true, address: true } }, occurrences: { select: { startsAt: true, endsAt: true, isAllDay: true } } } });
     if (!event) return [];
-    return differencesFrom({ ...event, cityName: event.city?.name ?? event.cityName, venueName: event.venue?.name, address: event.address || event.venue?.address }, heldAs(candidate), { place });
+    const off = candidate.warnings.includes(MAYBE_OFF) ? ["tekst izvora spominje otkazivanje ili odgodu"] : [];
+    return [...off, ...differencesFrom({ ...event, cityName: event.city?.name ?? event.cityName, venueName: event.venue?.name, address: event.address || event.venue?.address }, heldAs(candidate), { place })];
   }
 
   /** The same event waits in the queue from another source: that card gets what it lacks, and no second one appears. */
@@ -1126,9 +1129,20 @@ export class MonitoredSourcesService {
     // keep its event out of the queue — nobody ever decided on it.
     const referenced = [...new Set(records.map((record) => record.lastEventSourceId).filter((id): id is number => id !== null))];
     const live = referenced.length
-      ? await this.prisma.eventSource.findMany({ where: { id: { in: referenced } }, select: { id: true } })
+      ? await this.prisma.eventSource.findMany({ where: { id: { in: referenced } }, select: { id: true, parsedJson: true } })
       : [];
     const liveIds = new Set(live.map((row) => row.id));
+    // Nor may a card that was set aside unread, as over or repeated: what the
+    // source says now ("produženo do 1. veljače") has nobody looking at it.
+    const setAside = new Set(live.flatMap((row) => {
+      const cards = (row.parsedJson as { candidates?: (Candidate & { _setAside?: unknown })[] } | null)?.candidates ?? [];
+      const waiting = new Set(cards.filter((card) => (card._status ?? "pending") === "pending").flatMap(discoveryKeysOf));
+      return cards.filter((card) => card._setAside && card._status === "ignored").flatMap(discoveryKeysOf).filter((key) => !waiting.has(key)).map((key) => `${row.id} ${key}`);
+    }));
+    const recordOf = (key: string | null) => {
+      const record = byKey.get(key ?? "");
+      return record && setAside.has(`${record.lastEventSourceId} ${key}`) ? { ...record, lastEventSourceId: null } : record;
+    };
 
     // A date that moves produces a new identity — deliberately, because four
     // nights of one play are four events. The cost is that a postponed event
@@ -1144,13 +1158,13 @@ export class MonitoredSourcesService {
         })
       : [];
 
-    const queued: ((typeof assessed)[number] & { reason: string })[] = [];
+    const queued: ((typeof assessed)[number] & { reason: string; readAnew?: boolean })[] = [];
     const skipped: typeof assessed = [];
     const skipReasons: Record<string, number> = {};
     const queueReasons: Record<string, number> = {};
 
     for (const item of assessed) {
-      const decision = decideDiscovery(item.identityKey, item.contentHash, byKey.get(item.identityKey ?? ""), liveIds);
+      const decision = decideDiscovery(item.identityKey, item.contentHash, recordOf(item.identityKey), liveIds);
       if (decision.action === "queue") {
         queueReasons[decision.reason] = (queueReasons[decision.reason] ?? 0) + 1;
         const { reason } = decision;
@@ -1162,6 +1176,8 @@ export class MonitoredSourcesService {
           queued.push({
             ...item,
             reason,
+            // Compared for the first time under this way of reading: two wordings of one hall are no change.
+            readAnew: readAnotherWay(byKey.get(item.identityKey!)!.contentHash),
             candidate: {
               ...item.candidate,
               _discoveryKey: item.identityKey ?? undefined,

@@ -353,3 +353,35 @@ and `…/observability/latest.md`.
   token it prints and run `scripts/observability/store-key.sh claude`; the job
   reads it from the Keychain (`manifestacije-obs-claude-token`) at run time and
   exports it as `CLAUDE_CODE_OAUTH_TOKEN`. The plist itself holds no secret.
+
+## Discovery week by week
+
+What discovery did and what it cost is in the database itself: every source
+check leaves an `IngestionJob` with its counts, tokens and estimated cost. One
+read-only query adds up the last seven days, per source and in all:
+
+```bash
+B=$(base64 < scripts/observability/discovery-week.sql | tr -d '\n')
+railway ssh -s Postgres -- "echo $B | base64 -d | psql -U postgres -d railway -X -q -P pager=off"
+```
+
+It runs inside a `READ ONLY` transaction and returns no personal data. The
+columns that are not plain from their names:
+
+- `unchanged`: checks that stopped at the page's fingerprint, before any model
+  call. `ai_cached`: texts whose stored answer was used instead of a new call.
+- `usd`: cost at list price, with what is still reserved for a request that
+  never reported back. The provider's invoice is the authority.
+- `by_rule`: entries read without the model. `new`: cards for an editor.
+- `matched`: events we already had. `duplicates`: the same event from another
+  source. `irrelevant`: outside the region, permanent, or no event at all.
+- `accepted`, `rejected`: what editors decided about cards first seen in the
+  window. `usd_per_useful`: cost per new card that was not rejected.
+
+The second table counts requests to the map provider. A source check makes
+none, so they come from editors saving events.
+
+To check the cost against the provider's own token counts, take the same
+window from Langfuse: `obs.py parser-quality 7`, operations
+`monitored_source.*`.
+

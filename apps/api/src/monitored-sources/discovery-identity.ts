@@ -176,7 +176,7 @@ export function discoveryIdentityKey(
  * a price or a category otherwise than it did, which is no change at the source.
  */
 export const READING = "2:";
-const readAnotherWay = (hash: string) => !hash.startsWith(READING);
+export const readAnotherWay = (hash: string) => !hash.startsWith(READING);
 
 /**
  * Hash of the facts an editor would act on, for telling a changed event from

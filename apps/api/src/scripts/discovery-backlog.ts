@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PrismaClient, type Prisma } from "@prisma/client";
-import { probableDuplicate, type DuplicateRecord } from "../duplicates/duplicate-matching";
-import { discoveryIdentityKey, discoveryKeysOf, discoveryScope, isUndatedKey, type IdentifiableCandidate } from "../monitored-sources/discovery-identity";
+import { coreTitleSimilarity, probableDuplicate, type DuplicateRecord } from "../duplicates/duplicate-matching";
+import { discoveryIdentityKey, discoveryKeysOf, discoveryScope, discoveryTitleKey, isUndatedKey, type IdentifiableCandidate } from "../monitored-sources/discovery-identity";
 import { notAnEvent } from "../monitored-sources/not-an-event";
 import { differencesFrom, type Held } from "../monitored-sources/source-differences";
 import { zagrebDateKey } from "../common/zagreb-time";
@@ -24,17 +25,18 @@ import { filmTitle, isCinemaProgramme } from "../monitored-sources/programme-sch
  * it is off. Events are only read.
  */
 type Card = IdentifiableCandidate & {
-  _status?: string; _setAside?: SetAside; _discoveryKey?: string; _alsoKeys?: string[]; _alsoAt?: string[];
+  _status?: string; _setAside?: SetAside; _feedback?: unknown; _discoveryKey?: string; _alsoKeys?: string[]; _alsoAt?: string[];
   venueName?: string; address?: string; category?: string; description?: string; sourceUrl?: string; warnings?: string[];
   occurrences?: { startsAt: string; endsAt?: string | null; isAllDay?: boolean }[];
 };
 export type Row = { id: number; sourceUrl: string | null; createdAt: Date | string; parsedJson: unknown };
 export type Reason = "over" | "published" | "repeated" | "cinema-day" | "no-event" | "stale";
-export type SetAside = { by: "backlog"; reason: Reason; note: string; at: string; done?: Done };
+export type SetAside = { by: "backlog"; reason: Reason; note: string; at: string; /** The status its package had. */ was?: string; done?: Done };
 /** What was written elsewhere for this card, so that exactly that is taken back: identities decided, and what the standing card took over. */
 type Done = { decided?: string[]; keys?: string[]; at?: string[]; moved?: string[] };
-export type PlanItem = { source: number; index: number; title: string; startsAt: string; reason: Reason; note: string; eventId?: number; /** The card that stands for a repeated one. */ into?: Standing };
-type Standing = { source: number; index: number; title: string; startsAt: string };
+export type PlanItem = { source: number; index: number; title: string; startsAt: string; reason: Reason; note: string; /** What the whole card said when the plan was made. */ said?: string; eventId?: number; /** The card that stands for a repeated one. */ into?: Standing };
+type Standing = { source: number; index: number; title: string; startsAt: string; key?: string };
+const saidBy = (card: Card) => createHash("sha256").update(JSON.stringify(card)).digest("hex").slice(0, 16);
 export type Plan = {
   madeAt: string;
   before: { rows: number; cards: number };
@@ -70,11 +72,11 @@ export function planBacklog(rows: Row[], events: DuplicateRecord[], now = new Da
   const items: PlanItem[] = [];
   const kept: { card: Card; row: Row; index: number }[] = [];
   const byKey = new Map<string, { row: Row; index: number; card: Card }>();
-  const standing = (held: { row: Row; index: number; card: Card }): Standing => ({ source: held.row.id, index: held.index, title: held.card.title ?? "", startsAt: held.card.startsAt ?? "" });
+  const standing = (held: { row: Row; index: number; card: Card }): Standing => ({ source: held.row.id, index: held.index, title: held.card.title ?? "", startsAt: held.card.startsAt ?? "", ...(held.card._discoveryKey ? { key: held.card._discoveryKey } : {}) });
   const sayTheSame = (held: object, card: Card) => !differencesFrom(asHeld(held), asHeld(card), { place: false }).length;
   let undated = 0, maybePublished = 0, differ = 0;
   for (const { row, card, index } of newest) {
-    const put = (reason: Reason, note: string, { eventId, into }: Pick<PlanItem, "eventId" | "into"> = {}) => items.push({ source: row.id, index, title: card.title ?? "", startsAt: card.startsAt ?? "", reason, note, ...(eventId ? { eventId } : {}), ...(into ? { into } : {}) });
+    const put = (reason: Reason, note: string, { eventId, into }: Pick<PlanItem, "eventId" | "into"> = {}) => items.push({ source: row.id, index, title: card.title ?? "", startsAt: card.startsAt ?? "", reason, note, said: saidBy(card), ...(eventId ? { eventId } : {}), ...(into ? { into } : {}) });
     const last = lastMoment(card);
     // A day's grace: an hour read wrongly, or a night that ends the day after, must not hide an event.
     if (last < now.getTime() - DAY) { put("over", `Završilo ${zagrebDateKey(new Date(last - 1))}.`); continue; }
@@ -87,7 +89,9 @@ export function planBacklog(rows: Row[], events: DuplicateRecord[], now = new Da
     const listing = row.sourceUrl ?? "";
     const keys = discoveryKeysOf(card).length ? discoveryKeysOf(card) : [discoveryIdentityKey(card, listing, discoveryScope(listing))].filter((key): key is string => Boolean(key));
     // One shared identity is not enough: the older card of a film may hold a screening the newer one lacks.
-    const same = keys.map((key) => byKey.get(key)).find((held) => held && sayTheSame(held.card, card));
+    // Nor is one page and day: a programme under one address names several events.
+    const oneName = (held: Card) => discoveryTitleKey(held.title) === discoveryTitleKey(card.title) || coreTitleSimilarity(held.title ?? "", card.title ?? "", card.city) >= 0.5;
+    const same = keys.map((key) => byKey.get(key)).find((held) => held && oneName(held.card) && sayTheSame(held.card, card));
     if (same) { put("repeated", `Ista kartica već je u paketu #${same.row.id}.`, { into: standing(same) }); continue; }
     if (Number.isFinite(last)) {
       const matches = events.map((event) => ({ event, match: probableDuplicate(asInput(card), event) })).filter((found) => found.match).sort((a, b) => Number(b.match!.certain) - Number(a.match!.certain) || b.match!.score - a.match!.score);
@@ -120,23 +124,24 @@ export function planBacklog(rows: Row[], events: DuplicateRecord[], now = new Da
 const isSame = (card: Card | undefined, item: Pick<PlanItem, "title" | "startsAt">) => Boolean(card) && (card!.title ?? "") === item.title && (card!.startsAt ?? "") === item.startsAt;
 
 /** The cards of one package after the plan, or after it is taken back; `changed` is what was really touched. */
-export function carryOut(cards: Card[], items: PlanItem[], undo: boolean, at: string, done = new Map<PlanItem, Done>()): { cards: Card[]; changed: PlanItem[] } {
+export function carryOut(cards: Card[], items: PlanItem[], undo: boolean, at: string, done = new Map<PlanItem, Done>(), was?: string): { cards: Card[]; changed: PlanItem[] } {
   const changed: PlanItem[] = [], next = [...cards];
   for (const item of items) {
     const card = cards[item.index];
     if (!isSame(card, item)) continue;
-    if (undo ? card._status !== "ignored" || card._setAside?.by !== "backlog" : !isWaiting(card)) continue;
+    // An editor's own word, given before the plan is carried out or since, stands.
+    if (undo ? card._status !== "ignored" || card._setAside?.by !== "backlog" || card._feedback : !isWaiting(card) || (item.said && item.said !== saidBy(card))) continue;
     const { _setAside: _gone, ...rest } = card;
-    next[item.index] = undo ? { ...rest, _status: "pending" } : { ...card, _status: "ignored", _setAside: { by: "backlog", reason: item.reason, note: item.note, at, ...(done.has(item) ? { done: done.get(item) } : {}) } };
+    next[item.index] = undo ? { ...rest, _status: "pending" } : { ...card, _status: "ignored", _setAside: { by: "backlog", reason: item.reason, note: item.note, at, ...(was ? { was } : {}), ...(done.has(item) ? { done: done.get(item) } : {}) } };
     changed.push(item);
   }
   return { cards: next, changed };
 }
 
-/** What a later check has to know: this one we have, that one is no event. A card that is only over, old or repeated says nothing about its event. */
+/** What a later check has to know: this one we have, that one is no event. A card that is only over or repeated says nothing about its event; one without a date would come back at the next check. */
 function decisionOf(item: PlanItem, at: string): Prisma.DiscoveredEventUncheckedUpdateManyInput | null {
   if (item.reason === "published" && item.eventId) return { importedEventId: item.eventId };
-  return item.reason === "no-event" || item.reason === "cinema-day" ? { ignoredAt: new Date(at) } : null;
+  return item.reason === "no-event" || item.reason === "cinema-day" || item.reason === "stale" ? { ignoredAt: new Date(at) } : null;
 }
 
 type Package = { candidates?: Card[] } | null | undefined;
@@ -146,7 +151,7 @@ const without = (own: string[] | undefined, gone: string[] = []) => { const left
 async function rewrite(db: Prisma.TransactionClient, at: Standing, change: (card: Card) => Card | null): Promise<boolean> {
   await db.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${at.source} FOR UPDATE`;
   const held = (await db.eventSource.findUnique({ where: { id: at.source } }))?.parsedJson as Package;
-  const card = held?.candidates?.[at.index], next = card && isSame(card, at) ? change(card) : null;
+  const card = held?.candidates?.[at.index], next = card && (isSame(card, at) || (at.key && card._discoveryKey === at.key)) ? change(card) : null;
   if (!next) return false;
   await db.eventSource.update({ where: { id: at.source }, data: { parsedJson: { ...held, candidates: held!.candidates!.map((some, index) => (index === at.index ? next : some)) } as object } });
   return true;
@@ -189,6 +194,7 @@ export async function applyPlan(prisma: PrismaClient, plan: Pick<Plan, "items" |
       await db.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
       const cards = (await read())?.candidates;
       if (!Array.isArray(cards)) return [];
+      const { status } = await db.eventSource.findUniqueOrThrow({ where: { id }, select: { status: true } });
       const written = new Map<PlanItem, Done>();
       const ready: PlanItem[] = [];
       for (const item of carryOut(cards, items, undo, at).changed) {
@@ -211,8 +217,10 @@ export async function applyPlan(prisma: PrismaClient, plan: Pick<Plan, "items" |
         ready.push(item);
       }
       // Read again: the card that stands for a repeated one may lie in this very package.
-      const held = await read(), next = carryOut(held!.candidates!, ready, undo, at, written);
-      if (next.changed.length) await db.eventSource.update({ where: { id }, data: { parsedJson: { ...held, candidates: next.cards } as object, status: next.cards.some(isWaiting) ? "PARSED" : "LINKED" } });
+      const held = await read(), next = carryOut(held!.candidates!, ready, undo, at, written, status);
+      // Back as it was before the first of these cards was set aside.
+      const before = undo ? next.changed.map((item) => held!.candidates![item.index]._setAside!).sort((a, b) => a.at.localeCompare(b.at))[0]?.was : undefined;
+      if (next.changed.length) await db.eventSource.update({ where: { id }, data: { parsedJson: { ...held, candidates: next.cards } as object, status: (next.cards.some(isWaiting) ? before ?? status : "LINKED") as typeof status } });
       return next.changed;
     }, { timeout: 60_000 });
     if (changed.length) done.packages += 1;
