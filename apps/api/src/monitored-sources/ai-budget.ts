@@ -3,6 +3,7 @@ import { zagrebLocalToUtc } from "../common/weekend";
 import { zagrebDateKey } from "../common/zagreb-time";
 import { estimateCostUsd, type UsageInfo } from "../observability/ai-trace";
 import type { PrismaService } from "../prisma/prisma.service";
+import { EXTRACTION_VERSION } from "./primary-content";
 
 /**
  * What automated reading may spend on the model.
@@ -107,11 +108,12 @@ export class AiBudget {
     return db.ingestionJob.update({ where: { id: this.jobId }, data: { result: { ai: this.use } as Prisma.InputJsonObject } });
   }
 
-  /** Reading by the model that brings nothing, check after check, may not use up what other sources need. */
+  /** Reading by the model that brings nothing, check after check, may not use up what other sources need. Checks by an earlier page reader do not count: it may have handed over the wrong text. */
   private async isResting(): Promise<boolean> {
     this.rests ??= await this.prisma.$queryRaw<{ brought: number; at: Date }[]>`
       SELECT coalesce((result->'counts'->>'new')::int, 0) + coalesce((result->'counts'->>'updated')::int, 0) + coalesce((result->'counts'->>'existing')::int, 0) AS brought, "createdAt" AS at
       FROM "IngestionJob" WHERE type = 'SOURCE_CHECK' AND id <> ${this.jobId}::int AND (payload->>'monitoredSourceId')::int = ${this.sourceId}::int AND (result->'ai'->>'calls')::int > coalesce((result->'ai'->>'failed')::int, 0)
+      AND (result->'extraction'->>'version')::int = ${EXTRACTION_VERSION}::int
       ORDER BY id DESC LIMIT ${PATIENCE}::int`
       .then((rows) => rows.length === PATIENCE && rows.every((row) => row.brought === 0) && Date.now() - new Date(rows[0].at).getTime() < REST_MS)
       .catch(() => false);

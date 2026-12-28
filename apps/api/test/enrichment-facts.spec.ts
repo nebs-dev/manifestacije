@@ -29,6 +29,17 @@ describe("facts a text states in so many words", () => {
     expect(factsIn(text).priceText).toBeUndefined();
     expect(factsIn(text).isFree).toBeUndefined();
   });
+  it("reads what one person pays, and what it is for", () => {
+    expect(factsIn("Ulaznice po cijeni od 20 eura dostupne su na blagajni.").priceText?.value).toBe("20 €");
+    expect(factsIn("Što je uključeno u 80 eura\nDoček stoji 80 eura po osobi, a u cijenu je uključena večera.").priceText?.value).toBe("80 € po osobi");
+    expect(factsIn("Cijena: 10 EUR po djetetu za jedan dan").priceText?.value).toBe("10 € po djetetu za jedan dan");
+    expect(factsIn("Večera stoji 80 € po osobi, a stol 200 €.").priceText).toBeUndefined();
+    expect(factsIn("Nagrada iznosi 50 € po osobi.").priceText).toBeUndefined();
+  });
+  it("does not take a house number for a venue", () => {
+    expect(factsIn("Film je u Društvenom domu (adresa: Klakar 26a).")).toMatchObject({ address: { value: "Klakar 26a" } });
+    expect(factsIn("Film je u Društvenom domu (adresa: Klakar 26a).").venueName).toBeUndefined();
+  });
   it("reads the first sentence whole", () => {
     expect(factsIn("Ulaznica 5 €. Vidimo se!").priceText).toEqual({ value: "5 €", evidence: "Ulaznica 5 €." });
   });
@@ -70,4 +81,9 @@ describe("only what an event lacks is offered to it", () => {
   it("an unknown price stays unknown", () => {
     expect(offeredBy({ title: "Koncert", isFree: null, priceText: "" })).toEqual({});
   });
+});
+
+it("does not take the price of something hired or tasted for the entry", () => {
+  for (const text of ["Najam klizaljki stoji 3 € po osobi.", "Posudba skija je 10 € po osobi.", "Koncert je u subotu. Na štandu degustacija 10 € po osobi."]) expect(factsIn(text).priceText).toBeUndefined();
+  expect(factsIn("Ulaznica stoji 10 € po osobi.").priceText?.value).toBe("10 € po osobi");
 });

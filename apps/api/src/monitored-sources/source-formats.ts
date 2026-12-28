@@ -73,7 +73,8 @@ export function feedAsHtml(xml: string): string {
   return elements(xml, ["item", "entry"]).filter(({ inner }) => inner).map(({ inner: item }) => {
     const link = field(item, "link") || decode(/<link\b[^>]*\bhref=["']([^"']+)["']/i.exec(item)?.[1] ?? "");
     const text = field(item, "content:encoded", "content", "description", "summary");
-    return `<article><h2><a href="${escape(link)}">${escape(field(item, "title"))}</a></h2><p>Objavljeno: ${escape(field(item, "pubDate", "published", "updated"))}</p><div>${elements(text, ["script"]).map(({ before }) => before).join("")}</div></article>`;
+    const posted = new Date(field(item, "pubDate", "published", "updated"));
+    return `<article data-feed-item="${Number.isNaN(posted.getTime()) ? "" : zagrebDateKey(posted)}"><h2><a href="${escape(link)}">${escape(field(item, "title"))}</a></h2><p>Objavljeno: ${escape(field(item, "pubDate", "published", "updated"))}</p><div>${elements(text, ["script"]).map(({ before }) => before).join("")}</div></article>`;
   }).join("\n");
 }
 

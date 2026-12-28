@@ -33,6 +33,68 @@ describe("events the queue once showed as new", () => {
   });
 });
 
+describe("the known pairs of the audit of 27 December 2026", () => {
+  const osijek = (title: string, startsAt: string, over: object = {}) => ({ title, cityName: "Osijek", startsAt, ...over });
+  const match = (a: object, b: object) => probableDuplicate(a, record({ id: 1, ...b }));
+  const choir = osijek("Kapucinska crkva: Božićni koncert Pjevačkog društva svetog Josipa Osijek", "2026-12-27T20:00:00+01:00", { venueName: "Kapucinska crkva", address: "Kapucinska 41" });
+  it("one choir at one hour under two names of its church is shown as a likely pair, and not settled", () => {
+    const found = match(osijek("Crkva sv. Jakova: Božićni koncert PD sv. Josipa Osijek 2026.", "2026-12-27T20:00:00+01:00"), choir);
+    expect(found).toMatchObject({ certain: false });
+    expect(found!.reasons.join()).toMatch(/Mjesto održavanja se razlikuje/);
+    // Another choir in that church, and that choir on another evening, are something else.
+    expect(match(osijek("Crkva sv. Jakova: Božićni koncert zbora sv. Cecilije", "2026-12-27T20:00:00+01:00"), choir)).toBeNull();
+    expect(match(osijek("Crkva sv. Jakova: Božićni koncert PD sv. Josipa Osijek 2026.", "2026-12-28T20:00:00+01:00"), choir)).toBeNull();
+  });
+  it("a hall named by its initials in the title is that hall", () => {
+    const hnk = { ...osijek("Novogodišnji koncert", "2026-12-27T20:00:00+01:00", { endsAt: "2026-12-30T20:00:00+01:00", venueName: "Hrvatsko narodno kazalište u Osijeku", address: "Županijska 9" }), occurrences: ["27", "28", "29", "30"].map((day) => ({ startsAt: `2026-12-${day}T20:00:00+01:00` })) };
+    expect(match(osijek("Glazbeni vatromet za kraj godine: Novogodišnji koncert stiže na pozornicu HNK-a Osijek", "2026-12-27T00:00:00+01:00", { endsAt: "2026-12-30T23:59:00+01:00", isAllDay: true }), hnk)).toMatchObject({ certain: false });
+    expect(match(osijek("Novogodišnji koncert u Osijeku", "2026-12-28T20:00:00+01:00"), hnk)).toMatchObject({ kind: "same", certain: false });
+    expect(match(osijek("Glazbeni vatromet za kraj godine: Novogodišnji koncert u Domu tehnike", "2026-12-27T00:00:00+01:00", { isAllDay: true }), hnk)?.certain ?? false).toBe(false);
+  });
+  it("the company that runs a town's cinemas is not a hall of its own", () => {
+    const film = (title: string, venueName: string, hour = "18:30") => osijek(title, `2026-12-29T${hour}:00+01:00`, { venueName, isFilm: true });
+    expect(match(film("Jumanji: Otvoreni svijet", "Kino Urania - Osijek"), film("Jumanji: Otvoreni svijet", "Kinematografi Osijek"))?.certain).toBe(true);
+    expect(match(film("Jumanji: Otvoreni svijet", "CineStar Osijek"), film("Jumanji: Otvoreni svijet", "Kino Urania"))?.certain ?? false).toBe(false);
+    // The town's cinemas are not every cinema in the town: shown beside each other, and for a person to settle.
+    for (const other of ["CineStar Osijek", "Kino Europa"]) for (const [a, b] of [[other, "Kinematografi Osijek"], ["Kinematografi Osijek", other]]) expect(match(film("Jumanji: Otvoreni svijet", a), film("Jumanji: Otvoreni svijet", b))).toMatchObject({ certain: false });
+    expect(match(film("Jumanji: Otvoreni svijet", "Kino Urania", "21:00"), film("Jumanji: Otvoreni svijet", "Kinematografi Osijek"))?.certain ?? false).toBe(false);
+  });
+  it("Infišacije from the town's own calendar is offered as the organizer's event", () => {
+    const own = { title: "INFIŠACIJE", cityName: "Nova Gradiška", startsAt: "2027-01-18T20:00:00+01:00", endsAt: "2027-01-18T21:00:00+01:00", venueName: "Dom Kulture", address: "Dom kulture Nova Gradiška" };
+    const listed = { title: "KAZALIŠNA PREDSTAVA – INFIŠACIJE – HNK ZADAR", cityName: "Nova Gradiška", startsAt: "2027-01-18T20:00:00+01:00" };
+    expect(match(listed, own)).not.toBeNull();
+    expect(match({ ...listed, venueName: "Dom Kulture Nova Gradiška" }, own)?.certain).toBe(true);
+    expect(match({ ...listed, title: "KAZALIŠNA PREDSTAVA – MIŠOLOVKA – HNK ZADAR" }, own)?.certain ?? false).toBe(false);
+  });
+  it.each([["Gina & The Gee Gee's", "Koncert – Gina & The Gee Gee's"], ["Marija Radonić i Libreto band", "Koncert: Marija Radonić & Libreto Band"], ["Kune", "Koncert – Kune"], ["DJ Bula", "Koncert: DJ Bula"], ["Royal", "Silvestarska noć – Doček 2027. uz grupu Royal"]])("Đakovo: %s and %s are a pair, in two wordings of one square", (a, b) => {
+    const at = { cityName: "Đakovo", startsAt: "2026-12-30T19:30:00+01:00" };
+    expect(match({ ...at, title: a, venueName: "Korzo", address: "Korzo, Đakovo" }, { ...at, title: b, ...(a === "Royal" ? {} : { address: "Ulica pape Ivana Pavla II." }) })).not.toBeNull();
+    expect(match({ ...at, title: a, venueName: "Korzo" }, { ...at, title: "Koncert: Songkillers", address: "Ulica pape Ivana Pavla II." })).toBeNull();
+  });
+});
+
+describe("the pairs the evaluation of 28 December 2026 found without a hint", () => {
+  it("knows an announcement by the name it announces", () => {
+    expect(probableDuplicate({ title: "Najava manifestacije – 33. Đakovački bušari", cityName: "Đakovo", startsAt: "2027-01-30T00:00:00+01:00", isAllDay: true }, record({ id: 1743, title: "Đakovo kroz pokladne maske: 33. Đakovački bušari pretvaraju korzo u pozornicu", cityName: "Đakovo", startsAt: "2027-01-30T10:00:00+01:00", endsAt: "2027-01-31T22:00:00+01:00", occurrences: [30, 31].map((day) => ({ startsAt: `2027-01-${day}T10:00:00+01:00`, endsAt: `2027-01-${day}T22:00:00+01:00`, isAllDay: false })) }))).toMatchObject({ kind: "likely" });
+  });
+  const children = record({ id: 1738, title: "Nova godina počinje u podne: dječji doček u Pleternici s balonima dobrih želja", cityName: "Pleternica", startsAt: "2026-12-31T10:00:00+01:00", endsAt: "2026-12-31T14:00:00+01:00" });
+  const welcome = (hour: string, over: object = {}) => probableDuplicate({ title: "Doček Nove godine", cityName: "Pleternica", venueName: "Trg bećarca", startsAt: `2026-12-31T${hour}:00+01:00`, ...over }, children);
+  it("asks about an hour that falls within the other's", () => { expect(welcome("11:00")).toMatchObject({ kind: "likely", certain: false }); });
+  it("but not about the evening's own", () => { expect(welcome("22:00")).toBeNull(); expect(welcome("14:00")).toBeNull(); });
+});
+
+describe("no hint where there is nothing to compare", () => {
+  const at = { cityName: "Osijek", startsAt: "2026-12-31T20:00:00+01:00" };
+  it.each([
+    ["two houses, each with its own welcome to the new year", { title: "Gardens industry: Doček Nove, 2027. godine" }, { title: "Axmann Pub – Doček Nove godine", venueName: "Axmann pub" }],
+    ["the word for the season", { title: "Kako životinje provode zimu? Radionice za djecu" }, { title: "Dom tehnike: 19. Zima u Domu tehnike", venueName: "Dom tehnike" }],
+  ])("%s", (_name, a, b) => { expect(probableDuplicate({ ...at, ...a }, record({ id: 1, ...at, ...b }))).toBeNull(); });
+  it.each([
+    ["the square's own, with and without who plays", { title: "Doček Nove 2027. godine uz Giuliana" }, { title: "Doček Nove godine", venueName: "Trg Ante Starčevića" }],
+    ["the town in front of the name", { title: "Osijek: Doček Nove 2027. godine" }, { title: "Doček Nove godine", venueName: "Trg Ante Starčevića" }],
+  ])("but still for %s", (_name, a, b) => { expect(probableDuplicate({ ...at, ...a }, record({ id: 1, ...at, ...b }))).toMatchObject({ certain: false }); });
+});
+
 describe("events that only look alike", () => {
   const at = (day: string, hour = "19:00") => `2027-01-${day}T${hour}:00+01:00`;
   const a = (title: string, over: object = {}) => ({ title, cityName: "Osijek", startsAt: at("15"), ...over });

@@ -44,6 +44,11 @@ export function readSchedule(text: string, { day, now = new Date() }: { day?: st
   return found.length && found.filter((item) => item.minutes).length >= found.length / 2 ? found : [];
 }
 
+/** "REŽIJA: …, ŽANR: …, TRAJANJE FILMA: 98 min": what is told of a film, and of nothing else that is put on. */
+export function tellsOfFilm(text: string): boolean {
+  return /trajanje filma\s*:/i.test(text) || [/(?<!\p{L})[zž]anr\s*:/iu, /(?<!\p{L})re[zž]ija\s*:/iu, /(?<!\p{L})trajanje\s*:\s*\d{2,3}\s*min/iu].every((said) => said.test(text));
+}
+
 /** What a page says beside its programme: its lines without the screenings, the days above them, the days it is closed and the span of it all. */
 export function besideSchedule(lines: string[], now = new Date()): string[] {
   return lines.filter((line, index) => !LINE.test(line) && !(readDateField(line, now) && (LINE.test(lines[index + 1] ?? "") || /\bne radi\b/i.test(lines[index + 1] ?? "") || /program$/i.test(lines[index - 1] ?? ""))));

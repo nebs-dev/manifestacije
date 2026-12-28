@@ -164,6 +164,65 @@ describe("a text is paid for once", () => {
     const readings = await page.reading().texts(texts(10), { telemetry });
     expect(readings.map(({ events }) => events !== null)).toEqual([...Array(8).fill(true), false, false]);
   });
+  describe("a programme longer than one answer", () => {
+    const days = Array.from({ length: 20 }, (_, n) => new Date(Date.now() + (n + 2) * 86_400_000).toISOString().slice(0, 10).split("-").reverse().map(Number).join("."));
+    const programme = { title: "Program", text: ["Dom kulture", ...days.flatMap((day, n) => [`${day}.`, `19:00 Koncert ${n}`])].join("\n") };
+    /** Names the first dozen of what it is given, as the model does. */
+    const dozen = () => jest.fn(async (fragments: { text: string }[]) => { const all = fragments.map(({ text }): FragmentEvent[] => [...text.matchAll(/Koncert \d+/g)].map(([title]) => ({ ...event(1), title }))); return { partial: all.map((some) => some.length >= 12), readings: all.map((some) => some.slice(0, 12)), ai: { traceId: "t", model: "m" } }; });
+    it("is read whole, in one request of several parts, and not paid for again", async () => {
+      const read = dozen(), page = paid(read);
+      const [reading] = await page.reading().texts([programme], { telemetry });
+      expect(reading.events!.map(({ title }) => title)).toEqual(days.map((_day, n) => `Koncert ${n}`));
+      expect(reading.partial).toBeUndefined();
+      expect(reading.calls).toHaveLength(20);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect((await page.reading().texts([programme], { telemetry }))[0].events).toHaveLength(20);
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+    it("is asked about once, though it is read again when some of its evenings have been", async () => {
+      jest.useFakeTimers({ now: new Date(), doNotFake: ["nextTick", "setImmediate"] });
+      try {
+        const read = dozen(), page = paid(read);
+        await page.reading().texts([programme], { telemetry });
+        for (const later of [3, 4, 10]) {
+          jest.setSystemTime(Date.now() + later * 86_400_000);
+          const [reading] = await page.reading().texts([programme], { telemetry });
+          expect(reading.events!.map(({ title }) => title)).toContain("Koncert 19");
+        }
+        expect(read).toHaveBeenCalledTimes(1);
+      } finally { jest.useRealTimers(); }
+    });
+    it("is read to its end over several checks when one cannot hold it", async () => {
+      const read = dozen(), page = paid(read), many = Array.from({ length: 60 }, (_, n) => new Date(Date.now() + (n + 2) * 86_400_000).toISOString().slice(0, 10).split("-").reverse().map(Number).join("."));
+      const season = { text: ["Dom kulture", ...many.flatMap((day, n) => [`${day}.`, `19:00 Koncert ${n}`])].join("\n") };
+      expect((await page.reading().texts([season], { telemetry }))[0].events).toBeNull();
+      const [reading] = await page.reading().texts([season], { telemetry });
+      expect(reading.events).toHaveLength(60);
+      expect(reading.partial).toBeUndefined();
+      // Each part once. How many there are depends on where in the week the first evening falls.
+      const texts = read.mock.calls.flatMap(([fragments]) => fragments.map(({ text }) => text));
+      expect(new Set(texts).size).toBe(texts.length);
+      expect(texts.length).toBeLessThanOrEqual(10);
+    });
+    it("takes no more texts in a check than it may, its halves among them", async () => {
+      const read = dozen(), page = paid(read), full = Array.from({ length: 12 }, (_, i) => ({ text: [`${days[0]}.`, `Dvorana ${i}`, ...Array.from({ length: 14 }, (_x, n) => `${n + 8}:00 Koncert ${i * 100 + n}`)].join("\n") }));
+      await page.reading().texts(full, { telemetry }, 12);
+      expect(read.mock.calls.flatMap(([fragments]) => fragments)).toHaveLength(12);
+      for (let check = 0; check < 2; check++) await page.reading().texts(full, { telemetry }, 12);
+      expect((await page.reading().texts(full, { telemetry }, 12)).every(({ events }) => events?.length === 14)).toBe(true);
+    });
+    it("goes on where one day alone fills the answer", async () => {
+      const read = dozen(), page = paid(read), agenda = { text: [`${days[0]}.`, ...Array.from({ length: 18 }, (_, n) => `${n + 1}:00 Koncert ${n}`)].join("\n") };
+      const [reading] = await page.reading().texts([agenda], { telemetry });
+      expect(reading.events!.map(({ title }) => title).sort()).toEqual(Array.from({ length: 18 }, (_, n) => `Koncert ${n}`).sort());
+      expect(reading.partial).toBeUndefined();
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+    it("is not taken as read while the budget has room for a part only", async () => {
+      const read = dozen(), page = paid(read, 1), agenda = { text: [`${days[0]}.`, ...Array.from({ length: 18 }, (_, n) => `${n + 1}:00 Koncert ${n}`)].join("\n") };
+      expect((await page.reading().texts([agenda], { telemetry }))[0].events).toBeNull();
+    });
+  });
   it("reads one picture once, whatever is written beside it", async () => {
     const read = answered(), page = paid(read), bytes = Buffer.from([0xff, 0xd8, 1]);
     await page.reading().file(bytes, "image/jpeg", { title: "Prva objava", text: "" }, { telemetry });

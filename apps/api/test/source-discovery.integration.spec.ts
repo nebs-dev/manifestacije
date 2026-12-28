@@ -1,7 +1,8 @@
 import { BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
-import { applyPlan, planBacklog } from "../src/scripts/discovery-backlog";
+import { applyPlan, planBacklog } from "../src/monitored-sources/review-backlog";
+import { applyRecovery, recoveryPlan } from "../src/scripts/discovery-recovery";
 import { AiBudget } from "../src/monitored-sources/ai-budget";
-import { discoveryKeysOf } from "../src/monitored-sources/discovery-identity";
+import { discoveryKeysOf, discoveryTitleKey } from "../src/monitored-sources/discovery-identity";
 import { PrismaClient } from "@prisma/client";
 import { AiEventParserService } from "../src/ai-parser/ai-event-parser.service";
 import { DuplicatesService } from "../src/duplicates/duplicates.service";
@@ -50,7 +51,7 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     return { status: job.status, error: job.error, result: job.result as { outcome: string; counts: Record<string, number>; partial: boolean; unread: number; toRetry: number; ai: { calls: number; postponed: number }; leftOut: { title: string; reason: string }[]; eventSourceId?: number } };
   };
   const cards = async () => (await prisma.eventSource.findMany({ where: { type: "SCRAPE_DISCOVERY", sourceUrl: { startsWith: "https://qa-otkri-" } }, orderBy: { id: "asc" } }))
-    .flatMap((row) => (row.parsedJson as { candidates: { title: string; startsAt: string; description: string; priceText: string; warnings: string[]; _existingEventId?: number; venueName: string; city: string; missingFields: string[]; _alsoAt?: string[]; _discoveryKey?: string; _alsoKeys?: string[] }[] }).candidates);
+    .flatMap((row) => (row.parsedJson as { candidates: { title: string; startsAt: string; description: string; priceText: string; warnings: string[]; occurrences?: unknown[]; _existingEventId?: number; venueName: string; city: string; missingFields: string[]; _alsoAt?: string[]; _discoveryKey?: string; _alsoKeys?: string[] }[] }).candidates);
   let place: { cityId: number; countyId: number; regionId: number; categoryId: number };
   const published = (title: string, startsAt: string, over: object = {}) => prisma.event.create({ data: { title, slug: `qa-otkri-${Math.random().toString(36).slice(2)}`, description: "Opis.", startsAt: new Date(`${startsAt}+01:00`), status: "PUBLISHED", publishedAt: new Date(), cityName: TOWN, address: "Trg 1", ...place, ...over } as never });
 
@@ -94,6 +95,47 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     await prisma.region.deleteMany({ where: { slug: "qa-otkri-daleko" } });
     await prisma.category.deleteMany({ where: { slug: "qa-otkri" } });
     await prisma.$disconnect();
+  });
+
+  const list = (...entries: [string, string][]) => ({ body: `<html><body><main><h1>Događanja</h1>${entries.map(([slug, title]) => `<article><h3><a href="${new URL(ONE).origin}/${slug}">${title}</a></h3><p>Program za sve posjetitelje.</p></article>`).join("")}</main></body></html>` });
+  const own = (title: string, body: string) => ({ body: `<html><head><title>${title}</title></head><body><main><h1>${title}</h1>${body}</main></body></html>` });
+  const inWords = (days: number) => day(days).slice(0, 10).split("-").reverse().map(Number).join(". ") + ".";
+
+  it("does not take a page for read while an event's own page was not, though the list stays the same", async () => {
+    const at = (slug: string) => `${new URL(ONE).origin}/${slug}`;
+    pages.set(ONE, list(["koncert", "Koncert klape"], ["radionica", "Radionica za djecu"], ["predstava", "Predstava Hamlet"]));
+    pages.set(at("koncert"), own("Koncert klape", ""));
+    for (const [slug, title] of [["radionica", "Radionica za djecu"], ["predstava", "Predstava Hamlet"]]) pages.set(at(slug), own(title, `<p>${title} je ${inWords(9)} u 19:00 u Domu kulture, ulaz je slobodan.</p>`));
+    const { id } = await watch(ONE);
+    expect((await check(id)).result).toMatchObject({ unclear: 1 });
+    expect((await prisma.monitoredSource.findUniqueOrThrow({ where: { id } })).contentFingerprint).toBeNull();
+
+    // A day later the page is whole. The list is not touched, nor is its fingerprint cleared by hand.
+    pages.set(at("koncert"), own("Koncert klape", `<p>Koncert klape je ${inWords(12)} u 20:00 u Domu kulture, ulaz je slobodan.</p>`));
+    const item = await prisma.discoveredSourceItem.findFirstOrThrow({ where: { monitoredSourceId: id, normalizedUrl: { endsWith: "/koncert" } } });
+    await prisma.discoveredSourceItem.update({ where: { id: item.id }, data: { parsedDetail: { ...(item.parsedDetail as object), _readAt: new Date(Date.now() - 21 * 3_600_000).toISOString() } } });
+    await service.runNow(id);
+    expect((await cards()).filter((card) => card.title === "Koncert klape" && card.startsAt).map((card) => card.startsAt.slice(0, 16))).toEqual([day(12, "20:00").slice(0, 16)]);
+    expect((await prisma.monitoredSource.findUniqueOrThrow({ where: { id } })).contentFingerprint).not.toBeNull();
+  });
+  it("opens the page of an entry named after an earlier year before leaving it out", async () => {
+    const year = new Date().getFullYear() - 1, at = (slug: string) => `${new URL(ONE).origin}/${slug}`;
+    pages.set(ONE, list(["foto", `World Press Photo ${year}`], ["advent", `Advent u gradu ${year}`], ["koncert", "Koncert klape"]));
+    pages.set(at("foto"), own(`World Press Photo ${year}`, `<p>Izložba se otvara ${inWords(9)} u 19:00 u Domu kulture, ulaz je slobodan.</p>`));
+    pages.set(at("advent"), own(`Advent u gradu ${year}`, "<p>Pozivamo vas na druženje uz glazbu, kuhano vino i bogat program za djecu na trgu.</p>"));
+    pages.set(at("koncert"), own("Koncert klape", `<p>Koncert klape je ${inWords(9)} u 20:00 u Domu kulture, ulaz je slobodan.</p>`));
+    const { id } = await watch(ONE);
+    const { result } = await check(id);
+    expect((await cards()).map((card) => card.title).sort()).toEqual(["Koncert klape", `World Press Photo ${year}`]);
+    expect(result.leftOut).toEqual(expect.arrayContaining([expect.objectContaining({ title: `Advent u gradu ${year}`, reason: expect.stringContaining("ranije izdanje") })]));
+  });
+  it("says of a single event's page that it could not be read", async () => {
+    const page = `${new URL(ONE).origin}/koncert`;
+    pages.set(page, own("Koncert klape", ""));
+    const { id } = await watch(page, { sourceType: "EVENT_PAGE" });
+    const { result } = await check(id);
+    expect(result).toMatchObject({ unclear: 1, counts: { new: 0 }, leftOut: [{ title: "Koncert klape", reason: "sadržaj stranice nije pouzdano pročitan" }] });
+    expect((await prisma.monitoredSource.findUniqueOrThrow({ where: { id } })).contentFingerprint).toBeNull();
   });
 
   it("queues what is new, sets aside what is over or elsewhere, publishes nothing and asks no model", async () => {
@@ -181,6 +223,7 @@ integration("discovering events from public sources, in PostgreSQL", () => {
 
   /** "8. siječnja 2027." */
   const hr = (at: string) => `${Number(at.slice(8, 10))}. ${["siječnja", "veljače", "ožujka", "travnja", "svibnja", "lipnja", "srpnja", "kolovoza", "rujna", "listopada", "studenoga", "prosinca"][Number(at.slice(5, 7)) - 1]} ${at.slice(0, 4)}.`;
+  const short = (at: string) => `${Number(at.slice(8, 10))}. ${hr(at).split(" ")[1]}`;
   /** A page that says it in running text, which only a reader can settle. */
   const prose = (...items: string[]) => ({ body: `<html><body><main>${items.flatMap((item, n) => (n % 2 ? [] : [`<p>Naši sugrađani ovih dana pripremaju se za ${item} koji počinje ${hr(items[n + 1])} u 19 sati.</p><p>${"Više o tome uskoro na ovoj stranici.</p><p>".repeat(45)}</p>`])).join("")}</main></body></html>` });
   const say = (title: string, at: string, over: Partial<FragmentEvent> = {}): FragmentEvent => ({ title, date: hr(at), time: "19 sati", until: "", place: "", price: "", free: "", ...over });
@@ -203,6 +246,47 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     expect(model).toHaveBeenCalledTimes(1);
     expect(await cards()).toMatchObject([{ title: "Seoska zabava", city: TOWN, venueName: "Društveni dom" }]);
     expect((await cards())[0].warnings.join(" ")).toContain("Pročitano s plakata");
+  });
+
+  it("calls an event by the name its text gives it where the article is about something else, at every check", async () => {
+    const headline = "Grad sve čišći: uvodni dio uspješno priveden kraju", story = `${new URL(ONE).origin}/grad-sve-cisci`;
+    const post = (title: string, url: string, ago: number) => `<article><h2><a href="${url}">${title}</a></h2><span>${hr(day(-ago))}</span></article>`;
+    pages.set(ONE, { body: `<html><body><main><h1>Novosti</h1>${post(headline, story, 1)}${post("Čestitka gradonačelnika", `${story}-1`, 2)}${post("Božićna čestitka", `${story}-2`, 3)}</main></body></html>` });
+    pages.set(story, { body: `<html><body><main><h1>${headline}</h1><p>Građani su se odazvali pozivu. ${"Uz potporu brojnih udruga uređeni su parkovi i igrališta. ".repeat(20)}</p><p>Sljedeći na redu je Buvljak bez novca, koji se prvi put održava ${hr(day(12))} u gradskom parku.</p></main></body></html>` });
+    model.mockImplementation(answers(say("Buvljak bez novca", day(12), { time: "" })));
+    const { id } = await watch(ONE, { cityName: TOWN });
+    expect((await check(id)).result.counts).toMatchObject({ new: 1 });
+    expect((await check(id)).result.counts).toMatchObject({ new: 0, known: 1 });
+    expect(await cards()).toMatchObject([{ title: "Buvljak bez novca", sourceUrl: story, warnings: expect.arrayContaining([`Naslov objave je „${headline}”. Provjerite naziv.`]) }]);
+    expect(model).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives a run of evenings without an hour the evenings its own page lists, where they are of that run", async () => {
+    const own = (name: string) => `${new URL(ONE).origin}/${name}`;
+    const run = (title: string, from: number, to: number) => `<article><h2><a href="${own(title.toLowerCase())}">${title}</a></h2><p>${hr(day(from))} – ${hr(day(to))}</p></article>`;
+    const page = (title: string, line: string) => ({ body: `<html><body><main><h1>${title}</h1><p>Tradicionalni koncert orkestra donosi valcere, polke i mjuzikle.</p><p>${line}</p></main></body></html>` });
+    pages.set(ONE, { body: `<html><body><main><h1>Program</h1>${run("Vatromet", 10, 12)}${run("Susreti", 20, 22)}${run("Revija", 30, 32)}</main></body></html>` });
+    pages.set(own("vatromet"), page("Vatromet", `Koncerti su na rasporedu ${short(day(10))}, ${short(day(11))} i ${short(day(12))} u 20 sati.`));
+    pages.set(own("susreti"), page("Susreti", `Ulaznice se podižu ${hr(day(1))} u 9 sati i ${hr(day(2))} u 9 sati, a program traje do ${short(day(22))}`));
+    pages.set(own("revija"), page("Revija", "Program se objavljuje uskoro."));
+    const { id } = await watch(ONE, { cityName: TOWN });
+    await check(id);
+    const [concert, meeting, show] = await cards() as (Awaited<ReturnType<typeof cards>>[number] & { occurrences?: { startsAt: string }[] })[];
+    expect(concert.occurrences?.map(({ startsAt }) => startsAt.slice(0, 16))).toEqual([10, 11, 12].map((n) => day(n, "20:00").slice(0, 16)));
+    expect(concert.warnings.join()).not.toContain("bez sata");
+    for (const [card, from] of [[meeting, 20], [show, 30]] as const) { expect(card.startsAt.slice(0, 10)).toBe(day(from).slice(0, 10)); expect(card.occurrences ?? []).toEqual([]); expect(card.warnings.join()).toContain("bez sata"); }
+  });
+
+  it("does not say the year is missing where the event's own page states it", async () => {
+    const own = `${new URL(ONE).origin}/kreativni`, at = day(14), [date] = [hr(at)];
+    pages.set(ONE, { body: `<html><body><main><h1>Program</h1><article><h2><a href="${own}">Kreativni grad</a></h2><p>${short(at)} u 18 sati</p></article><article><h2><a href="${own}-2">Izložba lutaka</a></h2><p>${short(at)} u 19 sati</p></article></main></body></html>` });
+    pages.set(own, { body: `<html><body><main><h1>Kreativni grad</h1><p>${date} u 18 sati, Gradsko kazalište. Što čini identitet jednog grada?</p></main></body></html>` });
+    pages.set(`${own}-2`, { body: `<html><body><main><h1>Izložba lutaka</h1><p>${short(at)} u 19 sati u Gradskom muzeju. Pogledajte lutke.</p></main></body></html>` });
+    const { id } = await watch(ONE, { cityName: TOWN });
+    await check(id);
+    const [first, second] = await cards();
+    expect(first.warnings.join()).not.toContain("ne navodi godinu");
+    expect(second.warnings.join()).toContain("ne navodi godinu");
   });
 
   it("keeps the events of one programme apart, and shows the one added to it later", async () => {
@@ -485,7 +569,8 @@ integration("discovering events from public sources, in PostgreSQL", () => {
       expect((await prisma.discoveredEvent.findUniqueOrThrow({ where: { identityKey: `${key}|1` } })).ignoredAt).not.toBeNull();
       expect(await applyPlan(prisma, plan)).toMatchObject({ cards: 0 });
       expect(await applyPlan(prisma, plan, true)).toMatchObject({ cards: 2 });
-      expect(await held()).toEqual(cards);
+      // The one that was over keeps the note, by which the hourly pass knows that a person wants it.
+      expect(await held()).toEqual(cards.map((card, index) => (index === 1 ? { ...card, _setAside: expect.objectContaining({ by: "backlog", reason: "over" }) } : card)));
       expect((await prisma.discoveredEvent.findUniqueOrThrow({ where: { identityKey: `${key}|1` } })).ignoredAt).toBeNull();
     } finally {
       await prisma.discoveredEvent.deleteMany({ where: { identityKey: `${key}|1` } });
@@ -617,21 +702,276 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     expect((await cards()).map((card) => card.title).sort()).toEqual(["Radionica izrade nakita", "Radionica izrade čestitki"].sort());
   });
 
-  it("says so when the page now words an entry differently that already waits, and hides neither", async () => {
+  it("says so when the page now words an entry differently that already waits, and hides neither; a hall moved into the title is no other wording", async () => {
     // Seen on compas.com.hr: the hall moved into the title, and four events stood in the queue twice without a word.
-    const at = day(9, "21:00"), hall = "gradski šator Udinska ulica", again = "već čeka pregled s istog izvora";
+    const at = day(9, "21:00"), other = day(8, "21:00"), hall = "gradski šator Udinska ulica", again = "već čeka pregled s istog izvora";
     const inTent = { location: { name: hall, address: { addressLocality: TOWN } } }, bare = { location: undefined };
-    pages.set(ONE, jsonLd(event("Koncert grupe Grey Band", at, inTent)));
+    pages.set(ONE, jsonLd(event("Koncert grupe Grey Band", at, inTent), event("Koncert grupe Joks Band", other, inTent)));
     const { id } = await watch(ONE);
     await check(id);
-    pages.set(ONE, jsonLd(event(`Koncert grupe „Grey Band”, ${hall}`, at, bare), event(`Koncert grupe „Grey Band”, ${hall} – kasni nastup`, day(9, "23:00"), bare), event("Koncert grupe Joks Band", at, bare)));
-    expect((await check(id)).result.counts).toMatchObject({ new: 3, duplicates: 0 });
+    pages.set(ONE, jsonLd(event(`Koncert grupe „Grey Band”, ${hall}`, at, bare), event(`Koncert grupe „Grey Band”, ${hall} – kasni nastup`, day(9, "23:00"), bare), event("Večer uz grupu Joks Band", other, { location: { address: { addressLocality: TOWN } } }), event("Koncert grupe Plavi Orkestar", at, bare)));
+    expect((await check(id)).result.counts).toMatchObject({ new: 3, duplicates: 1 });
     const said = Object.fromEntries((await cards()).map((card) => [card.title, card.warnings.join(" ")]));
-    expect(said[`Koncert grupe „Grey Band”, ${hall}`]).toContain(`${again}: „Koncert grupe Grey Band”`);
+    expect(said[`Koncert grupe „Grey Band”, ${hall}`]).toBeUndefined();
+    expect(said["Večer uz grupu Joks Band"]).toContain(`${again}: „Koncert grupe Joks Band”`);
     // Another hour or another name is another event, and nothing is said.
     expect(said[`Koncert grupe „Grey Band”, ${hall} – kasni nastup`]).not.toContain(again);
-    expect(said["Koncert grupe Joks Band"]).not.toContain(again);
-    expect((await check(id)).result.counts).toMatchObject({ new: 0, known: 3 });
+    expect(said["Koncert grupe Plavi Orkestar"]).not.toContain(again);
+    expect((await check(id)).result.counts).toMatchObject({ new: 0, known: 4 });
+  });
+
+  describe("an entry its own site now gives in another form", () => {
+    type Entry = { title: string; startsAt?: string; venueName?: string; city?: string; sourceUrl?: string; isAllDay?: boolean; endsAt?: string };
+    /** A card an earlier way of reading left waiting, under the key it had then. */
+    const waiting = async (sourceId: number, ...entries: Entry[]) => {
+      const scope = new URL(ONE).host;
+      const candidates = entries.map((entry) => ({ description: "", endsAt: "", isAllDay: false, startsAt: "", venueName: "", address: "", category: "ostalo", isFree: null, priceText: "", ticketUrl: "", organizerName: "", imageUrl: "", confidence: 0.7, missingFields: entry.startsAt ? [] : ["startsAt"], warnings: entry.startsAt ? [] : ["Izvor ne objavljuje datum. Provjerite kod organizatora."], city: TOWN, sourceUrl: ONE, _status: "pending", _discoveryKey: `${scope}|old|${entry.title}|${entry.startsAt ?? ""}`, ...entry }));
+      const row = await prisma.eventSource.create({ data: { type: "SCRAPE_DISCOVERY", status: "PARSED", sourceUrl: ONE, monitoredSourceId: sourceId, parsedJson: { sourceUrl: ONE, sourceType: "batch", candidates } } as never });
+      for (const card of candidates) await prisma.discoveredEvent.create({ data: { identityKey: card._discoveryKey, sourceScope: scope, monitoredSourceId: sourceId, contentHash: "old", title: card.title, titleKey: discoveryTitleKey(card.title), startsAt: card.startsAt ? new Date(card.startsAt) : null, cityName: card.city, lastEventSourceId: row.id } });
+      return row.id;
+    };
+    const at = (days: number, hour = "19:00") => parseZagrebWallTime(day(days).slice(0, 10), hour);
+    const own = (name: string) => `${new URL(ONE).origin}/${encodeURIComponent(name)}`;
+
+    it("keeps its one card when only the address or the hall is told differently", async () => {
+      const { id } = await watch(ONE);
+      // The town stood where the hall belongs; the hall stood in its own field and now stands in the title.
+      await waiting(id, { title: "Prosinac u gradu: Klizalište", startsAt: at(5), venueName: TOWN }, { title: "Koncert grupe Joks band", startsAt: at(6, "21:00"), venueName: "Gradski šator" });
+      pages.set(ONE, jsonLd(event("Prosinac u gradu: Klizalište", day(5), { location: { address: { addressLocality: TOWN } } }), event("Koncert grupe „Joks band”, gradski šator", day(6, "21:00"), { location: undefined })));
+      expect((await check(id)).result.counts).toMatchObject({ new: 0, duplicates: 2 });
+      expect(await cards()).toHaveLength(2);
+      expect((await check(id)).result.counts).toMatchObject({ new: 0, duplicates: 0, known: 2 });
+    });
+    it("keeps the one card of an entry whose own page is the same and whose name says more", async () => {
+      const { id } = await watch(ONE);
+      await waiting(id, { title: "Božićni sajam", startsAt: at(5), sourceUrl: own("sajam") });
+      pages.set(ONE, jsonLd(event("18. Božićni sajam", day(5), { url: own("sajam") }), event("Sajam knjiga", day(5), { url: own("knjige") })));
+      expect((await check(id)).result.counts).toMatchObject({ new: 1, duplicates: 1 });
+      expect((await cards()).map((card) => card.title)).toEqual(["Božićni sajam", "Sajam knjiga"]);
+    });
+    it("gives the day to the card that waited without one, once", async () => {
+      const { id } = await watch(ONE);
+      await waiting(id, { title: "Božićni koncert u katedrali", venueName: "Katedrala" });
+      pages.set(ONE, jsonLd(event("Božićni koncert u katedrali", day(5), { location: { address: { addressLocality: TOWN } } }), event("Božićni koncert u katedrali", day(6), { url: own("drugi"), location: { address: { addressLocality: TOWN } } })));
+      expect((await check(id)).result.counts).toMatchObject({ new: 1, duplicates: 1 });
+      const [first, second] = await cards();
+      expect(first).toMatchObject({ startsAt: at(5), missingFields: [], venueName: "Katedrala" });
+      expect(first.warnings.join()).not.toMatch(/ne objavljuje datum/);
+      expect(second.startsAt).toContain(day(6).slice(0, 10));
+      expect((await check(id)).result.counts).toMatchObject({ new: 0, known: 2 });
+    });
+    it("keeps apart two halls, two hours and an entry that is still listed", async () => {
+      const { id } = await watch(ONE);
+      await waiting(id, { title: "Igraonica", startsAt: at(5), venueName: "Dom kulture" }, { title: "Kviz znanja", startsAt: at(5, "18:00"), venueName: "Knjižnica" });
+      pages.set(ONE, jsonLd(event("Igraonica", day(5), { location: { name: "Gradska knjižnica", address: { addressLocality: TOWN } } }), event("Kviz znanja", day(5, "20:00"), { location: { name: "Knjižnica", address: { addressLocality: TOWN } } })));
+      expect((await check(id)).result.counts).toMatchObject({ new: 2, duplicates: 0 });
+    });
+    it("says of an undated entry that an event of that name is already on its way", async () => {
+      const { id } = await watch(ONE);
+      const ours = await published("Večer tamburaša", day(12));
+      pages.set(ONE, { body: `<html><body><main>${["Večer tamburaša", "Koncert klape", "Izložba slika"].map((name) => `<article><h3><a href="${own(name)}">${name}</a></h3></article>`).join("")}</main></body></html>` });
+      for (const name of ["Večer tamburaša", "Koncert klape", "Izložba slika"]) pages.set(own(name), { body: `<html><body><main><h1>${name}</h1><p>${name}: poziv svim sugrađanima na druženje uz bogat glazbeni i likovni program.</p></main></body></html>` });
+      await prisma.monitoredSource.update({ where: { id }, data: { cityName: TOWN } });
+      await check(id);
+      const card = (await cards()).find(({ title }) => title === "Večer tamburaša");
+      expect(card?.warnings.join()).toContain(`#${ours.id}`);
+      expect((await cards()).filter(({ warnings }) => warnings.join().includes("#"))).toHaveLength(1);
+    });
+    it("puts a report that also announces to a reader, and leaves it out as over where no day ahead comes back", async () => {
+      const { id } = await watch(ONE, { cityName: TOWN });
+      const names = ["Vrhunski koncert zborova", "Vrhunska večer tamburaša", "Vrhunska izložba slika"], [ahead, later] = [5, 9].map((days) => day(days).slice(0, 10).split("-").reverse().map(Number).join(".") + ".");
+      pages.set(ONE, { body: `<html><body><main>${names.map((name) => `<article><h3><a href="${own(name)}">${name}</a></h3></article>`).join("")}</main></body></html>` });
+      for (const [i, name] of names.entries()) pages.set(own(name), { body: `<html><head><meta property="article:published_time" content="${day(0)}+01:00"><meta property="og:image" content="${own(name)}.jpg"></head><body><main><h1>${name}</h1><p>Brojni su posjetitelji i sinoć ispunili dvoranu do posljednjeg mjesta, a program se nastavlja i idućih dana.</p><p>${i === 1 ? `Očekuje nas i Kviz znanja ${ahead} uz Udrugu mladih, a Zimski bal ${later}` : "Uskoro nas očekuju nova druženja."}</p></main></body></html>` });
+      model.mockImplementation(async (asked) => ({ readings: asked.map(({ text }) => (text.includes("Kviz") ? [["Zimski bal", later], ["Kviz znanja", ahead]] : [["Nova druženja", ""]]).map(([title, date]) => ({ title, date, time: "", until: "", place: "", price: "", free: "" }))), partial: asked.map(() => false) }));
+      const { result } = await check(id);
+      expect(result.leftOut.map(({ title }) => title)).toEqual([names[0], names[2]]);
+      expect((await cards()).map(({ title, startsAt, occurrences, warnings }) => [title, Boolean(startsAt), occurrences?.length ?? 0, warnings.join().includes("najavljuje i: „Zimski bal”")])).toEqual([["Kviz znanja", true, 0, true]]);
+      expect(fetched.some((url) => url.endsWith(".jpg"))).toBe(false);
+    });
+    it("makes a card of each film a cinema's page names, once, and asks about the page once", async () => {
+      const { id } = await watch(ONE, { cityName: TOWN });
+      const names = ["Program kina za siječanj", "Zimska priča", "Večer poezije"], hr = (days: number) => day(days).slice(0, 10).split("-").reverse().map(Number).join(".") + ".";
+      const shown = [["Ježeva kućica", 4, "18:00"], ["Zimska priča", 4, "20:00"], ["Ježeva kućica", 6, "18:00"], ["Svjetla grada", 6, "20:00"]] as const;
+      pages.set(ONE, { body: `<html><body><main>${names.map((name) => `<article><h3><a href="${own(name)}">${name}</a></h3></article>`).join("")}</main></body></html>` });
+      for (const [i, name] of names.entries()) pages.set(own(name), { body: `<html><head><meta property="article:published_time" content="${day(0)}+01:00"></head><body><main><h1>${name}</h1>${i === 1 ? `<p>Film Zimska priča prikazujemo ${hr(4)} u 20:00 sati.</p>` : i ? "<p>Pozivamo vas na još jedno zajedničko druženje uz knjige i glazbu.</p>" : shown.map(([film, days, hour]) => `<p>${hr(days)} u ${hour} sati</p><p>${film}</p>`).join("")}</main></body></html>` });
+      model.mockImplementation(async (asked) => ({ readings: asked.map(({ text }) => shown.filter(([film]) => text.includes(film)).map(([title, days, time]) => ({ title, date: hr(days), time, until: "", place: "", price: "", free: "" }))), partial: asked.map(() => false) }));
+      expect((await check(id)).result.counts.expired).toBe(0);
+      const films = async () => (await cards()).filter(({ startsAt }) => startsAt).map(({ title, startsAt, occurrences }) => [title, startsAt.slice(11, 16), occurrences?.length ?? 0]).sort();
+      expect(await films()).toEqual([["Ježeva kućica", "18:00", 2], ["Svjetla grada", "20:00", 0], ["Zimska priča", "20:00", 0]]);
+      expect((await cards()).filter(({ startsAt }) => startsAt).flatMap(({ warnings }) => warnings).join()).not.toContain("naziv");
+      const keys = (await cards()).flatMap((card) => card._discoveryKey ?? []);
+      expect(new Set(keys).size).toBe(keys.length);
+      const asked = model.mock.calls.length;
+      pages.set(ONE, { body: pages.get(ONE)!.body!.replace("</main>", "<p>Dobro došli</p></main>") });
+      await check(id);
+      expect(await films()).toHaveLength(3);
+      expect(model.mock.calls).toHaveLength(asked);
+    });
+    it("shows a film once that has an entry of its own and opens a programme, and asks again about a programme nobody answered for", async () => {
+      const { id } = await watch(ONE, { cityName: TOWN });
+      const names = ["Dina", "Program kina za siječanj", "Kino večer u domu"], on = day(5).slice(0, 10).split("-").reverse().map(Number).join(".") + ".";
+      const films = [[["Dina", "17:00"]], [["Dina", "17:00"], ["Vaiana", "20:00"]], [["Dina", "17:00"], ["Gladijator", "21:00"]]] as const;
+      pages.set(ONE, { body: `<html><body><main>${names.map((name) => `<article><h3><a href="${own(name)}">${name}</a></h3></article>`).join("")}</main></body></html>` });
+      for (const [i, name] of names.entries()) pages.set(own(name), { body: `<html><head><meta property="article:published_time" content="${day(0)}+01:00"></head><body><main><h1>${name}</h1>${i ? `<p>${on}</p>${films[i].map(([film, hour]) => `<p>${hour} ${film}</p>`).join("")}` : `<p>Film prikazujemo ${on} u 17:00 sati.</p>`}</main></body></html>` });
+      model.mockImplementation(async (asked) => ({ readings: asked.map(() => null), partial: asked.map(() => false) }));
+      const first = await check(id);
+      expect((await cards()).map(({ title }) => title)).toEqual(["Dina"]);
+      expect(first.result.unread).toBe(2);
+      model.mockImplementation(async (asked) => ({ readings: asked.map(({ text }) => films.slice(1).flat().filter(([film], n, all) => text.includes(film) && all.findIndex(([other]) => other === film) === n).map(([title, time]) => ({ title, date: on, time, until: "", place: "", price: "", free: "" }))), partial: asked.map(() => false) }));
+      await check(id);
+      expect((await cards()).map(({ title, startsAt }) => `${title} ${startsAt.slice(11, 16)}`).sort()).toEqual(["Dina 17:00", "Gladijator 21:00", "Vaiana 20:00"]);
+    });
+    it("shows a film once that opens two programmes", async () => {
+      const { id } = await watch(ONE, { cityName: TOWN });
+      const names = ["Program kina za siječanj", "Kino večer u domu", "Večer poezije"], on = day(5).slice(0, 10).split("-").reverse().map(Number).join(".") + ".";
+      const films = [[["Dina", "17:00"], ["Vaiana", "20:00"]], [["Dina", "17:00"], ["Gladijator", "21:00"]], []] as const;
+      pages.set(ONE, { body: `<html><body><main>${names.map((name) => `<article><h3><a href="${own(name)}">${name}</a></h3></article>`).join("")}</main></body></html>` });
+      for (const [i, name] of names.entries()) pages.set(own(name), { body: `<html><head><meta property="article:published_time" content="${day(0)}+01:00"></head><body><main><h1>${name}</h1><p>${i < 2 ? on : "Pozivamo vas na druženje uz knjige."}</p>${films[i].map(([film, hour]) => `<p>${hour} ${film}</p>`).join("")}</main></body></html>` });
+      model.mockImplementation(async (asked) => ({ readings: asked.map(({ text }) => films.flat().filter(([film], n, all) => text.includes(film) && all.findIndex(([other]) => other === film) === n).map(([title, time]) => ({ title, date: on, time, until: "", place: "", price: "", free: "" }))), partial: asked.map(() => false) }));
+      const done = await check(id);
+      expect((await cards()).filter(({ startsAt }) => startsAt).map(({ title, startsAt }) => `${title} ${startsAt.slice(11, 16)}`).sort()).toEqual(["Dina 17:00", "Gladijator 21:00", "Vaiana 20:00"]);
+      expect(done.result.counts.expired).toBe(0);
+    });
+    it("keeps the day a programme's page gives itself when nobody says what is on", async () => {
+      const { id } = await watch(ONE, { cityName: TOWN });
+      const names = ["Program za siječanj", "Večer poezije", "Klub čitatelja"], on = day(5).slice(0, 10).split("-").reverse().map(Number).join(".") + ".";
+      pages.set(ONE, { body: `<html><body><main>${names.map((name) => `<article><h3><a href="${own(name)}">${name}</a></h3></article>`).join("")}</main></body></html>` });
+      for (const [i, name] of names.entries()) pages.set(own(name), { body: `<html><head><meta property="article:published_time" content="${day(0)}+01:00"></head><body><main><h1>${name}</h1><p>${i ? "Pozivamo vas na druženje uz knjige." : `Predstava za djecu održat će se ${on} u 11 sati u Domu kulture.`}</p></main></body></html>` });
+      model.mockImplementation(async (asked) => ({ readings: asked.map(() => []), partial: asked.map(() => false) }));
+      await check(id);
+      expect((await cards()).filter(({ startsAt }) => startsAt).map(({ title, startsAt }) => `${title} ${startsAt.slice(11, 16)}`)).toEqual(["Program za siječanj 11:00"]);
+    });
+    it("names the card after the one film a cinema's page has left, and after the films of one evening", async () => {
+      const { id } = await watch(ONE, { cityName: TOWN });
+      const names = ["Program kina za siječanj", "Kino večer u domu", "Večer poezije"], on = day(5).slice(0, 10).split("-").reverse().map(Number).join(".") + ".";
+      const films = [[["Nosferatu", "20:00"]], [["Vaiana", "17:00"], ["Gladijator", "20:00"]], []] as const;
+      pages.set(ONE, { body: `<html><body><main>${names.map((name) => `<article><h3><a href="${own(name)}">${name}</a></h3></article>`).join("")}</main></body></html>` });
+      for (const [i, name] of names.entries()) pages.set(own(name), { body: `<html><head><meta property="article:published_time" content="${day(0)}+01:00"></head><body><main><h1>${name}</h1><p>${films[i].length ? on : "Pozivamo vas na druženje uz knjige."}</p>${films[i].map(([film, hour]) => `<p>${hour} ${film}</p>`).join("")}<p>Od 9:00 do 12:00 radi blagajna.</p></main></body></html>` });
+      model.mockImplementation(async (asked) => ({ readings: asked.map(({ text }) => films.flat().filter(([film]) => text.includes(film)).map(([title, time]) => ({ title, date: on, time, until: "", place: "", price: "", free: "" }))), partial: asked.map(() => false) }));
+      await check(id);
+      expect((await cards()).filter(({ startsAt }) => startsAt).map(({ title, startsAt }) => `${title} ${startsAt.slice(11, 16)}`).sort()).toEqual(["Gladijator 20:00", "Nosferatu 20:00", "Vaiana 17:00"]);
+    });
+    it("leaves out an old announcement that names no day ahead, without asking or showing anything", async () => {
+      const { id } = await watch(ONE, { cityName: TOWN });
+      const names = ["Koncert u muzeju", "Izložba Bljesak", "Izložba Čarape"];
+      pages.set(ONE, { body: `<html><body><main>${names.map((name) => `<article><h3><a href="${own(name)}">${name}</a></h3></article>`).join("")}</main></body></html>` });
+      for (const name of names) pages.set(own(name), { body: `<html><head><meta property="article:published_time" content="${day(-400)}+01:00"><meta property="og:image" content="${own(name)}.jpg"></head><body><main><h1>${name}</h1><p>${name}: poziv svim sugrađanima na druženje uz bogat glazbeni i likovni program.</p></main></body></html>` });
+      const { result } = await check(id);
+      expect(result).toMatchObject({ counts: { new: 0 }, ai: { calls: 0 }, unread: 0 });
+      expect(result.leftOut.map(({ reason }) => reason)).toEqual(Array(3).fill("stara objava bez budućeg datuma događaja"));
+      expect(await cards()).toHaveLength(0);
+      expect(fetched.some((url) => url.endsWith(".jpg"))).toBe(false);
+    });
+  });
+
+  it("makes one card of a two-day event its page lists by day and tells again in a sentence", async () => {
+    // Seen on pakrackilist.hr: three cards for one commemoration.
+    const own = `${new URL(ONE).origin}/alfa`, title = "Dvodnevno obilježavanje akcije Alfa";
+    const word = (days: number) => day(days).slice(0, 10).split("-").reverse().map(Number).join(".");
+    const listed = [[5, "09:30"], [6, "08:00"]].map(([days, hour]) => `<article><h3><a href="${own}">${title}</a></h3><time>${word(Number(days))}. ${hour}</time></article>`).join("");
+    pages.set(ONE, { body: `<html><body><main>${listed}</main><p>Udruga poziva na praćenje dvodnevnog obilježavanja obljetnice akcije Alfa, koje će se održati ${word(5)}. i ${word(6)}. u gradu.</p></body></html>` });
+    model.mockImplementation(async (fragments: Asked[]) => ({ partial: fragments.map(() => false), readings: fragments.map(() => [say("Obilježavanje obljetnice akcije Alfa", day(5), { date: `${word(5)}.`, time: "", until: `${word(6)}.` })]) }));
+    const { id } = await watch(ONE, { cityName: TOWN });
+    expect((await check(id)).result.counts).toMatchObject({ new: 1 });
+    const [card, ...others] = await cards();
+    expect(others).toEqual([]);
+    expect(card).toMatchObject({ occurrences: [{ startsAt: parseZagrebWallTime(day(5).slice(0, 10), "09:30") }, { startsAt: parseZagrebWallTime(day(6).slice(0, 10), "08:00") }] });
+    expect((await check(id)).result.counts).toMatchObject({ new: 0 });
+  });
+
+  describe("cards of events that are over", () => {
+    const over = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    const pack = (cards: object[], type = "SCRAPE_DISCOVERY") => prisma.eventSource.create({ data: { type, status: "PARSED", sourceUrl: ONE, parsedJson: { sourceUrl: ONE, candidates: cards } } as never });
+    const read = async (id: number) => { const row = await prisma.eventSource.findUniqueOrThrow({ where: { id } }); return { status: row.status, updatedAt: row.updatedAt, cards: (row.parsedJson as unknown as { candidates: { title: string; _status: string; _setAside?: { by: string; was?: string } }[] }).candidates }; };
+
+    it("leave the queue by themselves, once, and nothing else changes", async () => {
+      const own = await published("Koncert", day(-3));
+      const whole = await pack([{ title: "Koncert", startsAt: over, city: TOWN, _status: "pending" }]);
+      const mixed = await pack([{ title: "Prošli kviz", startsAt: over, city: TOWN, _status: "pending" }, { title: "Zimski sajam", startsAt: day(12), city: TOWN, _status: "pending" }, { title: "Unesen", startsAt: over, city: TOWN, _status: "created" }]);
+      const pasted = await pack([{ title: "Urednikov izvor", startsAt: over, city: TOWN, _status: "pending" }], "MANUAL");
+      // Two processes at once, as during a deployment.
+      await Promise.all([service.letGoOfExpired(), service.letGoOfExpired()]);
+      expect(await read(whole.id)).toMatchObject({ status: "LINKED", cards: [{ _status: "ignored", _setAside: { by: "expiry", was: "PARSED" } }] });
+      const after = await read(mixed.id);
+      expect(after).toMatchObject({ status: "PARSED", cards: [{ _status: "ignored" }, { _status: "pending" }, { _status: "created" }] });
+      expect((await read(pasted.id)).cards[0]._status).toBe("pending");
+      await service.letGoOfExpired();
+      expect((await read(mixed.id)).updatedAt).toEqual(after.updatedAt);
+      expect(await prisma.event.findUniqueOrThrow({ where: { id: own.id } })).toMatchObject({ status: "PUBLISHED", updatedAt: own.updatedAt });
+    });
+
+    it("wait while an editor is deciding, and then respect the decision", async () => {
+      const { id } = await pack([{ title: "Koncert", startsAt: over, city: TOWN, _status: "pending" }]);
+      let pass: Promise<void> | undefined;
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "EventSource" WHERE "id" = ${id} FOR UPDATE`;
+        pass = service.letGoOfExpired();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await tx.eventSource.update({ where: { id }, data: { parsedJson: { candidates: [{ title: "Koncert", startsAt: over, city: TOWN, _status: "created" }] } } });
+      });
+      await pass;
+      expect((await read(id)).cards).toEqual([{ title: "Koncert", startsAt: over, city: TOWN, _status: "created" }]);
+    });
+  });
+
+  describe("after the reader of own pages is corrected", () => {
+    const own = `${new URL(ONE).origin}/najave/radionice-u-knjiznici`;
+    const story = `<article><h3><a href="/vijesti/pozar">Požar u skladištu</a></h3><p>${"Vatrogasci su požar ugasili u ranim jutarnjim satima. ".repeat(6)}</p></article>`;
+    const whole = () => ({ body: `<html><head><title>Radionice u knjižnici</title></head><body>${story}${story.replace("Požar", "Drugi požar")}<div class="tekst"><h1>Radionice u knjižnici</h1><div>${"Radionice za djecu vode knjižničarke, uz lutke i slikovnice. ".repeat(4)}</div><div>${hr(day(6))} u 10:00 sati</div></div></body></html>` });
+    /** What the earlier reader left behind for a page like that: read, and nothing found. */
+    const misread = (id: number, detail: object) => prisma.discoveredSourceItem.create({ data: { monitoredSourceId: id, normalizedUrl: own, sourceUrl: own, status: "PROCESSED", parsedDetail: { title: "", startsAt: "", _readAt: new Date().toISOString(), ...detail } } as never });
+    const unchanged = async (id: number) => { await service.runNow(id); return ((await prisma.ingestionJob.findFirstOrThrow({ where: { payload: { path: ["monitoredSourceId"], equals: id } }, orderBy: { id: "desc" } })).result as { outcome: string }).outcome; };
+    const plan = async () => { const all = await recoveryPlan(prisma); return { ...all, sources: all.sources.filter((some) => some.url.startsWith("https://qa-otkri-")) }; };
+
+    it("reads again only the sources a plan names, finds what was lost, and can be taken back", async () => {
+      const listing = jsonLd(event("Radionice u knjižnici", "", { startDate: undefined, url: own }));
+      pages.set(ONE, listing); pages.set(own, whole());
+      pages.set(TWO, { ...jsonLd(event("Zimski sajam", day(12))), contentType: "text/html" });
+      const [one, two] = [await watch(ONE), await watch(TWO)];
+      await check(two.id);
+      // As the earlier release left it: the listing read in full, the page behind it "over".
+      await check(one.id);
+      await prisma.discoveredSourceItem.deleteMany({ where: { monitoredSourceId: one.id } });
+      await prisma.eventSource.deleteMany({ where: { sourceUrl: ONE } });
+      await prisma.discoveredEvent.deleteMany({ where: { monitoredSourceId: one.id } });
+      await misread(one.id, { _over: true });
+      expect(await unchanged(one.id)).toBe("unchanged");
+
+      const made = await plan();
+      expect(made.sources).toMatchObject([{ id: one.id, entries: [own] }]);
+      const other = await source(two.id);
+      expect(await applyRecovery(prisma, made)).toEqual({ sources: 1, leftAlone: 0 });
+      expect(await applyRecovery(prisma, made)).toEqual({ sources: 0, leftAlone: 1 });
+      expect(await applyRecovery(prisma, made, true)).toEqual({ sources: 1, leftAlone: 0 });
+      expect((await source(one.id)).contentFingerprint).toBe(made.sources[0].before.contentFingerprint);
+      await applyRecovery(prisma, made);
+      expect(await source(two.id)).toMatchObject({ contentFingerprint: other.contentFingerprint, lastFullParseAt: other.lastFullParseAt });
+
+      await service.runNow(one.id);
+      expect(await cards()).toEqual(expect.arrayContaining([expect.objectContaining({ title: "Radionice u knjižnici", startsAt: expect.stringContaining(day(6, "10:00").slice(0, 16)) })]));
+      // Read by the corrected reader: nothing is left to recover, and it is taken back no more.
+      expect((await plan()).sources).toEqual([]);
+      expect(await applyRecovery(prisma, made, true)).toEqual({ sources: 0, leftAlone: 1 });
+    });
+
+    it("leaves a paused source, a page read with a date and a page read by the corrected reader alone", async () => {
+      const [paused, dated] = [await watch(ONE, { isActive: false, contentFingerprint: "a" }), await watch(TWO, { contentFingerprint: "b" })];
+      await misread(paused.id, { _over: true });
+      await misread(dated.id, { startsAt: day(6) });
+      await prisma.discoveredSourceItem.create({ data: { monitoredSourceId: dated.id, normalizedUrl: `${own}#own`, sourceUrl: own, status: "PROCESSED", parsedDetail: { events: [], readAt: new Date().toISOString(), extraction: 2 } } as never });
+      expect((await plan()).sources).toEqual([]);
+    });
+
+    it("wakes the paid reading of a source that rests because of what the earlier reader handed over", async () => {
+      const { id } = await watch(ONE);
+      const past = (result: object) => prisma.ingestionJob.create({ data: { type: "SOURCE_CHECK", status: "DONE", payload: { monitoredSourceId: id }, result: { ai: { calls: 1, failed: 0, costUsd: 0 }, counts: { new: 0 }, ...result } } });
+      const ask = async () => { const job = await prisma.ingestionJob.create({ data: { type: "SOURCE_CHECK", status: "RUNNING", payload: { monitoredSourceId: id } } }); return new AiBudget(prisma as never, job.id, id).spend(0.001, async () => "asked"); };
+      for (let n = 0; n < 3; n++) await past({});
+      expect(await ask()).toBe("asked");
+      await prisma.ingestionJob.deleteMany({ where: { payload: { path: ["monitoredSourceId"], equals: id } } });
+      for (let n = 0; n < 3; n++) await past({ extraction: { version: 2 } });
+      expect(await ask()).toBeNull();
+    });
   });
 
   it("refuses to watch one page twice", async () => {

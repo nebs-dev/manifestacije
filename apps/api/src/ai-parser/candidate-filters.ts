@@ -57,7 +57,7 @@ export async function flagAlreadyImported(prisma: PrismaService, _duplicates: Du
     if (candidate._status === "created" || candidate._status === "ignored") return candidate;
     const { _existingEventId: _oldHint, _existingMatch: _oldMatch, ...rest } = candidate;
     const match = existing.map(event => ({ event, match: probableDuplicate(inputs[index], event) }))
-      .filter(row => row.match).sort((a, b) => b.match!.score - a.match!.score || a.event.id - b.event.id)[0];
+      .filter(row => row.match).sort((a, b) => Number(b.match!.certain === true) - Number(a.match!.certain === true) || b.match!.score - a.match!.score || a.event.id - b.event.id)[0];
     return match ? { ...rest, _existingEventId: match.event.id, _existingMatch: { kind: match.match!.kind, score: match.match!.score, certain: match.match!.certain, reasons: match.match!.reasons } } : rest;
   }) };
 }
