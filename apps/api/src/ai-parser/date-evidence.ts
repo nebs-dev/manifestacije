@@ -56,8 +56,9 @@ const writtenSpan = new RegExp(`(?<![\\d.])(?<!\\bdo\\s{0,3})(\\d{1,2})\\.?\\s+(
 
 /** "22., 23. i 24. siječnja 2027.": every day of a list takes the month and
  *  year written once at its end. Bare numbers need the "i" before the last day,
- *  so the hall in "Dvorana 5, 20. siječnja" is not read as a day. */
-const LISTED_DAYS = "(?<![\\d.]\\s{0,3})((?:\\d{1,2}\\.?\\s*,\\s*)*\\d{1,2}(?:\\.?\\s*(?:\\bi\\b|\\bte\\b|&)|\\.\\s*,)\\s*\\d{1,2})";
+ *  so the hall in "Dvorana 5, 20. siječnja" is not read as a day.
+ *  No month has more days than the bound; without it a page of numbers takes minutes. */
+const LISTED_DAYS = "(?<![\\d.]\\s{0,3})((?:\\d{1,2}\\.?\\s*,\\s*){0,31}\\d{1,2}(?:\\.?\\s*(?:\\bi\\b|\\bte\\b|&)|\\.\\s*,)\\s*\\d{1,2})";
 const writtenList = new RegExp(`${LISTED_DAYS}\\.?\\s+(${monthNames})\\b(?:\\s+(20\\d{2})\\.?)?`, "gi");
 const numericList = new RegExp(`${LISTED_DAYS}\\.\\s*(\\d{1,2})\\.(?:\\s*(20\\d{2})\\.?)?`, "g");
 
@@ -110,8 +111,18 @@ export function explicitlyDatedDays(text: string): string[] {
   return [...collectDates(text, new Date()).dated].sort();
 }
 
+/** "12.veljače": the space people leave out. */
+const glued = new RegExp(`((?<!\\d)\\d{1,2}\\.)(?=(?:${monthNames})\\b)`, "gi");
+/** "otvara se 15. siječnja i trajat će do 12. veljače 2027.": one span, told in a sentence. */
+const lasting = new RegExp(`(\\d{1,2}\\.\\s*(?:${monthNames}|\\d{1,2}\\.)(?:\\s*20\\d{2}\\.?)?)\\s*,?\\s+(?:i|te|a)\\s+(?:traj\\p{L}*(?:\\s+ce)?|ostaje?\\s+otvoren\\p{L}*|moze\\s+se\\s+(?:po|raz)gledati)\\s+(?:sve\\s+)?do\\s`, "giu");
+
 function collectDates(text: string, now: Date): { dated: Set<string>; assumed: Set<string> } {
-  const normalized = fold(text);
+  const folded = fold(text);
+  // Every date has a digit, and most lines of a page have none.
+  if (!/\d/.test(folded)) return { dated: new Set(), assumed: new Set() };
+  // "23. siječnja 1934." is history: read without its year it would be next January.
+  const normalized = folded.replace(/\d{1,2}\s*\.\s*(?:\d{1,2}\s*\.|\p{L}+)\s*1[5-9]\d{2}(?=\.|\s*god|\s*[),;–-]|\s*$)/gimu, " ")
+    .replace(glued, "$1 ").replace(lasting, "$1 do ");
   const year = zagrebDateKey(now).slice(0, 4);
   // A day written without a year is only assumed to fall in the current one;
   // the same day dated elsewhere in the text wins over that assumption.
@@ -184,8 +195,12 @@ function collectDates(text: string, now: Date): { dated: Set<string>; assumed: S
 /** Mask complete dates before considering clock tokens, including 12.10.2026
  * and yearless 12.10. Dotted values without a final dot need time context when
  * they could also mean day/month (12.10). */
+/** "U trajanju od 5 sati", "traje 2 h": how long, not when. "Traje od 10 do 18 sati" says when. */
+const LASTING = /\btraj(?:anj\w{1,3}|e|u|at ce)(?:\s{0,3}:)?\s{1,3}(?:(?:oko|cca|otprilike|ukupno)\s{1,3})?\d{1,2}(?:[.,:]\d{1,2})?\s{0,3}(?:h|sat[ai]?)\b(?!\s{0,3}(?:do\b|[-–]))|\btrajanj\w{1,3}(?:\s{0,3}:)?\s{1,3}od\s{1,3}\d{1,2}(?:[.,:]\d{1,2})?\s{0,3}(?:h|sat[ai]?)\b(?!\s{0,3}(?:do\b|[-–]))/gi;
 export function sourceTimes(text: string): string[] {
-  const dateless = datePatterns.reduce((value, pattern) => value.replace(pattern, " "), fold(text));
+  const folded = fold(text);
+  if (!/\d/.test(folded)) return [];
+  const dateless = datePatterns.reduce((value, pattern) => value.replace(pattern, " "), folded).replace(LASTING, " ");
   const times: string[] = [];
   // 12-hour clocks resolve first, then drop out of the text: left in place,
   // "11.30pm" would also match the 24-hour pattern and add a wrong 11:30.
@@ -211,6 +226,8 @@ export function sourceTimes(text: string): string[] {
       const before = masked.slice(Math.max(0, match.index! - 15), match.index);
       const after = masked.slice(match.index! + match[0].length);
       if (!/(?:\bu|\bod|\bdo|pocetkom|vrijeme\s*:)\s*$/.test(before)) continue;
+      // "u širini od 1,50 metara": a measure.
+      if (/^\s*(?:(?:do|[-–—])\s*\d{1,4}(?:,\d{1,2})?\s*)?(?:%|posto\b|(?:k|c|m)?m2?\b|met(?:ar|r[aei])\w*|kilomet\w*|kg\b|kilogram\w*|t\b|ton[aeu]\b|l\b|litr\w*|ha\b|hektar\w*|milij\w*|tisu\w*)/.test(after)) continue;
       // "od 12,50 EUR", "od 10,00 do 15,00 kn": prices read the same way.
       if (/^\s*(?:(?:do|[-–—])\s*\d{1,4}(?:,\d{1,2})?\s*)?(?:eur(?:a|o|i)?\b|€|kn\b|kun[aeiu]?\b|hrk\b)/.test(after)) continue;
     }

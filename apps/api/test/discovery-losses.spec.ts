@@ -149,6 +149,10 @@ describe("what is free and what is an event", () => {
   it.each(["Ulaz slobodan za sve učenike i studente.", "Ulaz je besplatan za građane starije od 65 godina."])("%s is free for some", (text) => expect(factsIn(text).isFree).toBeUndefined());
   it.each(["Ulaz slobodan za sve posjetitelje!", "Ulaz je slobodan za sve.", "Ulaz besplatan za sve građane.", "ULAZ SLOBODAN", "Ulaz slobodan za sve uz prethodnu prijavu."])("%s is free", (text) => expect(factsIn(text).isFree?.value).toBe(true));
   it.each(["Čestitka majci – priredba učenika", "Obavijest: maskenbal u Belišću"])("%s is held", (title) => expect(notAnEvent(title)).toBeNull());
+  it.each(["Odgođena izvanredna sjednica Gradskog vijeća Grada Slatine", "Predsjednik Gradskog vijeća sazvao izvanrednu sjednicu"])("%s is no event", (title) => expect(notAnEvent(title)).toBe("službena obavijest"));
+  it.each(["Kako će trgovine u Osijeku raditi na Staru godinu?", "Slatinski restorani i barovi tijekom blagdana mogu raditi do 4 sata ujutro", "Provjerite koje ljekarne rade za blagdane"])("%s tells opening hours", (title) => expect(notAnEvent(title)).toBe("radno vrijeme"));
+  it.each(["Kako će raditi kafić: monodrama", "Restorani i barovi u priči: izložba fotografija", "Dućan snova", "Radionica: kako raditi keramiku u trgovini"])("%s may be held", (title) => expect(notAnEvent(title)).toBeNull());
+  it("a play named after a session is held", () => expect(notAnEvent("Predstava „Sjednica općinskog vijeća”")).toBeNull());
   it("a greeting is still a greeting", () => expect(notAnEvent("Čestitka gradonačelnika povodom Božića")).toBe("čestitka"));
 });
 

@@ -464,6 +464,17 @@ Drugi odlomak s dodatnim informacijama.
     ]);
   });
 
+  it("reads the unpadded dates one widespread calendar writes, and rejects what is no date", () => {
+    const starts = (startDate: string) => parser.extractJsonLdEvents(`<script type="application/ld+json">${JSON.stringify({ "@type": "Event", name: "Koncert", startDate })}</script>`, "https://example.hr/")?.candidates[0]?.startsAt;
+    expect(new Date(starts("2027-1-18T20:00+1:00")!).toISOString()).toBe("2027-01-18T19:00:00.000Z");
+    expect(new Date(starts("2026-12-5T9:00+1:00")!).toISOString()).toBe("2026-12-05T08:00:00.000Z");
+    expect(new Date(starts("2027-7-3")!).toISOString()).toBe("2027-07-02T22:00:00.000Z");
+    expect(starts("2027-13-45T20:00+1:00") || "").toBe("");
+    // A day the calendar does not have is not the one after it.
+    for (const impossible of ["2027-02-30T20:00+01:00", "2027-2-30T20:00+1:00", "2027-02-29T20:00:00Z"]) expect(starts(impossible) || "").toBe("");
+    expect(starts("2028-02-29T20:00+01:00")).toBe("2028-02-29T20:00+01:00");
+  });
+
   it("does not manufacture occurrences from a schema.org date range", () => {
     const result = parser.extractJsonLdEvents(`
       <script type="application/ld+json">

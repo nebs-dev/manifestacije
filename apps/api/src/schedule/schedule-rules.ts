@@ -57,6 +57,15 @@ export function scheduleKind(input: ScheduleInput): ScheduleKind {
   return "single";
 }
 
+/** "Ostaje otvorena do kraja siječnja", "traje do ožujka". */
+const GOES_ON = /\b(?:traj\w*|ostaj\w*(?: \w+)?|otvoren\w*|razgledati|pogledati|posjetiti|sastaj\w*|odrzava\w* se) (?:\w+ ){0,3}?do (?:kraja |sredine |pocetka )?(?:\d{1,2}\. ?)?(?:sijecnj|veljac|ozujk|travnj|svibnj|lipnj|srpnj|kolovoz|rujn|listopad|studen|prosinc|\d{1,2}\.|godine|mjeseca|sezone|proljec|ljeta|jeseni|zime)|\btraj\w* cijel\w* (?:mjesec|godin|sezon|zim|ljet|jesen|sijecanj|veljac|ozujak|travanj|svibanj|lipanj|srpanj|kolovoz|rujan|listopad|studeni|prosinac)/;
+
+/** Goes on after the day it is announced by, even when no end is given: an exhibition, a course, a fair, a rink, or what its text says is held every week. */
+export function lastsBeyondItsStart(input: ScheduleInput): boolean {
+  const title = fold(input.title ?? ""), text = `${title} ${fold(plainText(input.description))}`;
+  return ["permanent", "exhibition", "recurring", "festival"].includes(scheduleKind(input)) || RECURRING.test(text) || GOES_ON.test(text) || FESTIVAL.test(title) || /\bkliza(?:li|nj)|\bskol[aeu]\b/.test(title);
+}
+
 const dayStart = (date: Date) => { const [y, m, d] = zagrebDateKey(date).split("-").map(Number); return zagrebLocalToUtc(y, m, d); };
 const dayEnd = (date: Date) => { const [y, m, d] = zagrebDateKey(date).split("-").map(Number); return zagrebLocalToUtc(y, m, d, 23, 59); };
 

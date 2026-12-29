@@ -129,6 +129,13 @@ describe("category guessing", () => {
     expect(guess("Izložbe fotografija")).toBe("izlozbe");
     expect(guess("Radionice keramike")).toBe("radionice");
   });
+
+  it("takes a readers' club and a new book for literature, not for a night out or an exhibition", () => {
+    expect(guess("Sastanak Čitateljskog kluba Knjigoljupci")).toBe("knjizevni-susret");
+    expect(guess("Predstavljanje knjige „Zakrpe”")).toBe("knjizevni-susret");
+    expect(guess("Predstava „Mišolovka”")).toBe("izlozbe");
+    expect(guess("Klub: večer uz DJ-a")).toBe("nocni-zivot");
+  });
 });
 
 describe("truncated model output", () => {
@@ -542,7 +549,7 @@ describe("listing re-check deduplication", () => {
     const page = { ...fakeParser(() => []), extractJsonLdEvents: () => null, extractEventSubLinks: () => ["/a", "/b", "/c"].map((path) => new URL(path, LISTING).href) };
     const service = new MonitoredSourcesService(fakePrisma().prisma as never, page as never, new DuplicatesService(null as never), undefined, undefined, reader as unknown as DiscoveryReader);
 
-    (politeFetch as jest.Mock).mockResolvedValue({ outcome: "ok", httpStatus: 200, body: `Koncerti su 20. siječnja ${year}. i 21. veljače ${year}. u dvorani`, etag: null, lastModified: null, finalUrl: LISTING });
+    (politeFetch as jest.Mock).mockResolvedValue({ outcome: "ok", httpStatus: 200, body: `<h1>Zimski koncerti</h1><p>Koncerti su 20. siječnja ${year}. i 21. veljače ${year}. u dvorani</p>`, etag: null, lastModified: null, finalUrl: LISTING });
     await check(service, `Najava za 20. siječnja ${year}. godine, dvorana doma kulture`);
 
     expect(telemetry.map((call) => call.operation)).toEqual(["monitored_source.listing", "monitored_source.subpages"]);

@@ -1,6 +1,8 @@
-import { parse, type DefaultTreeAdapterMap } from "parse5";
+import type { DefaultTreeAdapterMap } from "parse5";
 import { zagrebDateKey } from "../common/zagreb-time";
 import { coreTitleSimilarity } from "../duplicates/duplicate-matching";
+import { addressDay } from "./old-announcements";
+import { parsePage } from "./page-markup";
 import { readDateField, readTimeField, type DateField } from "./date-field";
 
 /**
@@ -40,7 +42,7 @@ const GENERIC_LINK = /^(?:vi[sš]e|detalj\p{L}*|op[sš]irnije|saznaj\p{L}*(?: vi
 /** A label of the calendar itself, or of the site: a weekday, "Prosinac 2026.", "25. prosinca – 1 događanje". */
 const NOT_A_TITLE = /^(?:danas|sutra|ve[cč]eras|ponedjeljak|utorak|srijeda|[cč]etvrtak|petak|subota|nedjelja)[\s,.]*$|^\p{L}+[.,]?\s+20\d{2}\.?$|\b\d+\s+doga[đd]a(?:nj)?[aei]\b|^(?:ponedjeljak|utorak|srijeda|[cč]etvrtak|petak|subota|nedjelja),?\s+\d{1,2}\.|^(?:prijava|registracija|izbornik|kontakt|naslovna|po[cč]etna)$|^[\d\s()+/.,-]+$|:$/iu;
 const ICON_CLASS = /material-(?:symbols|icons)|(?:^|\s)(?:fa|fas|far|icon|bi)(?:$|[\s-])/i;
-const POSTED_CLASS = /(?:^|[\s_-])(?:published|posted|updated|modified|post[-_]?info|entry-meta|datepublished|datemodified)(?:$|[\s_-])/i;
+const POSTED_CLASS = /(?:^|[\s_-])(?:published|posted|updated|modified|post[-_]?info|entry-meta|post-meta|datepublished|datemodified)(?:$|[\s_-])/i;
 const LONGEST_ENTRY = 6_000;
 /** No calendar is nested deeper, or holds more dates and headings; without a bound one page could keep the process busy. */
 const DEEPEST = 300;
@@ -76,7 +78,7 @@ class Page {
       if ("childNodes" in node) for (const child of node.childNodes) walk(child, depth + 1);
       this.ends.set(node, this.order.size - 1);
     };
-    const document = parse(html);
+    const document = parsePage(html);
     walk(document, 0);
     this.body = this.elements.find((element) => element.tagName === "body");
   }
@@ -247,7 +249,7 @@ function blockAround(page: Page, stamp: Stamp, stamps: Stamp[], now: Date): Elem
   return block;
 }
 
-const RECENT_DAYS = 60;
+export const RECENT_DAYS = 60;
 /** Dates inside a title say what the entry's own date field may not: "ADVENT U VALPOVU 2026. (28.11.2026. – 01.01.2027.)", "[24.12.2026.-06.01.2027.]". */
 function datedByTitle(title: string, now: Date): { title: string; when: DateField } | null {
   const match = /^(.*?)\s*[([]([^()[\]]*\d[^()[\]]*)[)\]]\s*$/.exec(title);
@@ -263,7 +265,7 @@ function datedByTitle(title: string, now: Date): { title: string; when: DateFiel
 function monthCalendar(page: Page, url: string, now: Date): { table: Element; entries: PageEntry[] }[] {
   const months: { table: Element; entries: PageEntry[] }[] = [];
   for (const table of page.elements.filter((element) => element.tagName === "table")) {
-    const cells = page.elements.filter((element) => element.tagName === "td" && page.within(element, table));
+    const cells = page.inside(table).filter((element) => element.tagName === "td");
     const days = cells.map((cell) => /^(\d{1,2})\.?(?=\s|$)/.exec(page.text(cell))?.[1]).map(Number);
     if (days.filter((day, index) => day === days[index - 1] + 1).length < 24) continue;
     // The markup often carries the day itself; otherwise the nearest "Prosinac 2026." above the table names the month.
@@ -320,7 +322,7 @@ export function readEntries(html: string, url: string, now = new Date()): PageRe
   const claimed: Element[] = calendars.map((calendar) => calendar.table);
   const stamps = stampsOf(page, now).filter((stamp) => !claimed.some((table) => page.within(stamp.node, table)));
 
-  const found: { block: Element; like: string; entry: Omit<PageEntry, "kind">; when: DateField }[] = [];
+  const found: { block: Element; title: Title; when: DateField }[] = [];
   for (const stamp of stamps) {
     const block = blockAround(page, stamp, stamps, now);
     if (!block) continue;
@@ -329,7 +331,7 @@ export function readEntries(html: string, url: string, now = new Date()): PageRe
     for (const title of titles) {
       const own = titles.length > 1 ? eventBlock(page, title, block, now) : block;
       if (titles.length > 1 && stamps.some((other) => other !== stamp && page.within(other.node, own))) continue;
-      found.push({ block: own, like: chain(own, page.body), entry: entryOf(page, own, title, stamp.when, url, now), when: stamp.when });
+      found.push({ block: own, title, when: stamp.when });
     }
   }
   // A block inside another, or named by two dates: the inner and fuller reading holds.
@@ -338,7 +340,9 @@ export function readEntries(html: string, url: string, now = new Date()): PageRe
   for (const item of found) { const held = best.get(item.block); if (!held || says(item.when) > says(held.when)) best.set(item.block, item); }
   const outer = new Set<Element>();
   for (const { block } of best.values()) for (let up = parentOf(block); up; up = parentOf(up)) outer.add(up);
-  const kept = [...best.values()].filter((item) => !outer.has(item.block))
+  // Read only now: a text with a thousand dates in it is one entry, not a thousand.
+  const body = page.body;
+  const kept = [...best.values()].filter((item) => !outer.has(item.block)).map(({ block, title, when }) => ({ block, when, like: chain(block, body), entry: entryOf(page, block, title, when, url, now) }))
     // The site's own clock: today, no hour, no link and nothing like it beside it.
     .filter((item, _index, all) => !(item.when.day === today && !item.when.time && !item.when.until && !item.entry.when?.time && !item.entry.url && all.filter((other) => other.like === item.like).length === 1));
 
@@ -348,11 +352,13 @@ export function readEntries(html: string, url: string, now = new Date()): PageRe
     const ahead = list.some((item) => (item.when.until ?? item.when.day) >= today && !item.when.posted) || list.some((item) => item.when.day > today);
     // Hours and ranges are how events are dated; news carries the bare day it was published on.
     const scheduled = list.some((item) => !item.when.posted && (item.when.time || item.when.until));
-    for (const { entry, when } of list) {
+    for (const { entry, when: read } of list) {
+      // "/2026/12/28/objava" beside "28. 12. 2026.": the day a news site put it up, though it is today or tomorrow by the clock.
+      const byAddress = !read.time && !read.until && addressDay(entry.url) === read.day && read.day <= today, when = byAddress ? { ...read, posted: true } : read;
       // An hour alone does not tell, since news is posted at one too: a recent entry is settled by its own page.
       const unsure = !ahead && !when.until && when.day >= recent && Boolean(entry.url);
       // The day it was put on the page, whatever its neighbours say.
-      const stamped = when.posted && when.day <= today && !when.until && Boolean(entry.url);
+      const stamped = byAddress || (when.posted && when.day <= today && !when.until && Boolean(entry.url));
       if ((ahead || scheduled) && !unsure && !stamped) entries.push({ ...entry, kind: "dated" });
       else if (when.day >= recent && entry.url) entries.push({ ...entry, when, kind: "open" });
     }

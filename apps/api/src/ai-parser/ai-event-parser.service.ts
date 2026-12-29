@@ -153,6 +153,16 @@ export const MAX_PARSE_DOCUMENTS = 1;
  */
 export const MAX_RULE_CANDIDATES = 100;
 
+/** Without these elements and what is in them. Looks no further than the last end tag: a search for one that never comes, from every start, does not finish. */
+function withoutElements(html: string, ...tags: string[]): string {
+  return tags.reduce((text, tag) => {
+    const last = [...text.matchAll(new RegExp(`</${tag}>`, "gi"))].pop();
+    if (!last) return text;
+    const end = last.index + last[0].length;
+    return text.slice(0, end).replace(new RegExp(`<${tag}\\b[\\s\\S]*?</${tag}>`, "gi"), "") + text.slice(end);
+  }, html);
+}
+
 @Injectable()
 export class AiEventParserService {
   private readonly logger = new Logger(AiEventParserService.name);
@@ -202,6 +212,7 @@ export class AiEventParserService {
     // Taxonomy slug is "gastro" — "hrana-i-vino" was never a real category,
     // so anything guessed under it silently fell through to "ostalo".
     "gastro":              ["hrana", "vino", "wine", "kulinarstvo", "gastronomij", "pivnic", "kuhanje", "gastro", "degustacij", "specijalitet", "fišijad", "kulen", "craft beer"],
+    "knjizevni-susret":    ["čitateljski klub", "čitateljskog kluba", "književn", "predstavljanje knjige", "promocija knjige"],
     "izlozbe":             ["izložb", "galerij", "muzej", "kazališt", "predstav", "film", "kulturni", "kino"],
     "djeca-i-obitelj":     ["djeca", "obitelj", "kids", "family", "dječji", "za djecu"],
     "sport":               ["sport", "trčanje", "maraton", "natjecanje", "turnir", "liga", "utrk", "bike", "bicikl", "trail", "plivanje"],
@@ -434,8 +445,15 @@ export class AiEventParserService {
    *  "2026-08-13 17:00:00" with no offset — treat those as Zagreb time
    *  rather than letting `new Date()` read them in the server's own zone.
    *  A value that already carries an offset or "Z" is left as-is. */
-  private normalizeJsonLdDateTime(raw: string): string {
-    if (!raw) return "";
+  private normalizeJsonLdDateTime(stated: string): string {
+    if (!stated) return "";
+    // EventON writes "2027-1-18T20:00+1:00", which no reader of dates accepts.
+    const raw = stated.replace(/^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/, (_all, year: string, month: string, day: string) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`)
+      .replace(/([T ])(\d):(?=\d{2})/, "$10$2:").replace(/([+-])(\d):(\d{2})$/, "$10$2:$3");
+    if (raw !== stated && Number.isNaN(Date.parse(raw.replace(" ", "T")))) return "";
+    // "2027-02-30": Date would make it the second of March.
+    const day = /^\d{4}-\d{2}-\d{2}/.exec(raw)?.[0], real = day ? new Date(`${day}T00:00:00Z`) : null;
+    if (real && (Number.isNaN(real.getTime()) || real.toISOString().slice(0, 10) !== day)) return "";
     if (/([+-]\d{2}:\d{2}|Z)$/.test(raw)) return raw.includes("T") ? raw : raw.replace(" ", "T");
     const [datePart, timePart] = raw.split(/[T ]/);
     if (!datePart) return "";
@@ -1350,30 +1368,24 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
   }
 
   private stripNavAndFooter(html: string): string {
-    return html
-      .replace(/<nav\b[\s\S]*?<\/nav>/gi, "")
-      .replace(/<footer\b[\s\S]*?<\/footer>/gi, "");
+    return withoutElements(html, "nav", "footer");
   }
 
   private stripChrome(html: string): string {
-    return html
-      .replace(/<header\b[\s\S]*?<\/header>/gi, "")
-      .replace(/<nav\b[\s\S]*?<\/nav>/gi, "")
-      .replace(/<footer\b[\s\S]*?<\/footer>/gi, "");
+    return withoutElements(html, "header", "nav", "footer");
   }
 
   private htmlToText(html: string): string {
-    return html
-      .replace(/<script[\s\S]*?<\/script>/gi, "")
-      .replace(/<style[\s\S]*?<\/style>/gi, "")
-      .replace(/<svg[\s\S]*?<\/svg>/gi, "")
+    // A "<" after the last ">" opens nothing, and looking for its end from each of them does not finish.
+    const tagsOff = (text: string) => { const end = text.lastIndexOf(">") + 1; return text.slice(0, end).replace(/<[^>]+>/g, " ") + text.slice(end); };
+    return tagsOff(withoutElements(html, "script", "style", "svg")
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/p>/gi, "\n\n")
       .replace(/<\/div>/gi, "\n")
       .replace(/<\/li>/gi, "\n")
-      .replace(/<\/h[1-6]>/gi, "\n")
-      .replace(/<[^>]+>/g, " ")
-      // Named entities
+      .replace(/<\/h[1-6]>/gi, "\n"))
+      // Named entities. The ampersand comes first on purpose: feeds encode a title
+      // twice ("&amp;#8211;"), and what comes out is text, never markup again.
       .replace(/&amp;/g, "&")
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")

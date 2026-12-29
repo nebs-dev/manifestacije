@@ -54,6 +54,53 @@ where it stopped. A page or programme that did not answer (`toRetry`) is asked
 again at the next ordinary check. `partial` is what no later check will read. A failed check backs off as before; three checks in a row without an
 upcoming event stretch the interval, up to a week.
 
+## An event's own page
+
+`primary-content.ts` finds the announcement itself on the page a listing links
+to and says how: which block, under which title, and why the others were not
+taken. Another story, a menu or the site's front page behind an old address is
+"not read" and is tried again; it never becomes "no date" or "over".
+
+`EXTRACTION_VERSION` names the way of reading. What was concluded from an
+earlier way (a page "over" or empty, a source resting because its paid checks
+brought nothing) is not taken over; an answer the model gave about a text is,
+as long as the text is the same. Raise the number when the reading changes in a
+way that can turn "nothing here" into an event.
+
+An item of a feed is read the same way, one by one, under its own title,
+address and day of publication.
+
+A page put up long ago that names no day ahead is left out without a question,
+a picture or a card: 60 days, or 120 for what is announced early (exhibitions,
+seasons, calls). So is a title that names only years gone by. The day of
+publication is never used as the day of the event: not the one in a post's own
+details, not the one in its address ("/2026/12/28/…"), not the one printed over
+its text. A report of last night with nothing later ahead of it is over; one that
+goes on to say what is still to come is put to the reader, and is over if no day
+ahead comes back. The card then carries the name of the next event it announces
+and a warning names the others, because the title is about what has been.
+
+A page made to keep the process busy is not read to its end: the parser gives up
+at `DEEPEST` levels or `MOST_ELEMENTS` elements (`page-markup.ts`), and such a page is taken as unreadable. A
+page whose announcement cannot be told from the rest keeps the source's
+fingerprint unsaved, so it is tried again at the next check.
+
+A title that carries last year's name does not rule an entry out before its own
+page has been opened. It is left out afterwards, if that page gives no day either.
+
+Where a story's title names nothing that is held and the first day stands far
+into its text, the model is asked what is held there. The card then carries that
+name, and a warning quotes the title of the story. A weekday that does not go
+with its date is kept as written and named in a warning.
+
+A page whose title stands for what a house has on ("Program kina", "Repertoar")
+becomes a card for each thing it names, with that thing's own terms. A festival,
+an Advent or a carnival stays one event.
+
+A short run without hours ("27. – 30. prosinca") gets the evenings its own page
+lists, if every one of them falls within the run. The page's year answers for a
+list that gives none. A hall whose name ends with a town places the event there.
+
 ## The model
 
 Only text that a person would also have to read reaches it: an announcement in
@@ -70,6 +117,19 @@ prose, a poster, a scanned programme. The rules are in `listing-reader.ts`,
 - `DISCOVERY_AI_MODEL` sets the model for discovery alone: `claude-haiku-4-5`
   (default) or `claude-haiku-5-5`. Anything else means the default. The editors'
   AI entry has its own setting and is not affected.
+- A programme longer than one answer (12 events) loses the evenings that have been
+  and is asked about in parts, cut between its days; an answer that comes back
+  full is asked once more in halves. The limit per answer stays as it is. A text
+  counts as read only when every part of it is, and a part once answered is not
+  paid for again (`programme-parts.ts`): the cuts follow the weeks of the calendar,
+  so when a site takes down the evenings that have been, one or two parts are
+  asked about again and not all. Parts and halves share the check's one allowance
+  of passages; a longer programme is read over several checks, five new parts at
+  a time. What names three days in
+  short lines of their own, or six in any, is a programme.
+- Known limit: the cuts take a day to stand above what is on. A long programme that
+  prints a film first and its evenings under it (kazaliste-vinkovci.hr, once a month)
+  can be cut between the two, so check which film an evening belongs to.
 - Places are looked up only in our own records. The map provider is asked when an
   editor turns the card into an event.
 
@@ -107,7 +167,15 @@ at the same time in the same town is one event even where one side names no hall
 The hour or the hall differing always leaves the decision to an editor, with the
 difference named.
 
-A film is one card with all its screenings in one cinema.
+A film is one card with all its screenings in one cinema, whichever pages they
+stand on. So is an event of several days its page lists under each of them, when
+its name ("dvodnevno") or its text says that they are one; a play given on four
+nights stays four cards.
+
+A site that rewrites its entry (the hall moved into the title, an address of its
+own, a day added later) keeps its waiting card: `same-source-entry.ts` compares
+only with a card whose key the page no longer gives, and accounts for every word.
+Another wording, hour or hall stays another card, with a hint.
 
 Two announcements on one page that are likely, but not certainly, one event both
 stay, and the later one carries a warning that names the other. Only a certain
@@ -126,9 +194,30 @@ aside comes back when its source announces it again, extended for instance. A re
 card hands its identity to the one that is kept, so one decision settles both; it
 stays where it is if the kept card has been decided or changed in the meantime.
 
+An event that ends leaves the queue by itself, every hour (`letGoOfExpired`),
+the same reversible way: `--expired` says which, `--undo` brings them back. One
+without a stated end stays until its day is over. What lasts beyond its start
+(an exhibition, a course, a series; the description counts too) and gives no end
+stays 60 days longer. A card without a date is left alone, and so is one whose
+text names a day ahead. One that a person put back is not set aside again.
+
+## Reading again after a correction
+
+`node dist/scripts/discovery-recovery.js` names the sources and pages whose empty
+result came from an earlier way of reading, and writes nothing. `--apply plan.json`
+takes away only the mark that the list was already read (fingerprint, ETag, last
+change), so the next ordinary check opens it and reads those pages again within
+the ordinary limits. `--undo plan.json` puts the mark back where no check has run
+since. What was concluded about each page, decided cards, events and stored
+answers of the model are not touched.
+
 ## Adding a source
 
 Prefer the address of a feed: `/wp-json/tribe/events/v1/events?per_page=50` on
 sites with The Events Calendar, or an `.ics` link. They cost no model call.
 Fill in the town and the hall when the programme does not name them, as a
 theatre's does not. One address can be registered once.
+
+Before proposing a source, read its page with the reader and look at the cards: a
+calendar that lists a run again under each of its days, or an archive without
+dates, brings more work than events.

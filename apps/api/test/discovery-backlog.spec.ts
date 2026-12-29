@@ -1,4 +1,4 @@
-import { planBacklog, type Row } from "../src/scripts/discovery-backlog";
+import { carryOut, expired, expiredSince, planBacklog, type Row } from "../src/monitored-sources/review-backlog";
 import type { DuplicateRecord } from "../src/duplicates/duplicate-matching";
 
 const now = new Date("2026-12-25T19:00:00Z");
@@ -54,5 +54,79 @@ describe("what in the review queue needs no editor", () => {
   });
   it("lets go of an old announcement that never got a date", () => {
     expect(planBacklog([row(1, [card("Mačak u šeširu", "")], "2026-09-01T10:00:00Z")], [], now).byReason.stale).toBe(1);
+  });
+});
+
+describe("what leaves the review queue by itself", () => {
+  // Monday 28 December 2026, 6:30 in Zagreb.
+  const morning = new Date("2026-12-28T05:30:00Z");
+  const gone = (some: object[], at = morning) => expired([row(1, some)], at).map((item) => item.title);
+  it("is an event whose last day has gone by", () => {
+    expect(gone([
+      card("Koncert sinoć", "2026-12-27T20:00:00+01:00"),
+      card("Turneja", "2026-12-20T20:00:00+01:00", { occurrences: [{ startsAt: "2026-12-20T20:00:00+01:00" }, { startsAt: "2026-12-26T20:00:00+01:00" }] }),
+      card("Božićna pošta", "2026-12-01T00:00:00+01:00", { endsAt: "2026-12-25T23:59:00+01:00", isAllDay: true }),
+      card("Krivo upisan kraj", "2026-12-26T00:00:00+01:00", { endsAt: "2026-09-01T23:59:00+02:00", isAllDay: true }),
+    ])).toEqual(["Koncert sinoć", "Turneja", "Božićna pošta", "Krivo upisan kraj"]);
+  });
+  it("is nothing that may still be on, has a term ahead, or gives no day", () => {
+    expect(gone([
+      card("Koncert večeras", "2026-12-28T20:00:00+01:00"),
+      card("Jutarnja radionica", "2026-12-28T05:00:00+01:00"),
+      card("Izložba s krajem", "2026-11-01T10:00:00+01:00", { endsAt: "2027-01-10T20:00:00+01:00" }),
+      card("Fjord", "2026-12-20T19:00:00+01:00", { category: "film", occurrences: [{ startsAt: "2026-12-20T19:00:00+01:00" }, { startsAt: "2027-01-03T19:00:00+01:00" }] }),
+      card("Bušari", ""),
+    ])).toEqual([]);
+  });
+  it("does not take midnight for the day before: a whole day lasts until it is over", () => {
+    const day = [card("Božićni koncert", "2026-12-28T00:00:00+01:00", { isAllDay: true }), card("Advent", "2026-11-24T00:00:00+01:00", { endsAt: "2026-12-28T00:00:00+01:00", isAllDay: true })];
+    expect(gone(day, new Date("2026-12-28T20:00:00Z"))).toEqual([]);
+    expect(expired([row(1, day)], new Date("2026-12-29T08:00:00Z")).map((item) => item.note)).toEqual(["Završilo 2026-12-28.", "Završilo 2026-12-28."]);
+  });
+  it("lets a night out end in the morning, in Zagreb's time", () => {
+    const party = card("Zabava", "2026-12-26T23:00:00+01:00"), late = card("Noćna zabava", "2026-12-26T23:00:00+01:00", { endsAt: "2026-12-27T05:00:00+01:00" });
+    expect(gone([party], new Date("2026-12-27T04:59:00Z"))).toEqual([]);
+    expect(gone([party, late], new Date("2026-12-27T05:01:00Z"))).toEqual(["Zabava"]);
+    expect(gone([late], morning)).toEqual(["Noćna zabava"]);
+  });
+  it("does not end an exhibition, a course or a fair because it has begun", () => {
+    const opened = [card("Izložba slika", "2026-12-04T18:00:00+01:00", { category: "izlozbe" }), card("Tečaj plesa svaki utorak", "2026-12-01T19:00:00+01:00"), card("Božićni sajam", "2026-11-28T00:00:00+01:00", { isAllDay: true })];
+    expect(gone(opened)).toEqual([]);
+    // Nor does it wait for ever for an end nobody gives.
+    expect(gone(opened, new Date("2027-03-10T08:00:00Z"))).toEqual(["Izložba slika", "Tečaj plesa svaki utorak", "Božićni sajam"]);
+  });
+  it("is nothing whose own text says that it goes on", () => {
+    const begun = [
+      card("Čitateljski klub", "2026-12-01T18:00:00+01:00", { description: "Klub se sastaje svaki utorak u 18 sati." }),
+      card("Radionice crtanja", "2026-12-07T18:00:00+01:00", { description: "Svakog ponedjeljka u knjižnici." }),
+      card("Zimska čarolija na trgu", "2026-12-01T18:00:00+01:00", { description: "Program traje do 6. siječnja 2027." }),
+      card("Priča o moru", "2026-12-01T18:00:00+01:00", { description: "Može se razgledati do kraja siječnja." }),
+      card("Zimska priča", "2026-12-01T18:00:00+01:00", { description: "Radovi se mogu razgledati do kraja mjeseca." }),
+      card("Zima u gradu", "2026-12-01T18:00:00+01:00", { description: "Program traje cijeli mjesec." }),
+      card("Škola klizanja", "2026-12-01T18:00:00+01:00"),
+    ];
+    expect(gone(begun)).toEqual([]);
+    expect(gone(begun, new Date("2027-03-10T08:00:00Z"))).toHaveLength(7);
+    expect(gone([card("Koncert klape", "2026-12-20T20:00:00+01:00", { description: "Klapa pjeva od 1998. godine, a ulaznice su od 1. prosinca u prodaji." })])).toEqual(["Koncert klape"]);
+  });
+  it("stays where a person put it back, whoever had set it aside", () => {
+    const cards = [card("Koncert", "2026-12-20T20:00:00+01:00")], plan = expired([row(1, cards)], morning);
+    const aside = carryOut(cards, plan, false, "2026-12-28T05:30:00Z", undefined, "PARSED", "backlog").cards;
+    const back = carryOut(aside, plan, true, "").cards;
+    expect(back).toMatchObject([{ title: "Koncert", _status: "pending" }]);
+    expect(expired([row(1, back)], morning)).toEqual([]);
+  });
+  it("is never a card somebody decided or put back", () => {
+    const over = "2026-12-20T20:00:00+01:00", setAside = { by: "expiry", reason: "over", note: "", at: "2026-12-21T06:00:00Z" };
+    expect(gone([card("Unesen", over, { _status: "created" }), card("Odbijen", over, { _status: "ignored" }), card("Vraćen", over, { _setAside: setAside })])).toEqual([]);
+  });
+  it("comes back by its own plan, and stays", () => {
+    const cards = [card("Koncert", "2026-12-20T20:00:00+01:00")];
+    const let_go = carryOut(cards, expired([row(1, cards)], morning), false, "2026-12-28T05:30:00Z", undefined, "PARSED", "expiry").cards;
+    expect(let_go).toMatchObject([{ _status: "ignored", _setAside: { by: "expiry", reason: "over", note: "Završilo 2026-12-20." } }]);
+    expect(expiredSince([row(1, let_go)], new Date("2026-12-28T06:00:00Z"))).toEqual([]);
+    const back = carryOut(let_go, expiredSince([row(1, let_go)], new Date("2026-12-28T05:00:00Z")), true, "").cards;
+    expect(back).toMatchObject([{ title: "Koncert", _status: "pending" }]);
+    expect(expired([row(1, back)], morning)).toEqual([]);
   });
 });

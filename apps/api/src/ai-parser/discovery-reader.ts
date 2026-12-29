@@ -19,7 +19,14 @@ export const DISCOVERY_MODELS = ["claude-haiku-4-5", "claude-haiku-5-5"] as cons
 /** Discovery's own setting; the editors' model is not touched by it. An unknown name is ignored: no typing error may buy a dearer model. */
 export const discoveryModel = (): (typeof DISCOVERY_MODELS)[number] => DISCOVERY_MODELS.find((name) => name === process.env.DISCOVERY_AI_MODEL) ?? DISCOVERY_MODELS[0];
 
-export type Fragment = { title?: string; text: string; published?: string };
+/** `another`: what the text dates is not what its title names, so the event goes by the name the text gives it. Not part of the question. */
+export type Fragment = {
+  title?: string; text: string; published?: string; another?: boolean;
+  /** The title stands for what a house has on: each event goes by its own name. Not part of the question either. */
+  several?: boolean;
+  /** The passage the text was taken from, where evenings that have been were left out of it: its answer is kept under this, so that it holds tomorrow too. Never sent. */
+  passage?: string;
+};
 export type FragmentEvent = { title: string; date: string; time: string; until: string; place: string; price: string; free: string };
 /** Per fragment: the events in it, none, or null when the reply did not get that far. */
 export type FragmentReading = FragmentEvent[] | null;
