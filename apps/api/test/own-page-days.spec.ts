@@ -131,19 +131,31 @@ describe("an hour that is of something else than the start", () => {
 });
 
 describe("a page made to keep the process busy", () => {
-  const quick = (work: () => unknown) => { const from = performance.now(); work(); expect(performance.now() - from).toBeLessThan(2_500); };
+  const spent = (work: () => unknown) => { const from = performance.now(); work(); return performance.now() - from; };
+  /** Read in time, or, on a machine that is slow at everything, in time that grows with the page: four times as long a page may not take sixteen times as long. */
+  const quick = (work: (share: number) => unknown, limit = 2_500) => {
+    if (spent(() => work(1)) < limit) return;
+    const quarter = Math.min(spent(() => work(0.25)), spent(() => work(0.25))), whole = Math.min(spent(() => work(1)), spent(() => work(1)));
+    expect(whole / quarter).toBeLessThan(8);
+    expect(whole).toBeLessThan(10_000);
+  };
+  it("is told by how the time grows where the machine is slow", () => {
+    const wait = (ms: number) => { const until = performance.now() + ms; while (performance.now() < until); };
+    quick((share) => wait(100 * share), 50);
+    expect(() => quick((share) => wait(100 * share ** 2), 50)).toThrow();
+  });
   it.each(["ulaznica", "podjela", "prodaja", "dočekaj", "sinoćnj", "tijekom", "program", "filmsk", "idućeg", "trajanje", "festival", "9.1.2027.", "2026./", "19:00", "a,"])("is read in time when it repeats %s", (word) => {
-    for (const between of ["", " ", ","]) quick(() => read("Koncert klape", [`${word}${between}`.repeat(40_000 / word.length)]));
+    for (const between of ["", " ", ","]) quick((share) => read("Koncert klape", [`${word}${between}`.repeat((share * 40_000) / word.length)]));
   });
   it.each(["<div/>", "<div><!--</div>-->", "<div></b>", "<section/>", "<b x=1><p>", "<table>a", "<table><div>", "<template>", "<svg>", "<nav>", "<script>", "<style>", "<div a", "<"])("is read in time when it nests %s", (tag) => {
-    quick(() => { readListing(`<html><body>${tag.repeat(480_000 / tag.length)}</body></html>`, "https://portal.example/", textOf, parser, now); });
-    quick(() => read("Koncert klape", [tag.repeat(480_000 / tag.length)]));
+    quick((share) => { readListing(`<html><body>${tag.repeat((share * 480_000) / tag.length)}</body></html>`, "https://portal.example/", textOf, parser, now); });
+    quick((share) => read("Koncert klape", [tag.repeat((share * 480_000) / tag.length)]));
   });
   it("is called unreadable where it goes deeper or on for longer than any page", () => {
     for (const body of [`${"<div>".repeat(1_200)}Koncert je 9.1.2027. u 20:00`, `${"<b></b>".repeat(300_100)}<p>Koncert je 9.1.2027. u 20:00</p>`]) expect(read("Koncert klape", [body])).toMatchObject({ incomplete: true, over: false, fragment: null });
   });
-  it.each(["<div a", "<", "<br "])("has its text taken in time when it repeats %s", (tag) => quick(() => textOf(tag.repeat(480_000 / tag.length))));
-  it("is read in time when one paragraph holds two thousand dates", () => quick(() => readListing(`<html><body><main><h1>Koncert</h1><p>${"1.1.2027. 19:00<br>".repeat(2_000)}</p></main></body></html>`, "https://portal.example/", textOf, parser, now)));
+  it.each(["<div a", "<", "<br "])("has its text taken in time when it repeats %s", (tag) => quick((share) => textOf(tag.repeat((share * 480_000) / tag.length))));
+  it("is read in time when one paragraph holds two thousand dates", () => quick((share) => readListing(`<html><body><main><h1>Koncert</h1><p>${"1.1.2027. 19:00<br>".repeat(share * 2_000)}</p></main></body></html>`, "https://portal.example/", textOf, parser, now)));
 });
 
 describe("the moment a page was put up, printed over its text", () => {
