@@ -139,6 +139,9 @@ describe("a page made to keep the process busy", () => {
     quick(() => { readListing(`<html><body>${tag.repeat(480_000 / tag.length)}</body></html>`, "https://portal.example/", textOf, parser, now); });
     quick(() => read("Koncert klape", [tag.repeat(480_000 / tag.length)]));
   });
+  it("is called unreadable where it goes deeper or on for longer than any page", () => {
+    for (const body of [`${"<div>".repeat(1_200)}Koncert je 9.1.2027. u 20:00`, `${"<b></b>".repeat(300_100)}<p>Koncert je 9.1.2027. u 20:00</p>`]) expect(read("Koncert klape", [body])).toMatchObject({ incomplete: true, over: false, fragment: null });
+  });
   it.each(["<div a", "<", "<br "])("has its text taken in time when it repeats %s", (tag) => quick(() => textOf(tag.repeat(480_000 / tag.length))));
   it("is read in time when one paragraph holds two thousand dates", () => quick(() => readListing(`<html><body><main><h1>Koncert</h1><p>${"1.1.2027. 19:00<br>".repeat(2_000)}</p></main></body></html>`, "https://portal.example/", textOf, parser, now)));
 });
@@ -181,5 +184,33 @@ describe("New Year's Eve, and a month, in passing", () => {
   it("reads January, written about in December, as the next one", () => {
     expect(eventDay("Tijekom siječnja održavaju se radionice", { published: "2026-12-20", now })).toMatchObject({ startsAt: "2027-01-01T00:00:00+01:00" });
     expect(eventDay("Tijekom prosinca održavaju se radionice", { published: "2026-12-20", now })).toMatchObject({ startsAt: "2026-12-01T00:00:00+01:00" });
+  });
+});
+
+describe("one day printed twice over the text", () => {
+  const story = "Klapa pjeva stare i nove pjesme u dvorani doma kulture uz goste iz cijele Hrvatske.";
+  it("with two hours is two performances", () => {
+    const { detail, warnings } = read("Hamlet", ["9.1.2027. 17:00", "9.1.2027. 20:00", story]);
+    expect(detail.occurrences?.map(({ startsAt }) => startsAt)).toEqual(["2027-01-09T17:00:00+01:00", "2027-01-09T20:00:00+01:00"]);
+    expect(warnings.join()).toContain("više termina");
+  });
+  it("as its start and its end, or as the hour the doors open, is one", () => {
+    for (const lines of [["Početak:", "9.1.2027. 19:00", "Završetak:", "9.1.2027. 22:00"], ["Od: 9.1.2027. 19:00", "Do: 9.1.2027. 22:00"], ["9.1.2027. 19:00", "Otvaranje vrata", "9.1.2027. 18:30"]]) {
+      const { detail } = read("Koncert klape", [...lines, story]);
+      expect([detail.startsAt, detail.occurrences]).toEqual(["2027-01-09T19:00:00+01:00", undefined]);
+    }
+  });
+  it("once with its end keeps the end", () => {
+    expect(read("Koncert klape", ["9.1.2027. 19:30 - 21:00", "9.1.2027. 19:30", story]).detail).toMatchObject({ startsAt: "2027-01-09T19:30:00+01:00", endsAt: "2027-01-09T21:00:00+01:00" });
+  });
+  it("with one hour is one", () => {
+    for (const lines of [["9.1.2027. 17:00", "9.1.2027. 17:00", story], ["9.1.2027.", "9.1.2027. 17:00", story]]) { const { detail } = read("Hamlet", lines); expect([detail.startsAt, detail.occurrences]).toEqual(["2027-01-09T17:00:00+01:00", undefined]); }
+  });
+});
+
+describe("an hour that the clock skips", () => {
+  it.each([["alone", ["28.3.2027. 02:30"]], ["among others", ["27.3.2027. 02:30", "28.3.2027. 02:30"]], ["as the end of a run", ["27.3.2027. 20:00 - 28.3.2027. 02:30"]], ["as the start of a run", ["28.3.2027. 02:30 - 29.3.2027. 20:00"]]])("stops nothing, %s", (_name, lines) => {
+    const { detail } = read("Noćni koncert klape", [...lines, "Klapa pjeva stare i nove pjesme u dvorani doma kulture uz goste iz cijele Hrvatske."]);
+    for (const start of [detail.startsAt, ...(detail.occurrences ?? []).map(({ startsAt }) => startsAt)]) expect(start === undefined || Number.isFinite(Date.parse(start))).toBe(true);
   });
 });

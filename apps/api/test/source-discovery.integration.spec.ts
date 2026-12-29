@@ -582,20 +582,22 @@ integration("discovering events from public sources, in PostgreSQL", () => {
     const key = `${TOWN}|dvaput`, at = day(5);
     const cardOf = (n: number, over: object = {}) => ({ title: "QA sijelo", startsAt: at, _status: "pending", _discoveryKey: `${key}|${n}`, sourceUrl: `https://qa.example/${n}`, ...over });
     const add = (card: object) => prisma.eventSource.create({ data: { type: "SCRAPE_DISCOVERY", status: "NEEDS_REVIEW", sourceUrl: "https://qa.example/", parsedJson: { candidates: [card] } } });
-    const [own, twin] = [await add(cardOf(1, { _alsoAt: ["https://qa.example/staro"] })), await add(cardOf(2))];
+    // The repeated card had itself taken over another: what it answers for goes along.
+    const alsoAt = { _alsoAt: ["https://qa.example/staro", "https://qa.example/3"] };
+    const [own, twin] = [await add(cardOf(1, { _alsoAt: ["https://qa.example/staro"] })), await add(cardOf(2, alsoAt))];
     await prisma.discoveredEvent.create({ data: { identityKey: `${key}|2`, sourceScope: "qa.example", contentHash: "x", title: "QA sijelo", titleKey: "qa sijelo", lastEventSourceId: twin.id } });
     const cardIn = async (id: number) => ((await prisma.eventSource.findUniqueOrThrow({ where: { id } })).parsedJson as { candidates: Record<string, unknown>[] }).candidates[0];
     const heldBy = async () => (await prisma.discoveredEvent.findUniqueOrThrow({ where: { identityKey: `${key}|2` } })).lastEventSourceId;
     const plan = { madeAt: new Date().toISOString(), items: [{ source: twin.id, index: 0, title: "QA sijelo", startsAt: at, reason: "repeated" as const, note: "provjera", into: { source: own.id, index: 0, title: "QA sijelo", startsAt: at } }] };
     try {
       expect(await applyPlan(prisma, plan)).toMatchObject({ cards: 1 });
-      expect(await cardIn(own.id)).toMatchObject({ _alsoKeys: [`${key}|2`], _alsoAt: ["https://qa.example/staro", "https://qa.example/2"] });
+      expect(await cardIn(own.id)).toMatchObject({ _alsoKeys: [`${key}|2`], _alsoAt: ["https://qa.example/staro", "https://qa.example/2", "https://qa.example/3"] });
       expect(await heldBy()).toBe(own.id);
       expect(await applyPlan(prisma, plan, true)).toMatchObject({ cards: 1 });
-      expect([await cardIn(own.id), await cardIn(twin.id), await heldBy()]).toEqual([cardOf(1, { _alsoAt: ["https://qa.example/staro"] }), cardOf(2), twin.id]);
+      expect([await cardIn(own.id), await cardIn(twin.id), await heldBy()]).toEqual([cardOf(1, { _alsoAt: ["https://qa.example/staro"] }), cardOf(2, alsoAt), twin.id]);
       await prisma.eventSource.update({ where: { id: own.id }, data: { parsedJson: { candidates: [cardOf(1, { _status: "ignored" })] } } });
       expect(await applyPlan(prisma, plan)).toEqual({ packages: 0, cards: 0, leftAlone: 1 });
-      expect(await cardIn(twin.id)).toEqual(cardOf(2));
+      expect(await cardIn(twin.id)).toEqual(cardOf(2, alsoAt));
     } finally {
       await prisma.discoveredEvent.deleteMany({ where: { identityKey: `${key}|2` } });
       await prisma.eventSource.deleteMany({ where: { id: { in: [own.id, twin.id] } } });
@@ -759,6 +761,17 @@ integration("discovering events from public sources, in PostgreSQL", () => {
       expect(first.warnings.join()).not.toMatch(/ne objavljuje datum/);
       expect(second.startsAt).toContain(day(6).slice(0, 10));
       expect((await check(id)).result.counts).toMatchObject({ new: 0, known: 2 });
+    });
+    it("gives a card known under two names one day, and the other day a card of its own", async () => {
+      const { id } = await watch(ONE), title = "Radionica za najmlađe", town = { location: { address: { addressLocality: TOWN } } };
+      const source = await waiting(id, { title }), alias = `${new URL(ONE).host}|old|drugi ključ`;
+      const row = await prisma.eventSource.findUniqueOrThrow({ where: { id: source } }), held = row.parsedJson as { candidates: object[] };
+      await prisma.eventSource.update({ where: { id: source }, data: { parsedJson: { ...held, candidates: held.candidates.map((card) => ({ ...card, _alsoKeys: [alias] })) } as never } });
+      const { id: _id, createdAt: _at, updatedAt: _on, ...known } = await prisma.discoveredEvent.findFirstOrThrow({ where: { lastEventSourceId: source } });
+      await prisma.discoveredEvent.create({ data: { ...known, identityKey: alias } as never });
+      pages.set(ONE, jsonLd(event(title, day(5), town), event(title, day(6), { ...town, url: own("drugi") })));
+      expect((await check(id)).result.counts).toMatchObject({ new: 1, duplicates: 1 });
+      expect((await cards()).map((card) => card.startsAt.slice(0, 10)).sort()).toEqual([day(5).slice(0, 10), day(6).slice(0, 10)]);
     });
     it("keeps apart two halls, two hours and an entry that is still listed", async () => {
       const { id } = await watch(ONE);

@@ -222,6 +222,12 @@ describe("a text is paid for once", () => {
       const read = dozen(), page = paid(read, 1), agenda = { text: [`${days[0]}.`, ...Array.from({ length: 18 }, (_, n) => `${n + 1}:00 Koncert ${n}`)].join("\n") };
       expect((await page.reading().texts([agenda], { telemetry }))[0].events).toBeNull();
     });
+    it("keeps one film at one hour in two halls, and not one told with its hall and without", async () => {
+      const film = (place: string) => ({ ...event(1), title: "Jumanji", place });
+      const read = jest.fn(async (fragments: { text: string }[]) => ({ partial: fragments.map(() => false), readings: fragments.map((_text, n) => (n ? [film("Dvorana 2"), film(""), film("Kino Urania, Dvorana 1")] : [film("Dvorana 1"), film("Dvorana 10")])), ai: { traceId: "t", model: "m" } }));
+      const [reading] = await paid(read as never).reading().texts([programme], { telemetry });
+      expect(reading.events!.map(({ place }) => place)).toEqual(["Dvorana 1", "Dvorana 10", "Dvorana 2"]);
+    });
   });
   it("reads one picture once, whatever is written beside it", async () => {
     const read = answered(), page = paid(read), bytes = Buffer.from([0xff, 0xd8, 1]);

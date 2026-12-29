@@ -10,6 +10,13 @@ export const NO_DATE = "Izvor ne objavljuje datum. Provjerite kod organizatora."
 type Entry = Pick<ParsedEventCandidate, "title" | "startsAt" | "endsAt" | "isAllDay" | "occurrences" | "venueName" | "city" | "sourceUrl">;
 
 const words = (value?: string) => normalizeDuplicateText(value);
+/** Both are named, and neither name is the other said at more length: "Dom kulture Osijek" is that house, "Dvorana 10" is not hall 1. */
+export function namesAnotherPlace(own?: string | null, theirs?: string | null): boolean {
+  const [x, y] = [words(own ?? ""), words(theirs ?? "")];
+  // A name that ends in a number or a letter has to end there in the longer one too; another word may be inflected.
+  const within = (short: string, long: string) => ` ${long} `.includes(` ${short}${/(?:^| )(?:\S{1,2}|\S*\d)$/.test(short) ? " " : ""}`);
+  return Boolean(x && y) && !within(x, y) && !within(y, x);
+}
 const day = (value: string) => zagrebDateKey(new Date(value));
 /** The day is known and the hour is not, and it does not last. */
 const lacksHour = (entry: Entry) => Boolean(entry.startsAt) && Boolean(entry.isAllDay) && !entry.occurrences?.length && (!entry.endsAt || day(entry.endsAt) === day(entry.startsAt));
@@ -37,11 +44,10 @@ export function sameSourceEntry(held: Entry, stated: Entry, listingUrl: string):
   const path = (address: string) => address.replace(/^https?:\/\/(?:www\.)?/, "");
   if ((!held.startsAt || !stated.startsAt) && page(held) && page(stated) && path(page(held)) !== path(page(stated))) return false;
 
-  const other = (own?: string, theirs?: string) => { const [x, y] = [words(own), words(theirs)]; return Boolean(x && y && !x.includes(y) && !y.includes(x)); };
-  if (other(held.city, stated.city)) return false;
+  if (namesAnotherPlace(held.city, stated.city)) return false;
   // Many calendars gave the town where the hall belongs: that names no hall.
   const hall = (entry: Entry) => (words(entry.venueName) === words(held.city || stated.city) ? "" : entry.venueName);
-  if (other(hall(held), hall(stated))) return false;
+  if (namesAnotherPlace(hall(held), hall(stated))) return false;
   if (!stated.startsAt) return !held.startsAt || Date.parse(held.startsAt) > Date.now();
   return tellsWhen(held, stated) || (sameTerms(held, stated) && sameTerms(stated, held));
 }

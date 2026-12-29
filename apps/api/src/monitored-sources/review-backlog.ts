@@ -201,7 +201,7 @@ async function handOver(db: Prisma.TransactionClient, item: PlanItem, repeated: 
   const taken = await rewrite(db, item.into!, (card) => {
     if (!isWaiting(card) || (item.into!.said && item.into!.said !== ownWords(card))) return null;
     done.keys = theirs.filter((key) => !discoveryKeysOf(card).includes(key));
-    done.at = [repeated.sourceUrl].filter((url): url is string => Boolean(url) && url !== card.sourceUrl && !card._alsoAt?.includes(url!));
+    done.at = [...new Set([repeated.sourceUrl, ...(repeated._alsoAt ?? [])])].filter((url): url is string => Boolean(url) && url !== card.sourceUrl && !card._alsoAt?.includes(url!));
     return { ...card, ...(done.keys.length ? { _alsoKeys: [...(card._alsoKeys ?? []), ...done.keys] } : {}), ...(done.at.length ? { _alsoAt: [...(card._alsoAt ?? []), ...done.at] } : {}) };
   });
   if (!taken) return null;
@@ -245,7 +245,7 @@ export async function applyPlan(prisma: Pick<PrismaClient, "$transaction">, plan
           const keys = data ? discoveryKeysOf(card).filter((key) => !isUndatedKey(key) || item.reason !== "published") : [];
           // Only what is undecided is decided.
           if (keys.length) own.decided = (await db.discoveredEvent.findMany({ where: { identityKey: { in: keys }, importedEventId: null, ignoredAt: null }, select: { identityKey: true } })).map((row) => row.identityKey);
-          if (data && own.decided?.length) await db.discoveredEvent.updateMany({ where: { identityKey: { in: own.decided } }, data });
+          if (data && own.decided?.length) await db.discoveredEvent.updateMany({ where: { identityKey: { in: own.decided }, importedEventId: null, ignoredAt: null }, data });
           written.set(item, own);
         }
         ready.push(item);

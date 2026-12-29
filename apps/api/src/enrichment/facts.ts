@@ -24,6 +24,8 @@ const NOT_ONE_PRICE = /(?:\d\s*(?:€|eur)?\s*[-–—/]|(?:^|\s)(?:(?<!\bcijeni
 const PER_HEAD = /^\s*(po\s+(?:osobi|djetetu|sudioniku|polazniku)(?:\s+(?:za\s+jedan\s+dan|na\s+dan|dnevno))?)(?!\p{L})/iu;
 /** What one may hire, park or taste beside the event. */
 const BESIDE_ENTRY = /najam|najm|unajm|iznajm|posu[dđ]|parki|degustacij/i;
+/** A meal or a bed named right before the sum is what the sum is for. "Večer" is an evening. */
+const BOARD_BEFORE = /(?<!\p{L})(?:ve[cč]er[aeu]|ru[cč]ak|doru[cč]ak|no[cć]enje|smje[sš]taj)(?!\p{L})[^.;\n]{0,30}$/iu;
 const NOT_ENTRY = /nagrad|\bfond|popust|kaucij|vrijednost|kotizacij|bon\b/i;
 const OTHER_MONEY = /vrijednost|uključ|nagrad|\bfond|popust|kaucij|član|djec|umirov|student|učeni|grup|ekip|pretprodaj/i;
 const FREE = /(?:ulaz|sudjelovanje|prisustvovanje)\s+(?:je\s+|su\s+)?(?:slobod(?:an|no)|besplat(?:an|no))|(?:slobodan|besplatan)\s+ulaz|bez\s+naplate(?:\s+ulaza)?/i;
@@ -57,7 +59,7 @@ export function factsIn(source: string | null | undefined): Facts {
   const free = FREE.exec(text);
   const perHead = money.map((match) => PER_HEAD.exec(text.slice(match.index! + match[0].length, match.index! + match[0].length + 60))?.[1].toLowerCase().replace(/\s+/g, " "));
   const units = new Set(perHead.filter(Boolean)), headed = perHead.findIndex(Boolean);
-  if (only(amounts) && units.size === 1 && !free && !amounts.some((amount) => NOT_ENTRY.test(amount.evidence) || BESIDE_ENTRY.test(amount.evidence)) && !money.some((match) => NOT_ONE_PRICE.test(before(match.index!)))) {
+  if (only(amounts) && units.size === 1 && !free && !amounts.some((amount) => NOT_ENTRY.test(amount.evidence) || BESIDE_ENTRY.test(amount.evidence)) && !money.some((match) => NOT_ONE_PRICE.test(before(match.index!)) || BOARD_BEFORE.test(before(match.index!)))) {
     facts.priceText = { value: `${amounts[headed].value} ${perHead[headed]}`, evidence: amounts[headed].evidence };
     facts.isFree = { value: false, evidence: amounts[headed].evidence };
   } else if (price && !free && !amounts.some((amount) => OTHER_MONEY.test(amount.evidence)) && !money.some((match) => NOT_ONE_PRICE.test(before(match.index!)))) {

@@ -35,6 +35,9 @@ describe("facts a text states in so many words", () => {
     expect(factsIn("Cijena: 10 EUR po djetetu za jedan dan").priceText?.value).toBe("10 € po djetetu za jedan dan");
     expect(factsIn("Večera stoji 80 € po osobi, a stol 200 €.").priceText).toBeUndefined();
     expect(factsIn("Nagrada iznosi 50 € po osobi.").priceText).toBeUndefined();
+    // What one eats or sleeps for beside the event is no ticket; "večer" is an evening.
+    for (const line of ["Večera 40 € po osobi", "Uz najavu je moguć ručak, 15 € po osobi.", "Noćenje s doručkom 35 € po osobi"]) expect(factsIn(line).priceText).toBeUndefined();
+    expect(factsIn("Gala večer, 50 € po osobi").priceText?.value).toBe("50 € po osobi");
   });
   it("does not take a house number for a venue", () => {
     expect(factsIn("Film je u Društvenom domu (adresa: Klakar 26a).")).toMatchObject({ address: { value: "Klakar 26a" } });

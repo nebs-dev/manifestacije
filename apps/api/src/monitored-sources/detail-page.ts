@@ -56,11 +56,18 @@ export type EventDay = {
 } | "over";
 
 const nextDay = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-const termsOf = (terms: { day: string; time: string; endTime?: string }[], yearAssumed: boolean, today: string): EventDay => {
+const termsOf = (terms: { day: string; time: string; endTime?: string }[], yearAssumed: boolean, today: string): EventDay | null => {
   const ahead = [...new Map(terms.filter((term) => term.day >= today).map((term) => [`${term.day} ${term.time}`, term])).values()].sort((a, b) => `${a.day} ${a.time}`.localeCompare(`${b.day} ${b.time}`));
   if (!ahead.length) return "over";
-  const occurrences = ahead.map(({ day, time, endTime }) => ({ startsAt: parseZagrebWallTime(day, time), endsAt: endTime ? parseZagrebWallTime(endTime < time ? nextDay(day) : day, endTime) : null, isAllDay: false }));
+  // The night the clocks go forward has no half past two: a term given at it is not known.
+  const occurrences = ahead.map(({ day, time, endTime }) => ({ startsAt: parseZagrebWallTime(day, time), endsAt: (endTime && parseZagrebWallTime(endTime < time ? nextDay(day) : day, endTime)) || null, isAllDay: false })).filter((term) => term.startsAt);
+  if (!occurrences.length) return null;
   return { startsAt: occurrences[0].startsAt, endsAt: occurrences.length > 1 ? "" : occurrences[0].endsAt ?? "", isAllDay: false, hourMissing: false, yearAssumed, ...(occurrences.length > 1 ? { occurrences } : {}) };
+};
+/** From one day to another, at the hours stated. */
+const runOf = (from: { day: string; time?: string }, until: { day: string; time?: string }, yearAssumed: boolean): EventDay | null => {
+  const startsAt = parseZagrebWallTime(from.day, from.time ?? "00:00"), endsAt = parseZagrebWallTime(until.day, until.time ?? "23:59") || parseZagrebWallTime(until.day, "23:59");
+  return startsAt ? { startsAt, endsAt, isAllDay: !from.time, hourMissing: false, yearAssumed } : null;
 };
 
 /** The lines that are nothing but a date, each with the hour beside it or on the next line: how calendars print a term. */
@@ -114,6 +121,10 @@ function mayBeStamp(term: { at: number; last: number; day: string; time?: string
   return sourceDates(rest.join("\n"), reference).some((day) => day > today) || (hours.length > 0 && rest.some((line) => RELATIVE.test(line) && !sourceDates(line, reference).length));
 }
 
+/** A date printed as the end of the term above it, or as the hour the doors open, is no other performance. */
+const NO_START = /(?<!\p{L})(?:do|kraj\p{L}*|zavr[sš]et\p{L}*|vrata|otvaranj\p{L}*|ulaz|prijav\p{L}*)(?!\p{L})/iu;
+const isNoStart = ({ at }: { at: number }, lines: string[]) => [/^\P{N}*/u.exec(lines[at])![0], (lines[at - 1] ?? "").length <= 25 ? lines[at - 1] ?? "" : ""].some((said) => NO_START.test(said));
+
 const STATED_RUN = /\d\.?\s*(?:\p{L}{3,10}\s*)?(?:20\d\d\.?\s*)?(?:[-–—]|\bdo\b)\s*\d/iu;
 const TOP_LINES = 14;
 /**
@@ -135,13 +146,13 @@ function termAtTop(text: string, reference: Date, now: Date, published?: string)
     if (top.some((term) => mayBeStamp(term, lines, reference, today))) return "unclear";
     const term = runs.find((some) => some.time) ?? runs[0] ?? top.find((some) => some.time) ?? top[0];
     if ((term.until ?? term.day) < today) return "over";
-    if (term.until) {
-      return { startsAt: parseZagrebWallTime(term.day, term.time ?? "00:00"), endsAt: parseZagrebWallTime(term.until, term.endTime ?? "23:59"), isAllDay: !term.time, hourMissing: false, yearAssumed };
-    }
+    if (term.until) return runOf(term, { day: term.until, time: term.endTime }, yearAssumed);
     // "Od 15. do 16. siječnja" in the text, and the calendar printed the first day alone.
     const lasts = lines.filter((line) => STATED_RUN.test(line) && !OTHER_DATE.test(line)).map((line) => sourceDates(line, reference)).find((days) => days.length > 1 && days[0] === term.day && days.every((day, index) => !index || day === nextDay(days[index - 1])));
-    if (lasts) return { startsAt: parseZagrebWallTime(term.day, term.time ?? "00:00"), endsAt: parseZagrebWallTime(lasts[lasts.length - 1], term.time ? term.endTime ?? "23:59" : "23:59"), isAllDay: !term.time, hourMissing: false, yearAssumed };
-    return term.time ? termsOf([{ day: term.day, time: term.time, endTime: term.endTime }], yearAssumed, today) : null;
+    if (lasts) return runOf(term, { day: lasts[lasts.length - 1], time: term.time ? term.endTime : undefined }, yearAssumed);
+    // The day may stand there twice, with an hour of its own each time. Where one hour is told twice, the telling with an end is kept.
+    const timed = top.filter((some) => some.time), starts = timed.some((some) => isNoStart(some, lines)) ? [term] : [...timed].sort((a, b) => Number(Boolean(a.endTime)) - Number(Boolean(b.endTime)));
+    return term.time ? termsOf(starts.map(({ day, time, endTime }) => ({ day, time: time!, endTime })), yearAssumed, today) : null;
   }
   // Every screening or performance on a line of its own, and nothing told between them.
   const all = printed.filter((term) => term.time && !term.until);

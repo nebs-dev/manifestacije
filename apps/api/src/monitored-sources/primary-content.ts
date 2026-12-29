@@ -86,7 +86,7 @@ const LEAST_TEXT = 40;
 
 /** What the page's own markup says about its subject. */
 function statements(html: string, document: Node) {
-  const names: string[] = [], summaries: string[] = [], bodies: string[] = [], addresses: string[] = [], posted: string[] = [];
+  const names: string[] = [], summaries: string[] = [], bodies: { text: string; headline: string }[] = [], addresses: string[] = [], posted: string[] = [];
   const visit = (node: Node, depth: number) => {
     if (isElement(node)) {
       const property = attribute(node, "property") || attribute(node, "name") || attribute(node, "itemprop");
@@ -112,12 +112,12 @@ function statements(html: string, document: Node) {
     if (/Article|BlogPosting|WebPage/.test([item["@type"]].flat().join(" "))) {
       for (const day of [item.datePublished, item.dateModified]) if (typeof day === "string") posted.push(day);
       if (typeof item.headline === "string") names.push(clean(item.headline));
-      if (typeof item.articleBody === "string") bodies.push(item.articleBody);
+      if (typeof item.articleBody === "string") bodies.push({ text: item.articleBody, headline: typeof item.headline === "string" ? clean(item.headline) : "" });
     }
     if (item["@graph"]) gather(item["@graph"], depth + 1);
   };
   visit(document, 0);
-  return { names: names.filter(Boolean), summaries: summaries.filter((text) => text.length >= 30), bodies: bodies.filter((text) => text.length >= 120), addresses: addresses.filter(Boolean), posted };
+  return { names: names.filter(Boolean), summaries: summaries.filter((text) => text.length >= 30), bodies: bodies.filter(({ text }) => text.length >= 120), addresses: addresses.filter(Boolean), posted };
 }
 
 class Content {
@@ -336,7 +336,7 @@ export function primaryContent(html: string, url: string, { title: expected = ""
 
   const name = title ? content.text(title) : "";
   const beyond = (node: Element) => content.prose(node) - (title && holds(node, title) ? name.length : 0);
-  const summaries = said.summaries.map(opening).filter((text) => text.length >= 30 && text !== opening(name)), written = said.bodies.map(opening);
+  const summaries = said.summaries.map(opening).filter((text) => text.length >= 30 && text !== opening(name)), written = said.bodies.map(({ text }) => opening(text));
   const states = (node: Node) => { const text = normalizeDuplicateText(content.text(node)); return [...summaries, ...written].some((some) => text.includes(some)); };
 
   let from: ContentDiagnostics["from"] = "whole-page";
@@ -388,7 +388,9 @@ export function primaryContent(html: string, url: string, { title: expected = ""
   lines = lines.filter((line, index) => !stamped(line, lines[index - 1], lines[index + 1]));
   let confirmed = states(chosen);
   // The page gives its article in its markup and the text found is not it.
-  const markup = said.bodies.sort((a, b) => b.length - a.length)[0];
+  // Of several, it is the one under the page's own name: the others are of the stories beside it.
+  const own = normalizeDuplicateText(name || expected), isOwn = (headline: string) => Boolean(own) && `${normalizeDuplicateText(headline)} `.startsWith(`${own} `);
+  const markup = (said.bodies.length > 1 ? said.bodies.find(({ headline }) => isOwn(headline)) : said.bodies[0])?.text;
   if (markup && !normalizeDuplicateText(lines.join(" ")).includes(opening(markup))) {
     lines = markup.replace(/<br\s*\/?>|<\/p>/gi, "\n").replace(/<[^<>]+>/g, " ").split("\n").map(clean).filter(Boolean);
     from = "article-body"; confirmed = true;

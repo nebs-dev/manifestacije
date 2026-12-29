@@ -451,6 +451,9 @@ export class AiEventParserService {
     const raw = stated.replace(/^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/, (_all, year: string, month: string, day: string) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`)
       .replace(/([T ])(\d):(?=\d{2})/, "$10$2:").replace(/([+-])(\d):(\d{2})$/, "$10$2:$3");
     if (raw !== stated && Number.isNaN(Date.parse(raw.replace(" ", "T")))) return "";
+    // "2027-02-30": Date would make it the second of March.
+    const day = /^\d{4}-\d{2}-\d{2}/.exec(raw)?.[0], real = day ? new Date(`${day}T00:00:00Z`) : null;
+    if (real && (Number.isNaN(real.getTime()) || real.toISOString().slice(0, 10) !== day)) return "";
     if (/([+-]\d{2}:\d{2}|Z)$/.test(raw)) return raw.includes("T") ? raw : raw.replace(" ", "T");
     const [datePart, timePart] = raw.split(/[T ]/);
     if (!datePart) return "";
@@ -1381,7 +1384,8 @@ Iz listinga izvuci SVE događaje koje možeš identificirati (do 50). Ne preska�
       .replace(/<\/div>/gi, "\n")
       .replace(/<\/li>/gi, "\n")
       .replace(/<\/h[1-6]>/gi, "\n"))
-      // Named entities
+      // Named entities. The ampersand comes first on purpose: feeds encode a title
+      // twice ("&amp;#8211;"), and what comes out is text, never markup again.
       .replace(/&amp;/g, "&")
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")

@@ -28,7 +28,7 @@ import { zagrebDateKey } from "../common/zagreb-time";
 import { earlierEdition } from "./old-announcements";
 import { normalizeUrl } from "./url-normalize";
 import { decideDiscovery, discoveryScope, discoveryKeysOf, discoveryTitleKey, isUndatedKey, readAnotherWay, stampCandidates, stampDated, READING } from "./discovery-identity";
-import { datedFrom, NO_DATE, sameSourceEntry } from "./same-source-entry";
+import { datedFrom, namesAnotherPlace, NO_DATE, sameSourceEntry } from "./same-source-entry";
 import { differencesFrom, isCancelled, isPostponed, sameTerms, type Held } from "./source-differences";
 import { contentFingerprint } from "./content-fingerprint";
 
@@ -146,13 +146,20 @@ function filledFrom(waiting: Candidate & { _alsoAt?: string[] }, candidate: Cand
   return { ...held, ...added, isFree, warnings, _alsoKeys, _alsoAt: [...new Set([...(held._alsoAt ?? []), candidate.sourceUrl].filter((url) => url && url !== held.sourceUrl))].slice(0, 10) };
 }
 
-/** What a house's programme names beside the entries of the list, without those already there: the same identity, and no other hall. The one that knows more terms tells them. */
-function withMore(shown: Candidate[], more: Candidate[]): Candidate[] {
+/** The terms of two entries of one event, each once; a day told with its hours is not told as a whole day too. */
+function termsOfBoth<T extends { startsAt: string; isAllDay?: boolean }>(one: T[], other: T[]): T[] {
+  const terms = [...new Map([...one, ...other].map((term) => [Date.parse(term.startsAt), term])).values()].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+  const timed = new Set(terms.filter((term) => !term.isAllDay).map((term) => zagrebDateKey(new Date(term.startsAt))));
+  return terms.filter((term) => !term.isAllDay || !timed.has(zagrebDateKey(new Date(term.startsAt))));
+}
+
+/** What a house's programme names beside the entries of the list, without those already there: the same identity, and no other hall. What either knows of its terms is told. */
+export function withMore(shown: Candidate[], more: Candidate[]): Candidate[] {
   const all = [...shown];
   for (const candidate of more) {
     const at = all.findIndex((held) => candidate._discoveryKey && held._discoveryKey === candidate._discoveryKey && !(held.venueName?.trim() && candidate.venueName?.trim() && !samePlaceStated(held, candidate)));
     if (at < 0) all.push(candidate);
-    else if ((candidate.occurrences?.length ?? 0) > (all[at].occurrences?.length ?? 0)) all[at] = { ...all[at], occurrences: candidate.occurrences };
+    else if (candidate.occurrences?.length) all[at] = { ...all[at], occurrences: termsOfBoth(candidate.occurrences, all[at].occurrences ?? []) };
   }
   return all;
 }
@@ -784,17 +791,16 @@ export class MonitoredSourcesService {
 
   /** What running text repeats of its own page: the same event, or the same entry in a place that is not another one. */
   private isRepeated(a: ParsedEventCandidate, b: ParsedEventCandidate): boolean {
-    const elsewhere = (one?: string, other?: string) => { const [x, y] = [normalizeDuplicateText(one), normalizeDuplicateText(other)]; return Boolean(x && y && !x.includes(y) && !y.includes(x)); };
     // "27. i 28. prosinca" says more than the one day listed.
     const more = (a.occurrences?.length ?? 1) > (b.occurrences?.length ?? 1) && !sameTerms(a, b);
-    return this.sameEvent(a, b) || (!more && this.sameEntry(a, b) && !elsewhere(a.venueName, b.venueName) && !elsewhere(a.city, b.city));
+    return this.sameEvent(a, b) || (!more && this.sameEntry(a, b) && !namesAnotherPlace(a.venueName, b.venueName) && !namesAnotherPlace(a.city, b.city));
   }
 
   /** A sentence about an event the page lists day by day: "28. i 29. prosinca", with both days listed. */
   private tellsEvenings(candidate: Candidate, listed: Candidate[]): boolean {
     if (!candidate.startsAt) return false;
     const day = (value: string) => zagrebDateKey(new Date(value));
-    const like = listed.filter((held) => held._screening && held.category !== "film" && probableDuplicate({ ...candidate, cityName: candidate.city, venueName: "" }, asRecord({ ...held, startsAt: candidate.startsAt, endsAt: candidate.endsAt, isAllDay: candidate.isAllDay })));
+    const like = listed.filter((held) => held._screening && held.category !== "film" && !namesAnotherPlace(candidate.venueName, held.venueName) && probableDuplicate({ ...candidate, cityName: candidate.city, venueName: "" }, asRecord({ ...held, startsAt: candidate.startsAt, endsAt: candidate.endsAt, isAllDay: candidate.isAllDay })));
     const days = new Set(like.map((held) => day(held.startsAt)));
     const told = candidate.occurrences?.length ? candidate.occurrences.map((term) => day(term.startsAt)) : [day(candidate.startsAt), ...(candidate.endsAt ? [day(candidate.endsAt)] : [])];
     return days.size > 1 && told.every((some) => days.has(some));
@@ -894,7 +900,8 @@ export class MonitoredSourcesService {
       // This site's own card, under a key the page no longer gives: the same entry, read or written another way.
       const before = candidate._screening ? undefined : twins.find((row) => { const card = waiting.get(row.identityKey); return card && row.sourceScope === ownHost && !row.ignoredAt && !completed.has(row.identityKey) && (card._status ?? "pending") === "pending" && !discoveryKeysOf(card).some((key) => present.has(key)) && sameSourceEntry(card, candidate, source.url); });
       if (before && await this.completeWaiting(before, candidate)) {
-        completed.add(before.identityKey);
+        // Every name the card is known by: it has its day now, and another day is another card.
+        for (const key of discoveryKeysOf(waiting.get(before.identityKey)!)) completed.add(key);
         seen.push({ item, eventSourceId: before.lastEventSourceId });
         counts.duplicates += 1;
         continue;

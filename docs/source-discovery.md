@@ -81,7 +81,7 @@ ahead comes back. The card then carries the name of the next event it announces
 and a warning names the others, because the title is about what has been.
 
 A page made to keep the process busy is not read to its end: the parser gives up
-at 1,000 levels or 300,000 elements, and such a page is taken as unreadable. A
+at `DEEPEST` levels or `MOST_ELEMENTS` elements (`page-markup.ts`), and such a page is taken as unreadable. A
 page whose announcement cannot be told from the rest keeps the source's
 fingerprint unsaved, so it is tried again at the next check.
 
@@ -127,6 +127,9 @@ prose, a poster, a scanned programme. The rules are in `listing-reader.ts`,
   of passages; a longer programme is read over several checks, five new parts at
   a time. What names three days in
   short lines of their own, or six in any, is a programme.
+- Known limit: the cuts take a day to stand above what is on. A long programme that
+  prints a film first and its evenings under it (kazaliste-vinkovci.hr, once a month)
+  can be cut between the two, so check which film an evening belongs to.
 - Places are looked up only in our own records. The map provider is asked when an
   editor turns the card into an event.
 

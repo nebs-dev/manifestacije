@@ -143,3 +143,14 @@ describe("a page made to be slow", () => {
     expect(Date.now() - from).toBeLessThan(5_000);
   });
 });
+
+describe("a page whose markup carries more than one article", () => {
+  const own = "Klapa Dunav nastupa 9. siječnja 2027. u 20 sati u Domu kulture, a ulaz je slobodan za sve posjetitelje koji dođu na vrijeme i zauzmu svoje mjesto.";
+  const other = `Vatrogasci su ugasili požar u skladištu na rubu grada. ${"Šteta se još procjenjuje, a uzrok istražuje policija. ".repeat(12)}`;
+  const ld = (...articles: [string, string][]) => `<script type="application/ld+json">${JSON.stringify({ "@graph": articles.map(([headline, articleBody]) => ({ "@type": "NewsArticle", headline, articleBody })) })}</script>`;
+  const text = (body: string, ...articles: [string, string][]) => primaryContent(`<html><head><title>Koncert klape Dunav</title>${ld(...articles)}</head><body><main><h1>Koncert klape Dunav</h1>${body}</main></body></html>`, "https://portal.example/najave/koncert").text;
+  it("keeps its own text beside a longer story", () => { const read = text(`<p>${own}</p>`, ["Koncert klape Dunav", own], ["Požar u skladištu", other]); expect(read).toContain("9. siječnja 2027."); expect(read).not.toContain("Vatrogasci"); });
+  it("takes the one under its own name where the page shows none", () => { const read = text("<p>Učitavanje…</p>", ["Požar u skladištu", other], ["Koncert klape Dunav", own]); expect(read).toContain("9. siječnja 2027."); expect(read).not.toContain("Vatrogasci"); });
+  it("takes its own when the markup gives it twice, with the portal's name", () => expect(text("<p>Učitavanje…</p>", ["Koncert klape Dunav | Portal", own], ["Koncert klape Dunav | Portal", own])).toContain("9. siječnja 2027."));
+  it("takes the only one there is", () => expect(text("<p>Učitavanje…</p>", ["Klapa Dunav u gostima", own])).toContain("9. siječnja 2027."));
+});

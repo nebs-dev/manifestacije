@@ -4,7 +4,7 @@ import { withHourFromText } from "../src/monitored-sources/detail-page";
 import { notAnEvent } from "../src/monitored-sources/not-an-event";
 import { readDateField } from "../src/monitored-sources/date-field";
 import { sourceTimes } from "../src/ai-parser/date-evidence";
-import { filmTitle, isCinemaProgramme, readSchedule } from "../src/monitored-sources/programme-schedule";
+import { filmTitle, isCinemaProgramme, readSchedule, tellsOfFilm } from "../src/monitored-sources/programme-schedule";
 
 /** Markup of the pages that caused the paid reading of 25 December 2026, cut to a few entries each. */
 const parser = new AiEventParserService();
@@ -321,4 +321,10 @@ it("reads a line of a cinema's front page that names a concert, its day and its 
   expect(answer("27. prosinca", unresolved.join("\n")).startsAt).toBe("2026-12-27T19:00:00+01:00");
   // Not where the day is told twice, or the hour is of something else.
   for (const text of ["27. prosinca u 19 sati Kviz\n27. prosinca Božićni koncert HKD-a \"Lisinski\" Našice", "Božićni koncert HKD-a \"Lisinski\" Našice\nPrijave do 27. prosinca u 12 sati", "27. prosinca u 17 i 20 sati\nBožićni koncert HKD-a \"Lisinski\" Našice", "27. prosinca Božićni koncert HKD-a \"Lisinski\" Našice, a navečer kviz u 20 sati", "Sajam uz Božićni koncert HKD-a \"Lisinski\" Našice 27. prosinca, zatvaranje u 13 sati", "Božićni koncert HKD-a \"Lisinski\" Našice 27. prosinca, a muzej radi od 9 sati"]) expect(answer("27. prosinca", text).startsAt).toBe("2026-12-27T00:00:00+01:00");
+});
+
+it("does not take what is told of a play for what is told of a film", () => {
+  const said = "Režija: Ana Horvat. Žanr: komedija. Trajanje: 90 min.";
+  expect(tellsOfFilm(`Mišolovka, gostovanje HNK Zadar. ${said}`)).toBe(false);
+  for (const film of [`Kino Urania prikazuje Fjord. ${said}`, `Projekcija u 20 sati. ${said}`, "REŽIJA: Ana Horvat. ŽANR: akcija, triler. TRAJANJE: 119 min. ULOGE: Ivan Ivić", "REŽIJA: Ana Horvat, TRAJANJE FILMA: 98 min"]) expect(tellsOfFilm(film)).toBe(true);
 });

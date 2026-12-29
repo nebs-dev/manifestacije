@@ -226,3 +226,14 @@ it("says so where the weekday a source prints is not that day's", () => {
   expect(own("Predstava će se održati u četvrtak, 31. prosinca 2026. s početkom u 11:00 sati.")).toEqual([]);
   expect(own("Predstava će se održati u četvrtak 31.12.2026. u 11:00 sati, a ulaznice su u prodaji od nedjelje, 27. prosinca.")).toEqual([]);
 });
+
+describe("a feed that carries an old post", () => {
+  const now = new Date("2026-12-28T09:00:00+01:00");
+  const reading = (text: string) => readListing(feedAsHtml(`<rss><channel><item><title>Kazališna sezona u Domu kulture</title><link>https://dom.example/sezona/</link><pubDate>Mon, 05 Oct 2026 07:27:19 +0000</pubDate><description><![CDATA[${text}]]></description></item></channel></rss>`), "https://dom.example/feed/", (html) => parser.textForFingerprint(html), parser, now);
+  it("keeps it while its programme names days ahead", () => {
+    const { candidates, leftOut } = reading("<p>Dom kulture poziva na novu sezonu predstava za djecu i odrasle.</p><p>Hamlet, 12. siječnja 2027.</p><p>Mišolovka, 19. veljače 2027.</p><p>Glembajevi, 5. ožujka 2027.</p>");
+    expect(leftOut).toEqual([]);
+    expect(candidates).toMatchObject([{ title: "Kazališna sezona u Domu kulture", startsAt: "", _open: true }]);
+  });
+  it("leaves it out where nothing is ahead", () => expect(reading("<p>Dom kulture poziva na novu sezonu predstava za djecu i odrasle.</p>").candidates).toEqual([]));
+});

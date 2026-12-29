@@ -276,7 +276,8 @@ function readFeed(html: string, url: string, textOf: (html: string) => string, k
     const cut = CUT_OFF.test(text), { startsAt = "", endsAt = "", isAllDay = false, occurrences } = page.detail;
     const drop = (reason: string) => { leftOut.push({ title: title.slice(0, 160), url: own, reason }); return []; };
     if (page.over && !(cut && posted >= recent)) return drop(OVER);
-    if (!startsAt && (page.stale || (posted && posted < recent))) return drop(STALE);
+    // A season's programme put up in October still names what is on in January.
+    if (!startsAt && !page.fragment && (page.stale || (posted && posted < recent))) return drop(STALE);
     const film = tellsOfFilm(text), when = { startsAt, endsAt, isAllDay, ...(occurrences ? { occurrences } : {}) };
     return [required({
       ...blankCandidate(own), ...page.detail, imageUrl: "", title: film ? filmTitle(title) : title,

@@ -118,3 +118,22 @@ it("reads a run told in a sentence, and a day written without its space", () => 
   expect(sourceDates("Otvara se 15. siječnja i trajati će do 12. veljače 2026.", now)[0]).toBe("2026-01-15");
   expect(sourceDates("Koncert je 15. siječnja, a prijave traju do 10. siječnja 2027.", now)).toEqual(["2027-01-10", "2027-01-15"]);
 });
+
+it("reads an ordinary programme by its days, whatever date stands at its foot", () => {
+  for (const foot of ["Objavljeno: 19.12.2026.", "19.12.2026."]) {
+    const { parts } = partsOf({ text: ["Program", ...Array.from({ length: 12 }, (_, n) => [name(n + 1), `Koncert ${n + 1}`]).flat(), foot].join("\n") }, now);
+    for (const { text: part } of parts) expect(part.split("\n")[1]).toMatch(/^\d/);
+  }
+});
+
+describe("a line longer than one part", () => {
+  it("is read to its end", () => {
+    const long = `${"Bogat program za cijelu obitelj uz glazbu i ples. ".repeat(60)}Na kraju nastupa Klapa Dunav u 21 sat.`;
+    for (const lines of [[name(2), long], [`${name(2)} ${long}`]]) {
+      const { parts, more } = partsOf({ text: ["Program Doma kulture", ...lines, name(3), "19:00 Koncert"].join("\n") }, now);
+      expect(more).toBe(false);
+      expect(parts.map((part) => part.text).join(" ")).toContain("Klapa Dunav u 21 sat");
+      for (const part of parts) expect(part.text.length).toBeLessThanOrEqual(FRAGMENT_CHARS);
+    }
+  });
+});

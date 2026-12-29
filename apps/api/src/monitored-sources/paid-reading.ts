@@ -7,6 +7,7 @@ import type { AiTelemetry } from "../observability/ai-trace";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { AiBudget } from "./ai-budget";
 import { halvesOf, MAX_PARTS, partsOf } from "./programme-parts";
+import { namesAnotherPlace } from "./same-source-entry";
 
 /** "Danas u 20 h" means another day tomorrow, so such a text is read anew each day. */
 const RELATIVE_DAY = /(?<!\p{L})(?:danas|sutra|večeras|sinoć|jučer)(?!\p{L})/iu;
@@ -26,9 +27,15 @@ type Asked = { telemetry: AiTelemetry };
 /** The readings of one text's parts as one. With `full`, the first was full and the others go over the same text again. */
 function together(readings: Reading[], full: boolean, more = false): Reading {
   if (readings.some(({ events }) => events === null)) return { events: null, ...(readings.some(({ events, resting }) => events === null && resting) ? { resting: true } : {}) };
-  const seen = new Set<string>();
-  const found = readings.flatMap(({ events, ai, calls }) => events!.map((event, candidateIndex) => ({ event, call: calls?.[candidateIndex] ?? { ai, candidateIndex } })))
-    .filter(({ event }) => { const key = JSON.stringify([event.title, event.date, event.time]); return !seen.has(key) && seen.add(key); });
+  const told = readings.flatMap(({ events, ai, calls }) => events!.map((event, candidateIndex) => ({ event, call: calls?.[candidateIndex] ?? { ai, candidateIndex } })));
+  // One film at one hour in two halls is two; the same one told once with its hall and once without is one.
+  const placesAt = new Map<string, string[]>(), found: typeof told = [];
+  for (const some of told) {
+    const { title, date, time, place } = some.event, key = JSON.stringify([title, date, time]), places = placesAt.get(key) ?? [];
+    if (places.some((other) => !namesAnotherPlace(other, place))) continue;
+    placesAt.set(key, [...places, place]);
+    found.push(some);
+  }
   const partial = more || readings.slice(full ? 1 : 0).some((reading) => reading.partial || reading.unreadable);
   return { events: found.map(({ event }) => event), calls: found.map(({ call }) => call), ...(partial ? { partial: true } : {}), ...(readings.every(({ unreadable }) => unreadable) ? { unreadable: true } : {}), ...(readings[0].ai ? { ai: readings[0].ai } : {}) };
 }

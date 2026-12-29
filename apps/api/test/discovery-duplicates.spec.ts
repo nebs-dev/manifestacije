@@ -1,6 +1,8 @@
 import { probableDuplicate, type DuplicateRecord } from "../src/duplicates/duplicate-matching";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { MonitoredSourcesService, withMore } from "../src/monitored-sources/monitored-sources.service";
+import { sameSourceEntry } from "../src/monitored-sources/same-source-entry";
 
 type Side = { title: string; startsAt: string; endsAt?: string; isAllDay?: boolean; venueName?: string | null; address?: string | null };
 const pairs = JSON.parse(readFileSync(join(__dirname, "fixtures/hand-found-duplicates.json"), "utf8")) as { candidate: Side & { city?: string }; event: Side & { id: number; cityName: string } }[];
@@ -118,5 +120,32 @@ describe("events that only look alike", () => {
     const own = record({ id: 1, title: "Jumanji: Otvoreni svijet", cityName: "Osijek", startsAt: at("15", "18:30"), isFilm: true });
     expect(probableDuplicate({ title: "Jumanji", cityName: "Osijek", venueName: "Kino Urania", startsAt: at("15", "18:30"), isFilm: true }, own)?.certain).toBe(true);
     expect(probableDuplicate({ title: "Jumanji", cityName: "Osijek", venueName: "Kino Urania", startsAt: at("15", "20:30"), isFilm: true }, own)?.certain ?? false).toBe(false);
+  });
+});
+
+describe("what one source gives in two forms", () => {
+  const entry = (over: object = {}) => ({ title: "Jumanji", startsAt: "", endsAt: "", isAllDay: false, venueName: "", city: "Osijek", sourceUrl: "https://kino.example/", ...over });
+  const ahead = { startsAt: "2027-01-09T19:00:00+01:00" }, one = (held: object, stated: object) => sameSourceEntry(entry(held) as never, entry(stated) as never, "https://kino.example/");
+  it("does not take hall 1 for hall 10", () => {
+    for (const [a, b] of [["Dvorana 1", "Dvorana 10"], ["Dvorana 10", "Dvorana 1"], ["Dvorana 1", "Dvorana 2"]]) expect(one({ venueName: a }, { venueName: b, ...ahead })).toBe(false);
+  });
+  it("knows a hall whose name only says more", () => {
+    for (const [a, b] of [["Dvorana 1", "Dvorana 1"], ["Dom kulture", "Dom kulture Osijek"], ["Kino Urania, Dvorana 1", "Dvorana 1"], ["", "Dvorana 1"]]) expect(one({ venueName: a }, { venueName: b, ...ahead })).toBe(true);
+  });
+  const service = new MonitoredSourcesService({} as never, {} as never, {} as never) as unknown as { tellsEvenings(candidate: object, listed: object[]): boolean };
+  it("keeps an announcement for another hall than the one the evenings are listed in", () => {
+    const at = (day: number) => `2027-01-${String(day).padStart(2, "0")}T19:00:00+01:00`, listed = [9, 10].map((day) => entry({ title: "Hamlet", category: "kazaliste", startsAt: at(day), venueName: "Velika dvorana", _screening: true }));
+    const told = (venueName: string) => service.tellsEvenings(entry({ title: "Hamlet", startsAt: at(9), venueName, occurrences: [9, 10].map((day) => ({ startsAt: at(day) })) }), listed);
+    expect([told(""), told("Velika dvorana"), told("Velika dvorana HNK"), told("Mala dvorana")]).toEqual([true, true, true, false]);
+  });
+  it("puts together the terms two entries of one event give", () => {
+    const card = (days: number[], venueName = "") => entry({ title: "Hamlet", _discoveryKey: "k", venueName, startsAt: `2027-01-0${days[0]}T19:00:00+01:00`, ...(days.length > 1 ? { occurrences: days.map((day) => ({ startsAt: `2027-01-0${day}T19:00:00+01:00` })) } : {}) }) as never;
+    const days = (cards: { occurrences?: { startsAt: string }[] }[]) => cards.map(({ occurrences }) => (occurrences ?? []).map(({ startsAt }) => Number(startsAt.slice(8, 10))));
+    expect(days(withMore([card([5, 7])], [card([5, 6])]))).toEqual([[5, 6, 7]]);
+    expect(days(withMore([card([5])], [card([5, 6])]))).toEqual([[5, 6]]);
+    expect(days(withMore([card([5, 6])], [card([5])]))).toEqual([[5, 6]]);
+    const allDay = { ...(card([5, 6]) as object), occurrences: [5, 6].map((day) => ({ startsAt: `2027-01-0${day}T00:00:00+01:00`, isAllDay: true })) } as never;
+    for (const [a, b] of [[allDay, card([5, 6])], [card([5, 6]), allDay]]) expect(days(withMore([a], [b]))).toEqual([[5, 6]]);
+    expect(withMore([card([5, 7], "Velika dvorana")], [card([5, 6], "Mala dvorana")])).toHaveLength(2);
   });
 });

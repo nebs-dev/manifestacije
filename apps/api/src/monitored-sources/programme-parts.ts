@@ -48,12 +48,20 @@ function sectionsOf(text: string, reference: Date, now: Date): { opening: string
 const joined = (above: string, sections: Section[]) => [above, ...sections.flatMap((section) => section.lines)].filter(Boolean).join("\n");
 const aboveAll = (opening: string[]) => opening.join("\n").slice(0, OPENING_CHARS).trim();
 
+/** A long line as pieces, cut between words. */
+function inPieces(line: string, most: number): string[] {
+  const pieces: string[] = [];
+  let rest = line;
+  while (rest.length > most) { const space = rest.lastIndexOf(" ", most), at = space > most / 2 ? space : most; pieces.push(rest.slice(0, at)); rest = rest.slice(at).trimStart(); }
+  return [...pieces, rest];
+}
+
 /** The sections as the parts of a programme, cut where they would be cut on any other day. */
 function groupsOf(sections: Section[], room: number): Section[][] {
   // A day longer than one part goes on in the next, under its own first line.
   const pieces = sections.flatMap(({ lines, ahead, day }) => {
-    const some: string[][] = [[lines[0].slice(0, room)]];
-    for (const line of lines.slice(1).map((one) => one.slice(0, room / 2))) {
+    const [first, ...others] = inPieces(lines[0], room), some: string[][] = [[first]];
+    for (const line of [...others, ...lines.slice(1)].flatMap((one) => inPieces(one, room / 2))) {
       if (some[some.length - 1].join("\n").length + line.length + 1 > room) some.push([lines[0].slice(0, room / 2)]);
       some[some.length - 1].push(line);
     }
